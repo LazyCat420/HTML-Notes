@@ -4,15 +4,43 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 from typing import Any, AsyncIterator, List, Optional, Union
 from urllib.parse import quote
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, constr, field_validator
+
+logger = logging.getLogger("html-notes.lib.las_client")
 
 WIRE_CONTRACT_VERSION = "runtime-wire.v1.0.0"
 WIRE_CONTRACT_SHA256 = "sha256-7eda854107eb351e69532eea929994aa7bf9faa20598a42c7395e4cdb326cdf7"
+TERMINAL_EVENT_TYPES: frozenset[str] = frozenset(
+    {"run.completed", "run.failed", "run.cancelled", "run.timed_out"}
+)
+_CANONICAL_WIRE_EVENT_TYPES: frozenset[str] = frozenset(
+    {
+        "run.admitted",
+        "run.started",
+        "run.created",
+        "run.warning",
+        "message.delta",
+        "message.completed",
+        "tool.invoked",
+        "tool.called",
+        "tool.completed",
+        "tool.result",
+        "tool.failed",
+        "approval.required",
+        "approval.resolved",
+        "worker.dispatched",
+        "worker.completed",
+        "run.completed",
+        "run.failed",
+        "run.cancelled",
+    }
+)
 
 
 def _runtime_token() -> Optional[str]:
@@ -50,12 +78,22 @@ class CreateRunRequest(BaseModel):
     idempotency_key: Optional[str] = Field(default=None, alias="idempotencyKey")
 
 
+class _CanonicalWireEvent(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: constr(min_length=1)
+    run_id: constr(min_length=1)
+    runId: Optional[str] = None
+    type: str
+    timestamp: AwareDatetime
+    data: dict[str, Any]
+
+
 class RunEvent(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="allow")
-    id: str
-    run_id: str = Field(..., alias="runId")
+    id: constr(min_length=1)
+    run_id: constr(min_length=1) = Field(..., alias="runId")
     type: str
-    timestamp: str = ""
+    timestamp: AwareDatetime
     data: dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("type")
@@ -64,6 +102,16 @@ class RunEvent(BaseModel):
         if not v or not v.strip():
             raise ValueError("Event 'type' cannot be empty")
         return v
+
+
+def _validate_wire_event(raw: dict[str, Any]) -> RunEvent:
+    """Validate canonical wire events strictly against the neutral schema."""
+    if raw.get("type") in _CANONICAL_WIRE_EVENT_TYPES:
+        canonical = {**raw}
+        if "run_id" not in canonical and "runId" in canonical:
+            canonical["run_id"] = canonical["runId"]
+        _CanonicalWireEvent.model_validate(canonical)
+    return RunEvent.model_validate(raw)
 
 
 class RuntimeClientError(Exception):
@@ -168,6 +216,66 @@ class RuntimeClient:
             await self.check_wire_compatibility(WIRE_CONTRACT_VERSION, WIRE_CONTRACT_SHA256)
             self._contract_checked = True
 
+    @staticmethod
+    async def _iter_sse_payloads(resp: httpx.Response) -> AsyncIterator[str]:
+        data_lines: list[str] = []
+        async for line in resp.aiter_lines():
+            if line.startswith(":"):
+                continue
+            if line:
+                if line.startswith("data:"):
+                    data_lines.append(line[5:].lstrip(" "))
+                continue
+            if data_lines:
+                yield "\n".join(data_lines)
+                data_lines.clear()
+
+    @staticmethod
+    def _decode_wire_event(raw: str) -> RunEvent:
+        if raw == "[DONE]":
+            raise RunEventDecodeError("Stream ended without a terminal run outcome")
+        try:
+            payload = json.loads(raw)
+            if not isinstance(payload, dict):
+                raise TypeError("SSE payload is not a JSON object")
+            return _validate_wire_event(payload)
+        except Exception as exc:
+            raise RunEventDecodeError("Invalid runtime SSE event", details=raw) from exc
+
+    @classmethod
+    async def _iter_sse_events(cls, resp: httpx.Response) -> AsyncIterator[RunEvent]:
+        seen: set[str] = set()
+        async for raw in cls._iter_sse_payloads(resp):
+            evt = cls._decode_wire_event(raw)
+            if evt.id in seen:
+                continue
+            seen.add(evt.id)
+            yield evt
+            if evt.type in TERMINAL_EVENT_TYPES:
+                return
+        raise RunEventDecodeError("Runtime stream ended before a terminal run outcome")
+
+    async def _cancel_incomplete_run(self, run_id: Optional[str], terminal_seen: bool) -> None:
+        if not run_id or terminal_seen:
+            return
+        # Closing an SSE response does not cancel the server-side run.
+        # Keep cancellation best-effort so failures or timeouts never hide
+        # the original stream exception, while letting CancelledError propagate.
+        cancel_task = asyncio.create_task(self.cancel_run(run_id))
+        try:
+            await asyncio.wait_for(asyncio.shield(cancel_task), timeout=2.0)
+        except asyncio.CancelledError:
+            cancel_task.cancel()
+            raise
+        except (Exception, asyncio.TimeoutError) as exc:
+            cancel_task.cancel()
+            logger.warning(
+                "las_client.cancel_incomplete_run_failed run_id=%s error_type=%s error=%s",
+                run_id,
+                type(exc).__name__,
+                exc,
+            )
+
     async def stream_run(self, request: CreateRunRequest) -> AsyncIterator[RunEvent]:
         await self._ensure_contract()
         payload = request.model_dump(by_alias=True, exclude_none=True)
@@ -186,41 +294,13 @@ class RuntimeClient:
                         f"Runtime stream failed (HTTP {resp.status_code}): {body.decode('utf-8', 'replace')[:300]}",
                         status_code=resp.status_code,
                     )
-                data_lines: list[str] = []
-                seen: set[str] = set()
-                async for line in resp.aiter_lines():
-                    if line.startswith(":"):
-                        continue
-                    if line:
-                        if line.startswith("data:"):
-                            data_lines.append(line[5:].lstrip(" "))
-                        continue
-                    if not data_lines:
-                        continue
-                    raw = "\n".join(data_lines)
-                    data_lines.clear()
-                    if raw == "[DONE]":
-                        raise RunEventDecodeError("Stream ended without a terminal run outcome")
-                    try:
-                        evt = RunEvent.model_validate(json.loads(raw))
-                    except Exception as exc:
-                        raise RunEventDecodeError("Invalid runtime SSE event", details=raw) from exc
-                    if evt.id in seen:
-                        continue
-                    seen.add(evt.id)
+                async for evt in self._iter_sse_events(resp):
                     run_id = evt.run_id or run_id
-                    yield evt
-                    if evt.type in ("run.completed", "run.failed", "run.cancelled"):
+                    if evt.type in TERMINAL_EVENT_TYPES:
                         terminal_seen = True
-                        return
-                raise RunEventDecodeError("Runtime stream ended before a terminal run outcome")
+                    yield evt
         finally:
-            if run_id and not terminal_seen:
-                cancel_task = asyncio.create_task(self.cancel_run(run_id))
-                try:
-                    await asyncio.wait_for(asyncio.shield(cancel_task), timeout=2.0)
-                except BaseException:
-                    cancel_task.cancel()
+            await self._cancel_incomplete_run(run_id, terminal_seen)
             if should_close:
                 await client.aclose()
 
@@ -233,7 +313,14 @@ class RuntimeClient:
                 headers=self._get_headers(),
             )
             if resp.status_code in (200, 202):
-                return bool(resp.json().get("cancelled", True))
+                if not resp.content.strip():
+                    return True
+                try:
+                    return bool(resp.json().get("cancelled", True))
+                except ValueError as exc:
+                    raise RuntimeClientError(
+                        f"Invalid JSON cancelling run '{run_id}'", status_code=resp.status_code
+                    ) from exc
             if resp.status_code == 404:
                 raise RunNotFoundError(f"Run '{run_id}' not found", status_code=404)
             raise RuntimeClientError(f"Failed to cancel run '{run_id}'", status_code=resp.status_code)

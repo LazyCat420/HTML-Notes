@@ -129,40 +129,6 @@ async def _shared_web(query: str, max_results: int) -> list[Article]:
     return out
 
 
-async def _finnhub(query: str, ticker: Optional[str], max_results: int) -> list[Article]:
-    """Optional — only runs when FINNHUB_API_KEY is set and the client is installed."""
-    key = os.getenv("FINNHUB_API_KEY")
-    if not key:
-        return []
-    try:
-        import finnhub  # type: ignore
-        client = finnhub.Client(api_key=key)
-        def _do():
-            if ticker:
-                today = datetime.now(timezone.utc).date()
-                frm = (today - timedelta(days=3)).isoformat()
-                return client.company_news(ticker.upper(), _from=frm, to=today.isoformat())
-            return client.general_news("general")
-        raw = await asyncio.to_thread(_do)
-    except Exception as e:
-        logger.warning("finnhub failed for %r: %s", query[:50], e)
-        return []
-    qwords = set(query.lower().split()) - _STOP
-    out = []
-    for r in (raw or [])[: max_results * 3]:
-        headline = r.get("headline", "")
-        text = f"{headline} {r.get('summary', '')}".lower()
-        if qwords and not ticker and not any(w in text for w in qwords):
-            continue  # relevance filter for general market news
-        ts = r.get("datetime")
-        pub = datetime.fromtimestamp(ts, tz=timezone.utc) if ts else None
-        out.append(Article(title=headline, url=r.get("url", ""),
-                           snippet=r.get("summary", ""), source="finnhub", published_at=pub))
-        if len(out) >= max_results:
-            break
-    return out
-
-
 # ── Aggregation ──────────────────────────────────────────────────────────────
 
 def _dedup(articles: list[Article]) -> list[Article]:
@@ -345,7 +311,6 @@ async def grounded_research(
     layers = await asyncio.gather(
         _shared_news(query, 8),
         _shared_web(query, 8),
-        _finnhub(query, ticker, 8),
         return_exceptions=True,
     )
     articles: list[Article] = []
@@ -373,7 +338,7 @@ async def grounded_research(
     context = format_for_context(articles)
     sources = [{"title": a.title[:140], "url": a.url,
                 # publisher = the site host (real publisher unknown); `source` keeps
-                # the retrieval layer (news_search/web_search/finnhub) for debugging.
+                # the retrieval layer (news_search/web_search) for debugging.
                 "publisher": _host(a.url), "source": a.source,
                 "published": a.published_at.isoformat() if a.published_at else ""}
                for a in articles]
