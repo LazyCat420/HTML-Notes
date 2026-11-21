@@ -1,7 +1,8 @@
-"""Minimal HTTP runtime client for `lazy-agent-service` (`/v1/runs`) inside `html-notes`."""
+"""HTTP & SSE runtime client for `lazy-agent-service` (`/v1/runs`) inside `html-notes`."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from typing import Any, AsyncIterator, List, Optional, Union
@@ -9,6 +10,9 @@ from urllib.parse import quote
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+WIRE_CONTRACT_VERSION = "runtime-wire.v1.0.0"
+WIRE_CONTRACT_SHA256 = "sha256-7eda854107eb351e69532eea929994aa7bf9faa20598a42c7395e4cdb326cdf7"
 
 
 def _runtime_token() -> Optional[str]:
@@ -104,6 +108,12 @@ class RuntimeClient:
         self._external_client = client
         self._authorization_bearer = authorization_bearer
         self.verify_contract = verify_contract
+        self._contract_checked = False
+        self._contract_lock = asyncio.Lock()
+
+    @property
+    def wire_contract_url(self) -> str:
+        return f"{self.root_url}/v1/contracts/wire-schema"
 
     def _get_headers(self, idempotency_key: Optional[str] = None) -> dict[str, str]:
         headers = {
@@ -125,13 +135,49 @@ class RuntimeClient:
     def _get_http_client(self) -> httpx.AsyncClient:
         return self._external_client or httpx.AsyncClient(timeout=self.timeout, trust_env=False)
 
+    async def check_wire_compatibility(
+        self,
+        expected_version: str = WIRE_CONTRACT_VERSION,
+        expected_digest: Optional[str] = WIRE_CONTRACT_SHA256,
+    ) -> dict[str, Any]:
+        client = self._get_http_client()
+        should_close = self._external_client is None
+        try:
+            resp = await client.get(self.wire_contract_url, headers=self._get_headers())
+            if resp.status_code != 200:
+                raise RuntimeClientError(
+                    f"Failed to fetch runtime wire contract (HTTP {resp.status_code})",
+                    status_code=resp.status_code,
+                )
+            document = resp.json()
+            if document.get("contract_version") != expected_version:
+                raise RuntimeClientError("Runtime wire contract version mismatch", details=document)
+            if expected_digest is not None and document.get("digest") != expected_digest:
+                raise RuntimeClientError("Runtime wire contract digest mismatch", details=document)
+            return document
+        finally:
+            if should_close:
+                await client.aclose()
+
+    async def _ensure_contract(self) -> None:
+        if not self.verify_contract or self._contract_checked:
+            return
+        async with self._contract_lock:
+            if self._contract_checked:
+                return
+            await self.check_wire_compatibility(WIRE_CONTRACT_VERSION, WIRE_CONTRACT_SHA256)
+            self._contract_checked = True
+
     async def stream_run(self, request: CreateRunRequest) -> AsyncIterator[RunEvent]:
+        await self._ensure_contract()
         payload = request.model_dump(by_alias=True, exclude_none=True)
         payload["stream"] = True
         headers = self._get_headers(request.idempotency_key)
         headers["Accept"] = "text/event-stream"
         client = self._get_http_client()
         should_close = self._external_client is None
+        run_id: Optional[str] = None
+        terminal_seen = False
         try:
             async with client.stream("POST", self.base_url, json=payload, headers=headers) as resp:
                 if resp.status_code != 200:
@@ -140,20 +186,41 @@ class RuntimeClient:
                         f"Runtime stream failed (HTTP {resp.status_code}): {body.decode('utf-8', 'replace')[:300]}",
                         status_code=resp.status_code,
                     )
+                data_lines: list[str] = []
+                seen: set[str] = set()
                 async for line in resp.aiter_lines():
-                    if not line.startswith("data:"):
+                    if line.startswith(":"):
                         continue
-                    raw = line[5:].lstrip(" ")
-                    if not raw or raw == "[DONE]":
+                    if line:
+                        if line.startswith("data:"):
+                            data_lines.append(line[5:].lstrip(" "))
                         continue
+                    if not data_lines:
+                        continue
+                    raw = "\n".join(data_lines)
+                    data_lines.clear()
+                    if raw == "[DONE]":
+                        raise RunEventDecodeError("Stream ended without a terminal run outcome")
                     try:
                         evt = RunEvent.model_validate(json.loads(raw))
                     except Exception as exc:
                         raise RunEventDecodeError("Invalid runtime SSE event", details=raw) from exc
+                    if evt.id in seen:
+                        continue
+                    seen.add(evt.id)
+                    run_id = evt.run_id or run_id
                     yield evt
                     if evt.type in ("run.completed", "run.failed", "run.cancelled"):
+                        terminal_seen = True
                         return
+                raise RunEventDecodeError("Runtime stream ended before a terminal run outcome")
         finally:
+            if run_id and not terminal_seen:
+                cancel_task = asyncio.create_task(self.cancel_run(run_id))
+                try:
+                    await asyncio.wait_for(asyncio.shield(cancel_task), timeout=2.0)
+                except BaseException:
+                    cancel_task.cancel()
             if should_close:
                 await client.aclose()
 
