@@ -6,7 +6,7 @@ agentic `research()`: instead of letting an LLM decide to call flaky read/scrape
 tools in a loop, it does the retrieval itself in deterministic Python —
 
   1. fan out over search/news sources concurrently via lazy-agent-service
-     news_search and web_search (plus Finnhub if FINNHUB_API_KEY is set),
+     news_search and web_search,
   2. dedupe (Jaccard title similarity) + optional freshness gate,
   3. scrape the top-N article bodies via the scraper HTTP API (:8001/scrape/batch,
      the consolidated scraper that actually works — NOT the broken agent tool),
