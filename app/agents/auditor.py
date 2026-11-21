@@ -61,7 +61,7 @@ def audit_html_fragment(html_content: str) -> Dict[str, Any]:
     errors = parser.errors.copy()
     
     try:
-        from lazycat.html_auditor import audit_functional_html
+        from app.lib.html_auditor import audit_functional_html
         func_audit = audit_functional_html(html_content)
         if not func_audit["is_valid"]:
             is_valid = False

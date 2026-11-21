@@ -1013,21 +1013,17 @@ async def build_market_research_config(message: str) -> dict:
     reads sources, and synthesizes a structured brief. Slower (~30-90s) but
     genuinely researched.
 
-    Uses lazycat.grounded_research — the RELIABLE, fast path (retrieval-augmented:
+    Uses internalized `app.lib.grounded_research` — the RELIABLE, fast path (retrieval-augmented:
     fan out over news sources → dedupe → scrape top-N via the :3031 scraper →
     ONE vLLM synthesis pass). This is the same logic behind trading's AI-chat web
     search, and it beats the agentic research() here: the agent's read/scrape tools
     fail on hard news URLs, so agentic runs were 45-284s and often figure-less;
     grounded_research lands ~35s with real citations and figures.
-
-    lazycat-sdk is volume-mounted (see docker-compose.yml / deploy.sh), so the
-    import is lazy: if it's missing or returns nothing, degrade to the fast
-    stock-news card — never blank.
     """
     try:
-        from lazycat.grounded_research import grounded_research
+        from app.lib.grounded_research import grounded_research
     except Exception as e:
-        logger.warning(f"build_market_research_config: lazycat.grounded_research "
+        logger.warning(f"build_market_research_config: app.lib.grounded_research "
                        f"unavailable ({type(e).__name__}: {e}) — fast stock-news card")
         return await build_stock_news_config(message)
 
@@ -1094,9 +1090,9 @@ async def build_news_brief_config(message: str, finance: bool = False) -> dict:
     if finance:
         return await build_market_research_config(message)
     try:
-        from lazycat.grounded_research import grounded_research
+        from app.lib.grounded_research import grounded_research
     except Exception as e:
-        logger.warning(f"build_news_brief_config: grounded_research unavailable "
+        logger.warning(f"build_news_brief_config: app.lib.grounded_research unavailable "
                        f"({type(e).__name__}: {e}) — link-list news card")
         return await build_news_config(message)
     try:

@@ -1,7 +1,7 @@
 import asyncio
 import pytest
 from app.services.runtime_chat_adapter import RuntimeChatAdapter
-from lazycat.models import RunEvent
+from app.lib.las_client import RunEvent
 
 
 class FakeRuntimeClient:

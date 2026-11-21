@@ -7,8 +7,7 @@ import os
 from typing import Any, AsyncGenerator, Callable, Dict, Optional, Set
 
 import httpx
-from lazycat.client import RuntimeClient, RuntimeClientError
-from lazycat.models import CreateRunRequest, RunEvent
+from app.lib.las_client import CreateRunRequest, RunEvent, RuntimeClient, RuntimeClientError
 
 from app.adapters.runtime.config import (
     HTML_NOTES_CONTRACT_VERSION,

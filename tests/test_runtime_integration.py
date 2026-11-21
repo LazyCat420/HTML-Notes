@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.services.runtime_chat_adapter import RuntimeChatAdapter
-from lazycat.models import RunEvent
+from app.lib.las_client import RunEvent
 
 client = TestClient(app)
 

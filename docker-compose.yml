@@ -17,10 +17,7 @@ services:
       # the staged .env at deploy — the key itself is never written to the repo.
       - VAULT_SERVICE_URL=${VAULT_SERVICE_URL:-http://10.0.0.16:5599}
       - VAULT_SERVICE_TOKEN=${VAULT_SERVICE_TOKEN:-}
-      # Deep-research route imports the shared lazycat.research helper, which is
-      # volume-mounted below (not baked into the image). Same pattern as
-      # trading-service/trading-client.
-      - PYTHONPATH=/app:/app/lazycat-sdk
+      - PYTHONPATH=/app
       # trading-service's pre-scraped news corpus (read-only, fail-open).
       - MONGO_URI=${MONGO_URI:-}
       # Shared secret for /internal/execute auth (caller: lazy-agent-service).
@@ -37,9 +34,6 @@ services:
       - HTML_NOTES_RUNTIME_PROFILE=${HTML_NOTES_RUNTIME_PROFILE:-html-notes-canvas-v1}
     volumes:
       - ./data:/app/data
-      # Shared SDK (research helper) — synced to the NAS by deploy.sh's
-      # EXTRA_SSH_SYNC. Read-only so the container can't mutate it.
-      - ../lazycat-sdk:/app/lazycat-sdk:ro
       # Notes saved from the canvas are written as .md files with frontmatter to
       # OBSIDIAN_VAULT_DIR (default /app/data/vault → ./data/vault on the NAS, so
       # it works out of the box). To piggyback on your REAL Obsidian vault, mount
