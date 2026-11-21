@@ -45,6 +45,7 @@ def audit_functional_html(html_str: str) -> dict:
 
         except Exception as e:
             _logger.error(f"Failed to audit HTML: {e}")
+            errors.append(f"Failed to audit HTML: {e}")
 
 
     return {

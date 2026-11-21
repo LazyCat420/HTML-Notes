@@ -219,3 +219,15 @@ async def test_strict_canonical_validation_naive_timestamp_early_close_and_faile
         assert cancel_empty.call_count == 1
 
     assert any("r_break" in rec.message and "RuntimeClientError" in rec.message for rec in caplog.records)
+
+
+def test_audit_functional_html_fails_closed_on_parser_exception(monkeypatch):
+    from app.lib import html_auditor
+
+    def _boom(*_a, **_kw):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(html_auditor, "BeautifulSoup", _boom)
+    res = html_auditor.audit_functional_html("<button onclick='ok()'>x</button>")
+    assert res["is_valid"] is False
+    assert any("Failed to audit HTML: boom" in err for err in res["errors"])
