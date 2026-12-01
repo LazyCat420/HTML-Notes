@@ -8,6 +8,7 @@ _DEFAULT_CLUSTER_ENDPOINTS = (
     "http://10.0.0.141:8000",
     "http://10.0.0.37:8000",
     "http://10.0.0.131:8000",
+    "http://10.0.0.30:8000",
 )
 _default_endpoints = ",".join(dict.fromkeys(u for u in (VLLM_URL, *_DEFAULT_CLUSTER_ENDPOINTS) if u))
 VLLM_ENDPOINTS = [
@@ -18,6 +19,7 @@ _DEFAULT_VLLM_ENDPOINT_PROVIDERS = {
     "http://10.0.0.141:8000": "vllm-2",
     "http://10.0.0.131:8000": "vllm-4",
     "http://10.0.0.37:8000": "vllm-5",
+    "http://10.0.0.30:8000": "vllm",
 }
 
 

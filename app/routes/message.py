@@ -158,7 +158,21 @@ async def send_message(req: MessageRequest):
 
                 widget_config = dict(config or {})
                 if config_builder:
-                    built = await config_builder()
+                    # Imported lazily: config_builders imports app.main at module
+                    # load, so a top-level import here would re-enter a partially
+                    # initialized main during app startup.
+                    from app.config_builders import ListBuildUnavailable
+                    try:
+                        built = await config_builder()
+                    except ListBuildUnavailable:
+                        logger.warning("[FAST-PATH] %s builder unavailable — "
+                                       "not committing a blank widget", widget_type)
+                        yield ('data: ' + json.dumps({
+                            "type": "error", "code": "LIST_BUILD_UNAVAILABLE",
+                            "message": "Couldn't reach a local model to write this "
+                                       "list — try again in a moment."}) + '\n\n')
+                        yield 'data: {"type": "done"}\n\n'
+                        return
                     if built:
                         widget_config.update(built)
 

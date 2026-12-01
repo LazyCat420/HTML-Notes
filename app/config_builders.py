@@ -289,8 +289,16 @@ async def build_timeline_config(query: str) -> dict:
             "icon": "timeline", "order": "desc", "events": events}
 
 
+class ListBuildUnavailable(RuntimeError):
+    """The local model could not be reached or returned no list items."""
+
+
 async def build_list_config(message: str) -> dict:
-    """Checklist config with real items, written by one direct completion."""
+    """Checklist config with real items, written by one direct completion.
+
+    Raises ListBuildUnavailable when the model cannot be reached or returns no
+    usable items — callers must not commit a blank checklist in that case.
+    """
     data = await fast_llm_json(
         'Return ONLY a JSON object, no prose and no markdown fence:\n'
         '{"title": "<short title, max 4 words>", "items": ["<item>", ...]}\n'
@@ -298,8 +306,9 @@ async def build_list_config(message: str) -> dict:
         'Produce the concrete list they want: 5-12 short, specific items. '
         'For a grocery list use buyable ingredients, for a to-do list use actionable tasks.'
     )
-    if not data or not isinstance(data.get("items"), list):
-        return {"title": "Checklist", "items": []}
+    if (not data or not isinstance(data.get("items"), list)
+            or not [i for i in data["items"] if str(i).strip()]):
+        raise ListBuildUnavailable("no items returned by the local model")
     result = {
         "title": str(data.get("title") or "Checklist")[:60],
         "items": [str(i)[:120] for i in data["items"] if str(i).strip()][:14],

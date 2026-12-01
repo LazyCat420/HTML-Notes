@@ -1400,7 +1400,7 @@ def resolve_music_kind(subject: str) -> str:
 # Media/data intent guards for the heuristic fast-path. When one of these
 # matches, the request goes to the agent instead of keyword-spawning a widget
 # ("clock for video" is a video ask, not a clock ask).
-VIDEO_ASK_RE = re.compile(r'\b(youtube|video|videos|yt|watch|clip|clips|trailer|movie|highlights?)\b')
+VIDEO_ASK_RE = re.compile(r'\b(youtube|video|videos|yt|watch|clip|clips|trailer|movie|movies|highlights?)\b')
 # Words that explicitly NAME a video. Used to keep a weather ask that happens to
 # say "watch" ("watch the weather in Seattle") out of the YouTube lane.
 EXPLICIT_VIDEO_RE = re.compile(r'\b(video|videos|youtube|yt|clip|clips|trailer|movie|movies|highlights?)\b')
@@ -1725,7 +1725,7 @@ CHANNEL_DISLIKE_RE = re.compile(
 # can simply write is filled by ONE direct completion (~2s) instead of the agent.
 LIST_INTENT_RE = re.compile(
     r'\b(grocery|groceries|shopping|packing|checklist|to-?dos?|task list|'
-    r'bucket list|reading list|watch ?list|wish ?list|ingredients?)\b|\blists?\b')
+    r'bucket list|reading list|watch ?list|wish ?list|ingredients?)\b')
 # "add greek salad TO THE grocery list", "also add milk", "put eggs on the list".
 # An EDIT of an existing checklist, not a request for a new one — distinguished
 # from "add a grocery list" (create) by the "to/onto/on the ... list" / "also"
