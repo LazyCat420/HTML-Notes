@@ -72,6 +72,45 @@ def test_grounded_path_wins_and_never_calls_the_model(monkeypatch):
     assert llm.prompts == []
 
 
+def test_grounded_rows_with_wrong_year_are_dropped(monkeypatch):
+    """A re-release row can carry an older recorded year: only rows matching the
+    requested year may ship, even though the model never ran."""
+    async def fetch(c, limit=12, transport=None):
+        return [{"text": "Old Film", "year": 2019, "qid": "Q2", "sitelinks": 5},
+                {"text": "New Film", "year": 2026, "qid": "Q3", "sitelinks": 9}]
+
+    _patch_grounding(monkeypatch, fetch=fetch)
+    llm = _patch_llm(monkeypatch, {"title": "Action Movies",
+                                   "items": ["Old Film", "New Film"]})
+
+    cfg = _run(build_list_config(FACTUAL))
+
+    assert cfg["items"] == ["New Film"]
+    assert cfg["provenance"].startswith("wikidata:")
+    assert llm.prompts == []
+
+
+def test_all_grounded_rows_wrong_year_falls_back(monkeypatch):
+    """When every grounded row is off-year the grounded path has nothing to
+    ship, so the answer falls back to the verified model draft instead."""
+    async def fetch(c, limit=12, transport=None):
+        return [{"text": "Old Film", "year": 2019, "qid": "Q2", "sitelinks": 5},
+                {"text": "Older Film", "year": 2018, "qid": "Q4", "sitelinks": 4}]
+
+    async def verify(items, c, transport=None):
+        return (["New Film"], list(items))
+
+    _patch_grounding(monkeypatch, fetch=fetch, verify=verify)
+    _patch_llm(monkeypatch, {"title": "Action Movies",
+                             "items": ["Old Film", "New Film"]})
+
+    cfg = _run(build_list_config(FACTUAL))
+
+    assert not cfg["provenance"].startswith("wikidata:")
+    assert cfg["items"] == ["New Film"]
+    assert "Old Film" not in cfg["items"]
+
+
 # ── 2. verification drops wrong-year items ─────────────────────────────────
 
 def test_verification_drops_wrong_year_items(monkeypatch):

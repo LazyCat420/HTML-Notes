@@ -6,6 +6,7 @@ from urllib.parse import parse_qs
 import httpx
 import pytest
 
+from app import list_grounding as lg
 from app.list_grounding import (
     FILM_QID,
     GENRE_QIDS,
@@ -109,6 +110,27 @@ def test_extract_show_verb_is_not_tv():
     assert extract_list_constraints("top 10 tv shows of 2025").kind == "tv"
 
 
+def test_extract_bare_series_is_not_tv():
+    """Bare "series" is ambiguous (book/podcast/world series), so only an
+    explicit "tv"/"television" qualifier may select the TV kind."""
+    for message in ("best sci-fi book series of 2026 give me a list",
+                    "world series 2025 roster list",
+                    "top podcast series of 2026 list"):
+        c = lg.extract_list_constraints(message)
+        assert c.kind is None, message
+        assert c.factual is False, message
+
+    sci_fi = lg.extract_list_constraints(
+        "best sci-fi book series of 2026 give me a list")
+    assert sci_fi.genre == "sci-fi"
+    assert sci_fi.kind is None
+
+    tv = lg.extract_list_constraints("top 10 tv series of 2025 give me a list")
+    assert tv.kind == "tv"
+    assert tv.genre is None
+    assert tv.factual is True
+
+
 def test_extract_genre_books_with_year_not_factual():
     """A genre word plus a year is not a film/TV ask: no Wikidata grounding."""
     c = extract_list_constraints("best sci-fi books of 2026 list")
@@ -189,6 +211,24 @@ def test_fetch_list_kind_tv_uses_tv_qid():
     _run(fetch_list(ListConstraints(year=2026, kind="tv"), transport=httpx.MockTransport(handler)))
     assert TV_QID in seen["query"]
     assert FILM_QID not in seen["query"]
+
+
+def test_tv_genre_clause_matches_label_not_film_qid():
+    """TV genres are classes ("action television series"), not film QIDs: a TV
+    ask must filter on the genre class label, never on Q188473 (action film)."""
+    c = lg.ListConstraints(year=2025, genre="action", kind="tv", count=10)
+    query = lg._sparql_fetch_query(c, limit=10)
+    assert 'CONTAINS(LCASE(?gl), "action")' in query
+    assert "wd:Q188473" not in query
+    assert lg.TV_QID in query
+
+    clause = lg._genre_clause(c, indent="  ")
+    assert 'CONTAINS(LCASE(?gl), "action")' in clause
+    assert "wd:Q188473" not in clause
+
+    film = lg.ListConstraints(year=2025, genre="action", kind="film", count=10)
+    assert "wd:Q188473" in lg._genre_clause(film, indent="  ")
+    assert "wd:Q188473" in lg._sparql_fetch_query(film, limit=10)
 
 
 # --- verify_items -------------------------------------------------------
