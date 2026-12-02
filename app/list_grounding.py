@@ -4,12 +4,18 @@ Keyless SPARQL (no API key). Films and TV series only for now.
 """
 import os
 import re
+import time
 from dataclasses import dataclass
 
 import httpx
 
 WIKIDATA_SPARQL_URL = os.environ.get("WIKIDATA_SPARQL_URL", "https://query.wikidata.org/sparql")
 USER_AGENT = "html-notes/1.0 (checklist grounding)"
+
+# (year, genre, kind, limit) -> (fetched_at, items); a broad year-only
+# query takes ~9s on Wikidata, so repeats inside the TTL are free.
+_FETCH_CACHE: dict[tuple, tuple[float, list[dict]]] = {}
+_CACHE_TTL = 600.0
 
 GENRE_QIDS = {
     "action": "Q188473", "horror": "Q200092", "comedy": "Q157443",
@@ -104,13 +110,19 @@ def _sparql_fetch_query(constraints: ListConstraints, limit: int) -> str:
 async def fetch_list(constraints: ListConstraints, limit: int = 12, transport=None) -> list[dict]:
     if not constraints.factual:
         return []
+    # Broad asks ("top movies of 2026", no genre) make Wikidata scan every film
+    # of that year and can take ~9s; a 10-minute cache keeps repeat asks fast.
+    cache_key = (constraints.year, constraints.genre, constraints.kind, limit)
+    cached = _FETCH_CACHE.get(cache_key)
+    if cached and time.time() - cached[0] < _CACHE_TTL:
+        return list(cached[1])
     query = _sparql_fetch_query(constraints, limit)
     headers = {
         "Accept": "application/sparql-results+json",
         "User-Agent": USER_AGENT,
     }
     try:
-        async with httpx.AsyncClient(timeout=8.0, transport=transport) as client:
+        async with httpx.AsyncClient(timeout=25.0, transport=transport) as client:
             resp = await client.post(
                 WIKIDATA_SPARQL_URL,
                 data={"query": query, "format": "json"},
@@ -140,6 +152,8 @@ async def fetch_list(constraints: ListConstraints, limit: int = 12, transport=No
         })
         if len(items) >= limit:
             break
+    if items:
+        _FETCH_CACHE[cache_key] = (time.time(), list(items))
     return items
 
 

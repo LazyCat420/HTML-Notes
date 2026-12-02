@@ -18,6 +18,16 @@ from app.list_grounding import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _clear_fetch_cache():
+    """fetch_list memoizes real results for 10 minutes; tests must not inherit
+    a cached list from a previous test (that would skip the transport handler)."""
+    from app import list_grounding
+    list_grounding._FETCH_CACHE.clear()
+    yield
+    list_grounding._FETCH_CACHE.clear()
+
+
 def _sparql_response(bindings):
     return httpx.Response(
         200,
