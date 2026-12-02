@@ -105,23 +105,28 @@ def test_a_non_network_live_ask_is_left_to_the_generic_path(patch_server):
     assert search.calls == [], "no search spent on an ask that names no network"
 
 
-def test_the_routed_fast_path_uses_the_network_picker(patch_server):
-    """End to end through /session/message: the user's exact words."""
+def test_the_youtube_tool_uses_the_network_picker(patch_server, monkeypatch):
+    """End to end through the in-repo youtube_search tool: official network wins."""
+    import asyncio
+    from app.harness.hooks import HarnessTurnContext
+    from app.harness.tools import register_all_tools
+    from app.services.hub.wallgarden_hub import wallgarden_hub
+
     patch_server("_channel_live_now", _no_stream)
     patch_server("search_youtube_videos", fake_search({("fox", "live"): FOX_LIVE}))
     patch_server("filter_blocked_videos", lambda hits: hits)
-    client = TestClient(fastapi_app)
-    body = {"session_id": "live-net-test", "message": "fox live news",
-            "current_canvas": '<div id="dashboard-grid"></div>', "canvas_version": 0,
-            "provider": "vllm", "model": "nemotron35"}
-    with client.stream("POST", "/session/message", json=body) as r:
-        text = "".join(r.iter_text())
-    events = [json.loads(l[6:]) for l in text.splitlines() if l.startswith("data: ")]
-    debug = [e for e in events if e.get("type") == "debug"]
-    assert debug and debug[0].get("id_prefix") == "live"
-    html = "".join(e.get("content", "") for e in events if e.get("type") == "component")
-    assert "bs4rhXlRGC4" in html
-    assert "SVKuiggXCdI" not in html
+
+    async def _pass(vids, **kw):
+        return list(vids)
+    monkeypatch.setattr(wallgarden_hub, "filter_videos", _pass)
+
+    tool = register_all_tools().get("youtube_search")
+    out = asyncio.run(tool.handler(
+        tool.args_model(query="fox live news", order="live", auto_play=False),
+        HarnessTurnContext(session_id="live-net-test", user_message="fox live news"),
+    ))
+    assert out["videos"][0]["video_id"] == "bs4rhXlRGC4"
+    assert all(v["video_id"] != "SVKuiggXCdI" for v in out["videos"])
 
 
 # A trimmed /live page from 2026-10-11: @CNN resolved to its 24/7 stream while
@@ -188,15 +193,28 @@ def _route(message):
     return [json.loads(l[6:]) for l in text.splitlines() if l.startswith("data: ")]
 
 
-def test_put_on_fox_news_plays_the_stream_not_a_headline_card(patch_server):
+def test_put_on_fox_news_plays_the_stream_via_youtube_tool(patch_server, monkeypatch):
+    import asyncio
+    from app.canvas_manager import get_session_canvas
+    from app.harness.hooks import HarnessTurnContext
+    from app.harness.tools import register_all_tools
+    from app.services.hub.wallgarden_hub import wallgarden_hub
+
     patch_server("_channel_live_now", _no_stream)
     patch_server("search_youtube_videos", fake_search({("fox", "live"): FOX_LIVE}))
     patch_server("filter_blocked_videos", lambda hits: hits)
-    events = _route("put on fox news")
-    debug = [e for e in events if e.get("type") == "debug"]
-    assert debug and debug[0].get("id_prefix") == "live", debug
-    html = "".join(e.get("content", "") for e in events if e.get("type") == "component")
-    assert "bs4rhXlRGC4" in html
+
+    async def _pass(vids, **kw):
+        return list(vids)
+    monkeypatch.setattr(wallgarden_hub, "filter_videos", _pass)
+
+    tool = register_all_tools().get("youtube_search")
+    out = asyncio.run(tool.handler(
+        tool.args_model(query="put on fox news", order="live", auto_play=True),
+        HarnessTurnContext(session_id="live-net-fox", user_message="put on fox news"),
+    ))
+    assert out["videos"][0]["video_id"] == "bs4rhXlRGC4"
+    assert "bs4rhXlRGC4" in (get_session_canvas("live-net-fox") or "")
 
 
 def test_the_router_built_live_widget_uses_the_network_picker_too(patch_server):

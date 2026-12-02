@@ -156,11 +156,17 @@ def test_shared_web_search_raises_when_it_cannot_answer(monkeypatch, reply, erro
 # ── the tool contract: no retry advice on an outage ─────────────────────────
 
 def test_tool_never_advises_retry_when_backends_are_down(monkeypatch):
+    from app.harness.hooks import HarnessTurnContext
+    from app.harness.tools import register_all_tools
+
     async def down(q, limit=6):
         return [], True
     monkeypatch.setattr(m, "web_search_ex", down)
-    out = _run(m.internal_tool_execute(m.InternalToolRequest(
-        tool="html_notes_web_search", args={"query": "sandals"})))
+    tool = register_all_tools().get("web_search")
+    out = _run(tool.handler(
+        tool.args_model(query="sandals"),
+        HarnessTurnContext(session_id="test-search-down", user_message="sandals"),
+    ))
     assert out["is_error"] is True
     msg = out["message"].lower()
     assert "do not retry" in msg
@@ -168,11 +174,17 @@ def test_tool_never_advises_retry_when_backends_are_down(monkeypatch):
 
 
 def test_tool_allows_one_reword_on_a_genuine_miss(monkeypatch):
+    from app.harness.hooks import HarnessTurnContext
+    from app.harness.tools import register_all_tools
+
     async def empty(q, limit=6):
         return [], False
     monkeypatch.setattr(m, "web_search_ex", empty)
-    out = _run(m.internal_tool_execute(m.InternalToolRequest(
-        tool="html_notes_web_search", args={"query": "zxqw"})))
+    tool = register_all_tools().get("web_search")
+    out = _run(tool.handler(
+        tool.args_model(query="zxqw"),
+        HarnessTurnContext(session_id="test-search-miss", user_message="zxqw"),
+    ))
     assert not out.get("is_error")
     assert "one more time" in out["message"].lower()
 

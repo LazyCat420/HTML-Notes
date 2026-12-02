@@ -143,19 +143,23 @@ class TestRemoveSafety:
 
 
 class TestToolEndpoints:
-    """End-to-end through the real internal tool executor, not just its helpers."""
+    """End-to-end through the real in-repo harness canvas tools."""
 
     @staticmethod
     def _canvas():
-        return _canvas()
+        return '<div id="dashboard-grid" class="dashboard-grid">' + _canvas() + "</div>"
 
     @pytest.mark.asyncio
     async def test_read_dom_returns_actionable_ids(self):
-        from app.main import InternalToolRequest, internal_tool_execute
-        res = await internal_tool_execute(InternalToolRequest(
-            tool="canvas_read_dom", args={"canvas_html": self._canvas()}))
-        # Was 0 on a canvas full of widgets: it selected `.glass-card`, which no
-        # factory widget uses.
+        from app.canvas_manager import set_session_canvas
+        from app.harness.hooks import HarnessTurnContext
+        from app.harness.tools import register_all_tools
+
+        sid = "test-tool-read-dom"
+        set_session_canvas(sid, self._canvas())
+        reg = register_all_tools()
+        tool = reg.get("canvas_read")
+        res = await tool.handler(tool.args_model(), HarnessTurnContext(session_id=sid, user_message="read"))
         assert res["component_count"] == 3
         for c in res["components"]:
             assert c["id"] and c["selector"] == f"#{c['id']}"
@@ -166,25 +170,39 @@ class TestToolEndpoints:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("selector", [".widget-container", "div"])
     async def test_ambiguous_remove_is_refused_with_candidates(self, selector):
-        from app.main import InternalToolRequest, internal_tool_execute
-        res = await internal_tool_execute(InternalToolRequest(
-            tool="canvas_modify_dom",
-            args={"canvas_html": self._canvas(), "css_selector": selector,
-                  "action": "remove"}))
+        from app.canvas_manager import set_session_canvas
+        from app.harness.hooks import HarnessTurnContext
+        from app.harness.tools import register_all_tools
+
+        sid = f"test-tool-ambig-{selector}"
+        set_session_canvas(sid, self._canvas())
+        reg = register_all_tools()
+        tool = reg.get("canvas_modify_dom")
+        res = await tool.handler(
+            tool.args_model(css_selector=selector, action="remove"),
+            HarnessTurnContext(session_id=sid, user_message="remove"),
+        )
         assert res.get("is_error") is True
         assert "refusing to guess" in res["error"]
         assert len(res["candidates"]) == 3
 
     @pytest.mark.asyncio
     async def test_id_remove_succeeds_and_reports_what_it_removed(self):
-        from app.main import InternalToolRequest, internal_tool_execute
-        res = await internal_tool_execute(InternalToolRequest(
-            tool="canvas_modify_dom",
-            args={"canvas_html": self._canvas(),
-                  "css_selector": "#traffic-c20bc01b", "action": "remove"}))
+        from app.canvas_manager import get_session_canvas, set_session_canvas
+        from app.harness.hooks import HarnessTurnContext
+        from app.harness.tools import register_all_tools
+
+        sid = "test-tool-id-remove"
+        set_session_canvas(sid, self._canvas())
+        reg = register_all_tools()
+        tool = reg.get("canvas_modify_dom")
+        res = await tool.handler(
+            tool.args_model(css_selector="#traffic-c20bc01b", action="remove"),
+            HarnessTurnContext(session_id=sid, user_message="remove"),
+        )
         assert res["success"] is True
-        # A bare {"success": true} is what let a mistarget go unnoticed.
         assert res["affected"] == {"id": "traffic-c20bc01b", "type": "iframe_app",
                                    "title": "San Jose → SF"}
-        assert "traffic-c20bc01b" not in res["rendered_html"]
-        assert "traffic-10cd8af3" in res["rendered_html"]  # the others survive
+        updated = get_session_canvas(sid)
+        assert "traffic-c20bc01b" not in updated
+        assert "traffic-10cd8af3" in updated

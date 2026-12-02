@@ -11,8 +11,6 @@ from fastapi.testclient import TestClient
 
 from app import canvas_manager, database
 from app.main import app
-from app.routes.internal import internal_tool_execute
-from app.main import InternalToolRequest
 from app.services.search import _is_public_http_url_async, safe_public_request
 from app.widgets.factory import _safe_dom_id, generate_widget_html
 
@@ -27,55 +25,12 @@ CFG = {
 }
 
 
-def test_internal_execute_fails_closed_503_when_no_token_configured(monkeypatch, patch_server):
-    monkeypatch.delenv("INTERNAL_EXECUTE_TOKEN", raising=False)
-    monkeypatch.delenv("RUNTIME_AUTH_SECRET", raising=False)
-    patch_server("_fetch_secret", AsyncMock(return_value=""))
-
+def test_legacy_internal_execute_route_is_retired():
     res = client.post(
         "/internal/execute",
         json={"tool": "html_notes_search_notes", "args": {"query": "test"}},
     )
-    assert res.status_code == 503
-
-
-def test_internal_execute_requires_matching_token_when_configured(monkeypatch, patch_server):
-    token = f"tok_{secrets.token_hex(16)}"
-    monkeypatch.delenv("RUNTIME_AUTH_SECRET", raising=False)
-    patch_server("_fetch_secret", AsyncMock(return_value=token))
-
-    missing = client.post(
-        "/internal/execute",
-        json={"tool": "html_notes_search_notes", "args": {"query": "test"}},
-    )
-    assert missing.status_code == 401
-
-    wrong = client.post(
-        "/internal/execute",
-        headers={"x-internal-token": f"wrong_{secrets.token_hex(8)}"},
-        json={"tool": "html_notes_search_notes", "args": {"query": "test"}},
-    )
-    assert wrong.status_code == 401
-
-    valid = client.post(
-        "/internal/execute",
-        headers={"x-internal-token": token},
-        json={"tool": "html_notes_search_notes", "args": {"query": "test"}},
-    )
-    assert valid.status_code == 200
-
-
-@pytest.mark.asyncio
-async def test_internal_execute_direct_python_call_without_http_request(monkeypatch, patch_server):
-    monkeypatch.delenv("INTERNAL_EXECUTE_TOKEN", raising=False)
-    monkeypatch.delenv("RUNTIME_AUTH_SECRET", raising=False)
-    patch_server("_fetch_secret", AsyncMock(return_value=""))
-
-    out = await internal_tool_execute(
-        InternalToolRequest(tool="html_notes_search_notes", args={"query": "hello"}),
-        request=None,
-    )
-    assert isinstance(out, dict) and "results" in out
+    assert res.status_code == 404
 
 
 def test_custom_widget_route_sends_sandbox_csp_and_nosniff():

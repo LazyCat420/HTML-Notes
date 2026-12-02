@@ -74,11 +74,12 @@ test("thumbs down (or clearing a like) takes the song back out of favorites", wi
   assert.equal(del.body.path, "youtube://song1");
 }));
 
-test("wallgarden still gets the per-video rating", withTimers(async () => {
+test("wallgarden still gets the per-video rating via same-origin hub proxy", withTimers(async () => {
   const env = loadFactory();
   const w = await playing(env);
   w.sendThumb("down");
-  const wg = env.fetchCalls.find(c => c.url.includes(":8007/sync/global"));
+  const wg = env.fetchCalls.find(c => c.url === "/api/hub/wallgarden/feedback");
   assert.ok(wg);
-  assert.equal(wg.body.fields.ratings.song1.r, -5);
+  assert.equal(wg.body.action, "dislike");
+  assert.equal(wg.body.video_id, "song1");
 }));

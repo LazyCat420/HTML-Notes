@@ -25,12 +25,15 @@ def test_no_prism_url_remains():
 @respx.mock
 @pytest.mark.asyncio
 async def test_agent_dependency_status_targets_lazy_agent():
-    route = respx.get(f"{LAZY_AGENT_URL}/config").respond(200, json={})
+    route = respx.get(f"{LAZY_AGENT_URL}/vllm-shim/canary").respond(
+        200, json={"ok": True, "healthy_generation_boxes": 2}
+    )
     status = await m._agent_dependency_status()
     assert status["ok"] is True
     assert status["gateway"] == LAZY_AGENT_URL
+    assert status["shim"].startswith(f"{LAZY_AGENT_URL}/vllm-shim/")
     assert route.called
-    # Attribution: the gateway must see html-notes/admin, not default/anonymous.
+    # Attribution: the gateway must see html-notes-client/admin, not default/anonymous.
     headers = route.calls.last.request.headers
     assert headers["x-project"] == m.AGENT_PROJECT
     assert headers["x-username"] == m.AGENT_USERNAME
@@ -38,29 +41,31 @@ async def test_agent_dependency_status_targets_lazy_agent():
 
 @respx.mock
 @pytest.mark.asyncio
-async def test_agent_dependency_status_reports_unreachable_gateway():
-    respx.get(f"{LAZY_AGENT_URL}/config").respond(status_code=503)
+async def test_agent_dependency_status_reports_unreachable_gateway(patch_server):
+    patch_server("VLLM_ENDPOINTS", [])
+    respx.get(f"{LAZY_AGENT_URL}/vllm-shim/canary").respond(status_code=503)
     status = await m._agent_dependency_status()
     assert status["ok"] is False
-    assert "503" in status["error"]
+    assert "error" in status
 
 
 @respx.mock
 @pytest.mark.asyncio
 async def test_models_route_fetches_config_from_lazy_agent():
-    route = respx.get(f"{LAZY_AGENT_URL}/config").respond(
-        200, json={"textToText": {"models": {}}})
+    route = respx.get(f"{LAZY_AGENT_URL}/config?includeLocal=true").respond(
+        200, json={"textToText": {"models": {"vllm-2": [{"name": "DeepSeek-V4.1-Flash-1017"}]}}}
+    )
     await message_route.get_models()
     assert route.called
-    # Attribution: the gateway must see html-notes/admin, not default/anonymous.
     headers = route.calls.last.request.headers
     assert headers["x-project"] == m.AGENT_PROJECT
     assert headers["x-username"] == m.AGENT_USERNAME
 
 
 def test_agent_turn_targets_lazy_agent_only():
-    """The turn handler must not branch on a removed Prism mode."""
-    from tests._sources import MESSAGE_SRC
+    """The turn handler and LLM gateway must never reference Prism."""
+    from tests._sources import HARNESS_GATEWAY_SRC, MESSAGE_SRC
     assert "PRISM_URL" not in MESSAGE_SRC
+    assert "PRISM_URL" not in HARNESS_GATEWAY_SRC
+    assert "LAZY_AGENT_URL" in HARNESS_GATEWAY_SRC
     assert "use_lazy_agent" not in MESSAGE_SRC
-    assert "target_url = LAZY_AGENT_URL" in MESSAGE_SRC

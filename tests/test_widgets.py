@@ -296,9 +296,11 @@ def test_music_player_carries_kind_base_and_embeds_the_walkman_card():
     out = generate_widget_html(
         "mini_music_player", "w-music",
         {"genre": "jungle", "kind": "genre", "autoplay": True})
-    assert "musicPlayerWidget({ genre: &quot;jungle&quot;, kind: &quot;genre&quot;," in out
-    assert "base: &quot;http" in out, "service base URL must be baked in"
-    assert "cardUrl:" in out, "walkman card URL must be baked in"
+    assert 'x-data="musicPlayerWidget({' in out
+    assert "&quot;genre&quot;: &quot;jungle&quot;" in out
+    assert "&quot;kind&quot;: &quot;genre&quot;" in out
+    assert "&quot;base&quot;: &quot;http" in out, "service base URL must be baked in"
+    assert "&quot;cardUrl&quot;:" in out, "walkman card URL must be baked in"
     assert 'x-ref="walkman"' in out, "the walkman card iframe is missing"
     assert ':src="walkmanSrc"' in out, "the iframe must be driven by walkmanSrc"
     assert '@load="onWalkmanLoad()"' in out, "the iframe must hand its state over on load"

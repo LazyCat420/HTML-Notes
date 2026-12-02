@@ -99,14 +99,6 @@ def test_fastpath_uses_the_shared_predicate(q, expect):
     assert m.is_conversion_ask(q) is expect
 
 
-def test_fastpath_calls_the_shared_predicate_in_source():
-    from tests._sources import SERVER_SRC as src
-    assert "if is_conversion_ask(text_clean):" in src
-    assert "CONVERT_INTENT_RE.search(text_clean)" not in src, (
-        "the always-on fast path must go through is_conversion_ask so all three "
-        "converter entry points share one definition")
-
-
 def test_converter_is_registered_and_renders():
     from app.widgets.factory import WIDGET_RENDERERS
     assert "converter" in WIDGET_RENDERERS
@@ -124,10 +116,9 @@ async def test_fx_rejects_bad_base():
     assert await m.fetch_fx_rates("12") == {}
 
 
-def test_router_and_prompt_know_converter():
-    assert "converter" in m.ROUTER_WIDGETS
-    from tests._sources import SERVER_SRC as src
-    assert "widget_type='converter'" in src
+def test_widget_catalog_knows_converter():
+    from app.harness.hydration import WIDGET_CATALOG
+    assert any(w["type"] == "converter" for w in WIDGET_CATALOG)
 
 
 # ── Reminder widget ──────────────────────────────────────────────────────────

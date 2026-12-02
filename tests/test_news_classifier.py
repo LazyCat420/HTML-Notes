@@ -168,10 +168,8 @@ def test_exclusion_flags_win():
 
 
 def test_the_five_regex_branches_are_gone():
-    """No module BINDS the retired regexes. Checked on the AST: the comment in
-    app/main.py explaining why they were retired names them, and a substring
-    scan would fail on the very prose that records the fix."""
-    from tests._sources import trees, MESSAGE_SRC
+    """No module binds the retired regex branches."""
+    from tests._sources import trees
     bound = set()
     for _name, tree in trees():
         for node in ast.walk(tree):
@@ -181,25 +179,3 @@ def test_the_five_regex_branches_are_gone():
                         bound.add(t.id)
     assert "MARKET_RESEARCH_RE" not in bound
     assert "_NEWS_SYNTH_RE" not in bound
-    assert "classify_news_ask(" in MESSAGE_SRC
-
-
-def test_news_dispatch_precedes_the_llm_router_and_the_cascade():
-    """Structural: the pre-router runs before route_with_llm AND before the
-    mode-gated cascade, so no news ask can reach either."""
-    from tests._sources import MESSAGE_SRC
-    tree = ast.parse(MESSAGE_SRC)
-    fn = next(n for n in ast.walk(tree)
-              if isinstance(n, ast.AsyncFunctionDef) and n.name == "send_message")
-    order = []
-    for node in ast.walk(fn):
-        if isinstance(node, ast.Call):
-            f = node.func
-            name = f.id if isinstance(f, ast.Name) else getattr(f, "attr", "")
-            if name in ("classify_news_ask", "route_with_llm"):
-                order.append((node.lineno, name))
-    order.sort()
-    names = [n for _, n in order]
-    assert "classify_news_ask" in names and "route_with_llm" in names
-    assert names.index("classify_news_ask") < names.index("route_with_llm")
-    assert names.index("classify_news_ask") < names.index("route_with_llm")

@@ -14,7 +14,6 @@ from app import main as main_module
 from app import list_config
 from app.list_config import ListBuildUnavailable, build_list_config
 from app.list_grounding import GroundingUnavailable
-from app.routes.fast_path import resolve_fast_path_config
 
 FACTUAL = "top action movies of 2026 give me a list"
 
@@ -264,20 +263,6 @@ def test_factual_fallback_prompt_carries_hard_requirements(monkeypatch):
     assert "2026" in prompt
     assert "action" in prompt
     assert cfg["items"] == ["Spider-Man: Brand New Day"]
-
-
-# ── 8. unavailable builder yields an error frame, commits nothing ──────────
-
-def test_fast_path_config_reports_list_build_unavailable(monkeypatch):
-    async def builder():
-        raise ListBuildUnavailable("no item satisfied the requested year/genre")
-
-    base = {"title": "Old"}
-    cfg, error_sse = _run(resolve_fast_path_config("checklist", base, builder))
-
-    assert cfg == {"title": "Old"}
-    assert "LIST_BUILD_UNAVAILABLE" in error_sse
-    assert '"type": "done"' in error_sse
 
 
 # ── 9. the generic path still persists once ────────────────────────────────

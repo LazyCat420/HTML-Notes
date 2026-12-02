@@ -83,29 +83,18 @@ def test_answer_ask_re_matches_dynamic_interrogatives():
         assert m.ANSWER_ASK_RE.search(q.lower()), f"ANSWER_ASK_RE failed to match '{q}'"
 
 
-def test_dynamic_question_routes_to_answer_card(monkeypatch):
-    """'how is trump going to reopen the strait' must route to answer data_card, not checklist."""
-    from fastapi.testclient import TestClient
-    from unittest.mock import AsyncMock
+def test_dynamic_question_is_not_hijacked_by_ui_controls():
+    """'how is trump going to reopen the strait' must reach the agent harness, not checklist/UI controls."""
+    import asyncio
+    from types import SimpleNamespace
+    from app.harness.ui_controls import try_handle_ui_control
 
-    client = TestClient(m.app)
-    # Mock build_answer_config so it doesn't need external LLM / web
-    mock_config = {"title": "Reopening the Strait", "answer": "Analysis of the strait reopening plans...", "items": []}
-    monkeypatch.setattr("app.config_builders.build_answer_config", AsyncMock(return_value=mock_config))
-
-    res = client.post("/session/message", json={
-        "session_id": "test_dynamic_session",
-        "message": "how is trump going to reopen the strait"
-    })
-    assert res.status_code == 200
-    debug_frames = [
-        json.loads(line[len("data: "):])
-        for line in res.text.split("\n")
-        if line.startswith("data: ") and '"type": "debug"' in line
-    ]
-    assert debug_frames, "Expected at least one debug frame"
-    first_debug = debug_frames[0]
-    assert first_debug.get("id_prefix") == "answer", f"Expected id_prefix='answer', got: {first_debug}"
-    assert first_debug.get("widget_type") == "data_card", f"Expected data_card, got: {first_debug}"
-    assert first_debug.get("widget_type") != "checklist", "CRITICAL BUG: Routed to checklist!"
+    req = SimpleNamespace(
+        session_id="test_dynamic_session",
+        message="how is trump going to reopen the strait",
+        current_canvas="",
+        canvas_version=0,
+        focus_widget_id=None,
+    )
+    assert asyncio.run(try_handle_ui_control(req, 1)) is None
 

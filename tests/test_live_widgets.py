@@ -55,7 +55,10 @@ def test_recipe_is_derived_from_the_live_types_only(wtype, cfg, expected):
     assert cm.derive_widget_recipe(wtype, cfg) == expected
 
 
-def test_fast_path_weather_turn_remembers_its_recipe_in_memory_and_sqlite(patch_server):
+@pytest.mark.asyncio
+async def test_harness_weather_commit_remembers_its_recipe_in_memory_and_sqlite(patch_server):
+    from app.harness.hydration import commit_widget_to_canvas
+
     _seed()
 
     async def fake_weather(location):
@@ -63,13 +66,13 @@ def test_fast_path_weather_turn_remembers_its_recipe_in_memory_and_sqlite(patch_
                 "daily": [], "title": "Tokyo"}
     patch_server("get_weather", fake_weather)
 
-    res = client.post("/session/message", json={
-        "session_id": SESSION, "message": "weather in tokyo", "provider": "vllm",
-        "model": "nemotron35", "current_canvas": EMPTY})
-    assert res.status_code == 200
+    wid, evt, wtype, _cfg = await commit_widget_to_canvas(
+        SESSION, "weather", {"location": "Tokyo"}, user_message="weather in tokyo"
+    )
+    assert evt and wtype == "weather"
     recipes = m._session_widget_recipes.get(SESSION) or {}
     assert recipes, "no recipe remembered for the weather widget"
-    wid, recipe = next(iter(recipes.items()))
+    recipe = recipes[wid]
     assert wid.startswith("weather-")
     assert recipe["spec"] == {"type": "weather", "query": "Tokyo"}
     assert recipe["widget_type"] == "weather"

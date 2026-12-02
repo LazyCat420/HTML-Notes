@@ -1024,6 +1024,8 @@ document.addEventListener('alpine:init', () => {
         webBase: cfg.webBase || `http://${window.location.hostname}:3232`,
         wallgardenUrl: cfg.wallgardenUrl || 'http://10.0.0.16:8007',
         streamTicket: cfg.streamTicket || '',
+        initialTracks: Array.isArray(cfg.tracks) ? cfg.tracks : [],
+        queueLabel: cfg.queueLabel || '',
         isEndless: cfg.endless !== false,
         es: null,
         streamStatus: '',
@@ -1248,6 +1250,17 @@ document.addEventListener('alpine:init', () => {
                 this.walkmanFitObserver.observe(this.$el);
             }
 
+            if (this.initialTracks && this.initialTracks.length > 0) {
+                // Explicit library/playlist/favorites/smart-mix queue supplied by music_hub
+                this.resolvedType = 'queue';
+                this.streamStatus = this.queueLabel || '';
+                const landed = this.enqueue(this.initialTracks);
+                if (landed > 0) {
+                    this.playAt(0, { auto: true });
+                    return;
+                }
+            }
+
             const term = this.genreFilter || 'lo-fi';
             // Routing tags "X music" phrasing kind=genre and named acts
             // kind=artist. Unknown → genre first: the genre pipeline is strict
@@ -1274,6 +1287,19 @@ document.addEventListener('alpine:init', () => {
         },
 
         asTrack(v) {
+            if (v && v.isYoutube === false) {
+                const localPath = v.path || v.id || '';
+                return {
+                    id: v.id || localPath,
+                    title: v.title || localPath,
+                    artist: v.artist || 'Unknown Artist',
+                    album: v.album || '',
+                    duration: Number(v.duration) || 0,
+                    path: localPath,
+                    isYoutube: false,
+                    source: v.source || 'local',
+                };
+            }
             const vid = v.id || v.youtubeId || (typeof v.track_id === 'string' && v.track_id.startsWith('youtube://') ? v.track_id.slice(10) : '');
             return {
                 id: vid,
@@ -1581,7 +1607,8 @@ document.addEventListener('alpine:init', () => {
                 this.audio.src = this.streamTicket ? `${streamUrl}?ticket=${encodeURIComponent(this.streamTicket)}` : streamUrl;
             } else {
                 const encodedPath = encodeURIComponent(this.currentTrack.path);
-                this.audio.src = `${this.base}/api/music/stream?path=${encodedPath}`;
+                const baseLocal = `${this.base}/api/music/stream?path=${encodedPath}`;
+                this.audio.src = this.streamTicket ? `${baseLocal}&ticket=${encodeURIComponent(this.streamTicket)}` : baseLocal;
             }
             this.recordPlayHistory(this.currentTrack);
             this.maybeRefill();
@@ -2102,23 +2129,16 @@ document.addEventListener('alpine:init', () => {
 
             if (this.thumbState === null) return; // toggled off: nothing else to rate
 
-            // Wallgarden feed: rate the video. Only the ratings key — the
-            // server merges fields (last write wins per entry), exactly the
-            // shape the wallgarden extension writes for LIKE/DISLIKE.
+            // Wallgarden feed: route through html-notes same-origin proxy (avoids cross-origin CORS issues).
             if (track.isYoutube) {
-                fetch(`${this.wallgardenUrl || 'http://10.0.0.16:8007'}/sync/global`, {
-                    method: 'PUT',
+                fetch('/api/hub/wallgarden/feedback', {
+                    method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
-                        fields: {
-                            ratings: {
-                                [track.id]: {
-                                    r: sentiment === 'up' ? 5 : -5,
-                                    t: Date.now(),
-                                    v: { title: track.title, channelName: track.artist || '' },
-                                },
-                            },
-                        },
+                        action: sentiment === 'up' ? 'like' : 'dislike',
+                        video_id: track.id,
+                        title: track.title || '',
+                        channel_name: track.artist || '',
                     }),
                 }).catch(() => {});
             }
@@ -2822,6 +2842,7 @@ document.addEventListener('alpine:init', () => {
         // just remember them (e.g. for a future state push).
         crtVolume: 100,
         crtPowerOn: true,
+        wgState: '',
         get tvHeight() {
             // No drawer: the cabinet's height IS the widget's height.
             return this.tvBaseH;
@@ -2999,11 +3020,37 @@ document.addEventListener('alpine:init', () => {
             this.videoId = id;
             this.error = '';
             this.watchUrl = '';
+            this.wgState = '';
             this.attemptedIds.push(id);
             // The card owns everything YouTube: the static burst, the dial
             // spin, the iframe swap, the power-on flash and the OSD. channel
             // is this attempt's 0-based index into the tuning history.
             this.sendCrt({ action: 'tune', video: id, title: this.title, channel: this.attemptedIds.length - 1 });
+            // Sync watched event back to Wallgarden through same-origin hub proxy
+            if (id && typeof fetch === 'function') {
+                fetch('/api/hub/wallgarden/feedback', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action: 'watched', video_id: id, title: this.title || '' }),
+                }).catch(() => {});
+            }
+        },
+
+        wallgardenFeedback(action) {
+            if (!this.videoId || !action || typeof fetch !== 'function') return;
+            this.wgState = action;
+            fetch('/api/hub/wallgarden/feedback', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    action,
+                    video_id: this.videoId,
+                    title: this.title || '',
+                }),
+            }).catch(() => {});
+            if (action === 'dislike') {
+                this.channelUp();
+            }
         },
 
         // Resize from the cabinet's own bezel. The card (crt/player.html) owns

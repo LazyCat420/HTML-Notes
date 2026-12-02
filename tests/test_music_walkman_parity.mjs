@@ -201,8 +201,9 @@ test("sendThumb('down') sends target=song to radio/feedback without banning the 
   assert.equal(fb.body.target, "song");
   assert.equal(fb.body.sentiment, "disliked");
   assert.equal(w.queue.filter(t => t.artist === "Artist A").length, 2, "song dislike must keep artist tracks");
-  const wg = env.fetchCalls.find(c => c.url === "http://10.0.0.77:8007/sync/global");
-  assert.ok(wg, "must honor configured wallgardenUrl");
+  const wg = env.fetchCalls.find(c => c.url === "/api/hub/wallgarden/feedback");
+  assert.ok(wg, "must sync dislike through same-origin Wallgarden hub proxy");
+  assert.equal(wg.body.action, "dislike");
   w.destroy();
 }));
 

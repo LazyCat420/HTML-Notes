@@ -180,11 +180,10 @@ test("router catalog makes kind REQUIRED and the builder sanitizes it", () => {
     "builder must sanitize kind to genre|artist|empty");
 });
 
-test("the music fast lane no longer hardcodes a kind or a default genre", () => {
-  const lane = mainPy.slice(mainPy.indexOf("3. Music"), mainPy.indexOf("4. LISTS"));
-  assert.ok(lane.length > 200, "could not slice the music lane");
-  assert.doesNotMatch(lane, /"kind": "genre"/, "no hardcoded genre kind");
-  assert.doesNotMatch(lane, /or "lofi"/, "no invented default genre");
+test("music requests route through the in-repo harness music_play tool (no fast-lane hardcoding)", () => {
+  const musicToolsPy = readFileSync(join(here, "..", "app", "harness", "tools", "music_tools.py"), "utf8");
+  assert.match(musicToolsPy, /name="music_play"/, "music_play tool must exist in harness");
+  assert.match(musicToolsPy, /"kind": args\.kind/, "music_play must pass through kind without hardcoding genre");
 });
 
 // The component itself must still accept a legacy positional call — notes

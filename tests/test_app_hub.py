@@ -184,6 +184,9 @@ def test_app_hub_regex_positive_and_negative_controls():
 # ── renderer + registries ────────────────────────────────────────────────────
 
 def test_app_grid_registered_everywhere():
+    from app.harness.hydration import WIDGET_CATALOG
+    from app.harness.tools import register_all_tools
+
     assert "app_grid" in WIDGET_RENDERERS
     assert m._CANVAS_CLASS_TYPE["app-grid-widget"] == "app_grid"
     assert m._CANVAS_XDATA_TYPE["appGridWidget"] == "app_grid"
@@ -191,9 +194,9 @@ def test_app_grid_registered_everywhere():
     assert "app_grid" in m.REUSABLE_WIDGET_TYPES
     assert m._WIDGET_TYPE_ALIASES["app_hub"] == "app_grid"
     assert "apps" in m._CONTENT_KEYS
-    assert {"html_notes_list_services", "html_notes_open_app",
-            "html_notes_curate_app"} <= m._INTERNAL_EXECUTE_TOOLS
-    assert "app_grid" in m.ROUTER_WIDGETS
+    tool_names = set(register_all_tools().names())
+    assert {"apps_list", "apps_open", "apps_execute_action"} <= tool_names
+    assert any(w["type"] == "app_grid" for w in WIDGET_CATALOG)
 
 
 def test_render_app_grid_smoke():
@@ -447,11 +450,13 @@ async def test_actions_prompt_block_flags_destructive():
 
 
 def test_action_confirm_registered_everywhere():
+    from app.harness.tools import register_all_tools
     from app.widgets.factory import WIDGET_RENDERERS
+
     assert "action_confirm" in WIDGET_RENDERERS
     assert m._CANVAS_XDATA_TYPE["actionConfirmWidget"] == "action_confirm"
     assert m._CANVAS_CLASS_TYPE["action-confirm-widget"] == "action_confirm"
-    assert {"html_notes_app_action", "html_notes_list_actions"} <= m._INTERNAL_EXECUTE_TOOLS
+    assert {"apps_execute_action"} <= set(register_all_tools().names())
 
 
 # ── dynamic docker container discovery & opening ─────────────────────────────

@@ -34,15 +34,24 @@ _ENDPOINT_LAST_FAILURE: dict = {}
 
 
 def _configured_vllm_urls() -> list[str]:
-    """Collect deduplicated local vLLM URLs, honoring VLLM_URL overrides or env config first."""
+    """Collect deduplicated local vLLM URLs: LAS /vllm-shim first, then direct fallbacks."""
     from app import config as _cfg
-    configured_urls = list(getattr(main, "VLLM_ENDPOINTS", None) or [])
+
+    urls: list[str] = []
+    # Consolidate through LAS /vllm-shim first when available unless VLLM_URL was explicitly overridden.
     vllm_primary = str(getattr(main, "VLLM_URL", "") or "").strip()
     default_url = getattr(main, "_DEFAULT_VLLM_URL", getattr(_cfg, "_DEFAULT_VLLM_URL", ""))
     vllm_explicit = bool(os.getenv("VLLM_URL")) or (bool(vllm_primary) and vllm_primary != default_url)
-    urls: list[str] = []
+    if not vllm_explicit:
+        las = str(getattr(main, "LAZY_AGENT_URL", getattr(_cfg, "LAZY_AGENT_URL", "")) or "").strip().rstrip("/")
+        shim = str(getattr(main, "VLLM_SHIM_PATH", getattr(_cfg, "VLLM_SHIM_PATH", "/vllm-shim/qwen")) or "/vllm-shim/qwen").strip("/")
+        if las:
+            urls.append(f"{las}/{shim}")
+
+    configured_urls = list(getattr(main, "VLLM_ENDPOINTS", None) or [])
     if vllm_primary and (not configured_urls or vllm_explicit):
-        urls.append(vllm_primary)
+        if vllm_primary not in urls:
+            urls.append(vllm_primary)
     for u in configured_urls:
         if u and u not in urls:
             urls.append(u)
@@ -306,188 +315,6 @@ async def _fast_multimodal_json(content: list, max_tokens: int = 300,
         _fast_model["name"] = None
         logger.warning(f"_fast_multimodal_json failed: {type(e).__name__}: {e}")
         return None
-
-
-async def route_with_llm(message: str, context_block: str) -> Optional[dict]:
-    """Classify an ask the fast lane missed into one or more server-buildable
-    widgets, or a deferral. `context_block` is build_turn_context()'s bundle:
-    recent turns (with a content gist) + the widgets on the canvas now — so the
-    router can recognise a follow-up and target the widget it refines. Returns:
-      {"widgets": [{"type", "query", "modifiers", "target"}], "reason"} to
-        build+spawn (target = a canvas widget id to UPDATE in place, or omitted), or
-      {"reply": "<sentence>"} when the ask needs nothing fetched or built —
-        a greeting, thanks, a reaction, a question answerable from context —
-        streamed as a chat bubble, no widget, or
-      {"defer": true} to hand off to the full agent (removals, edits, note
-      dictation, custom widgets), or
-      None on any model failure — the caller then falls back to the agent, so the
-    router is a pure latency/quality optimization and never a hard gate.
-
-    The returned dict also carries `checks` — the PRE-FLIGHT answers (see
-    _preflight_block). This pass already has the message AND the canvas context,
-    and on the research-deferral path its whole output used to be logged and
-    thrown away, so asking it a handful of yes/no questions costs no extra call
-    and no extra latency. `checks` is best-effort: a missing or malformed object
-    yields {} and every downstream consumer degrades to today's behaviour."""
-    catalog = "\n".join(f"- {name}: {spec}" for name, (_p, spec) in ROUTER_WIDGETS.items())
-    data = await fast_llm_json(
-        "You are the router for a live dashboard. Choose the widget(s) that best "
-        "serve the user and the search query for each. Return ONLY a JSON object, "
-        "no prose, no code fence:\n"
-        '{"widgets": [{"type": "<type>", "query": "<query>", "modifiers": {}, '
-        '"target": "<canvas widget id or omit>"}], "reason": "<=8 words", '
-        '"checks": {"is_arithmetic": <bool>, "needs_fresh_data": <bool>, '
-        '"wants": "<converse|answer|watch|listen|see|track|compute|remember|ui-control>", '
-        '"subject": "<the real subject, disambiguated>", '
-        '"unknowns": ["<what you would still have to look up>"]}}\n'
-        "Rules:\n"
-        # THE FIRST QUESTION. Every tier used to have exactly two outputs —
-        # which widget, or defer to the agent — so a greeting had no legal
-        # outcome except a widget, and with a finance canvas as context "hello"
-        # became "lead with news + trending stocks". Reply is now a verdict.
-        "- FIRST decide whether this ask needs anything fetched or built at all. "
-        "If it is a PURE social pleasantry, greeting, thanks, reaction, or small talk "
-        '(e.g. "hello", "thanks!", "nice", "how are you"), return '
-        '{"reply": "<one or two natural sentences>", "reason": "<=8 words"} and '
-        "NOTHING else: no widgets, no defer.\n"
-        "- BUT if the ask is a SUBSTANTIVE QUESTION, follow-up, recipe/cooking question, "
-        'or inquiry about facts/cards/topics (e.g. "so i shouldn\'t boil the sausages?", '
-        '"even raw?", "tell me why", "how do I cook them?"), do NOT answer it in a fast reply. '
-        'Instead, if it does not need a new widget, return {"defer": true, "reason": "conversational-followup"} '
-        "so the full conversational agent can answer with complete context and history.\n"
-        "- Match the widgets to the ask. A NARROW single-intent ask (a forecast, a "
-        "ticker, a timer) is ONE widget. A BROAD or rich ask should COMPOSE the "
-        "modalities that together serve it — lead with the explanation/answer, then "
-        "add supporting media that genuinely helps (an image of the subject, a video "
-        "to watch, recent news if it's current, a map if it's a place). Examples: "
-        '"plan my Saturday in Seattle" -> weather + map + things-to-do; "tesla stock '
-        'and news" -> stock + stock_news; "tell me about black holes" -> answer + '
-        "image + video. Do NOT pad with a modality that doesn't serve the subject. Max 4. "
-        "The DEFAULT is ONE widget; compose only when the ask is explicitly broad.\n"
-        "- For a traffic ask add modifiers {\"traffic\": true}.\n"
-        "- FOLLOW-UPS UPDATE, THEY DON'T STACK. Read RECENT TURNS and the canvas "
-        "below. If the ask refines something you already built (\"what about the "
-        "away team?\" after a scoreboard, \"tell me more\", \"and taco bell?\" after a "
-        "news card, another place on an open map), set \"target\" to that widget's "
-        "id so the server rewrites it in place. Only omit target when the ask opens "
-        "a genuinely NEW subject. Never open a second map/weather/stock of the same kind.\n"
-        "- If the ask is to REMOVE / close / clear an EXISTING widget, to "
-        "take dictation into a note, to build a custom/one-off widget, to change "
-        "the THEME / appearance / settings, or is small "
-        'talk with no widget need, return {"defer": true} instead of widgets.\n'
-        "- Never invent a type or a widget id. Use only the types listed and the "
-        "ids shown below.\n"
-        # PRE-FLIGHT. Kept LAST so the tuned widget rules above are untouched.
-        # These are the basic questions the agent should have asked itself before
-        # reaching for a tool; answering them here means the agent is handed the
-        # answers instead of re-deriving intent from raw text.
-        '- Then fill in "checks", about the ask as a whole:\n'
-        '  "is_arithmetic": true ONLY if the ask IS a calculation or unit/currency '
-        "conversion that a calculator alone can finish. A question that merely "
-        "MENTIONS numbers, temperatures, weights, times or money is false — "
-        '"how long until my 145F chicken hits 165 in a 400F oven" needs cooking '
-        "knowledge, so it is false.\n"
-        '  "needs_fresh_data": true if answering requires looking something up '
-        "rather than reading it off this conversation.\n"
-        '  "wants": what the user actually wants OUT of this — an answer, to watch, '
-        "to listen, to see, to track, to compute, to remember, or to control the UI.\n"
-        '  "subject": the real subject in plain words, disambiguated against the '
-        "conversation above.\n"
-        '  "unknowns": up to 3 things you would still have to look up. [] if none.\n\n'
-        "WIDGET TYPES:\n" + catalog +
-        (f"\n\n{context_block[:1200]}" if context_block else "") +
-        f'\n\nUSER: "{message}"',
-        # Raised from 400: the response now also carries the `checks` object.
-        # Too small a ceiling truncates the JSON mid-object and fast_llm_json's
-        # brace match then fails, which would silently turn every route into a
-        # None -> agent fallback.
-        max_tokens=550,
-        endpoint_timeout=ROUTER_ENDPOINT_TIMEOUT_S,
-    )
-    if not isinstance(data, dict):
-        return None
-    checks = _clean_preflight_checks(data.get("checks"))
-    reply = data.get("reply")
-    if isinstance(reply, str) and reply.strip():
-        # A conversational turn.
-        # Guard against fast router prematurely answering substantive questions or domain followups
-        # with truncated/hasty replies:
-        wants = str(checks.get("wants", "")).lower()
-        reason = str(data.get("reason", "")).lower()
-        msg_lower = message.lower().strip()
-        is_question = any(msg_lower.endswith(q) for q in ("?", "??")) or any(
-            msg_lower.startswith(w) for w in ("how", "why", "what", "can i", "should i", "do i", "is it", "so ", "even ")
-        )
-        if (wants in ("answer", "track", "research", "ui-control") or is_question
-                or BUILD_ASK_RE.search(msg_lower)
-                or any(k in reason for k in ("recipe", "cook", "sausage", "boil"))):
-            logger.info(f"[ROUTER] deferring substantive question to full agent: wants={wants}, reason={reason}, msg={message!r}")
-            return {"defer": True, "reason": "conversational-followup", "checks": checks}
-
-        return {"reply": reply.strip()[:400], "reason": str(data.get("reason", ""))[:80],
-                "checks": checks}
-    if data.get("defer"):
-        return {"defer": True, "reason": data.get("reason", ""), "checks": checks}
-    widgets = data.get("widgets")
-    if not isinstance(widgets, list):
-        return None
-    clean = []
-    for w in widgets[:4]:
-        if not isinstance(w, dict):
-            continue
-        wtype = str(w.get("type", "")).strip().lower()
-        if wtype not in ROUTER_WIDGETS:
-            continue
-        tgt = w.get("target")
-        clean.append({"type": wtype,
-                      "query": str(w.get("query", "") or "").strip(),
-                      "modifiers": w.get("modifiers") if isinstance(w.get("modifiers"), dict) else {},
-                      "target": str(tgt).lstrip("#").strip() if tgt else None})
-    if not clean:
-        return None
-    # The prompt says "never open a second stock of the same kind", but prose
-    # can't outvote sampling: "XLP vs SPY" reliably came back as TWO stock
-    # specs and rendered two separate cards. A comparison is one question —
-    # collapse same-type stock specs into a single spec whose query joins the
-    # tickers; the stock builder renders it as one multi-series chart.
-    stock_specs = [w for w in clean if w["type"] == "stock"]
-    if len(stock_specs) > 1:
-        joined = " vs ".join(w["query"] for w in stock_specs if w["query"])
-        stock_specs[0]["query"] = joined
-        clean = [w for w in clean if w["type"] != "stock" or w is stock_specs[0]]
-        logger.info(f"[ROUTER] collapsed {len(stock_specs)} stock specs into "
-                    f"one compare: {joined!r}")
-    # stock_trending only when the ask literally says so. The feed behind it is
-    # Yahoo trending/US — "unscoped most-viewed noise" per its own docstring —
-    # and the router picked it for "stock market for the day please", charting
-    # NKE, VST, SCHD, KO and ETN for an ask that never mentioned trending stocks.
-    if any(w["type"] == "stock_trending" for w in clean) and not TRENDING_STOCK_RE.search(message or ""):
-        clean = [w for w in clean if w["type"] != "stock_trending"]
-        logger.info(f"[ROUTER] dropped stock_trending — no trending word in {message[:60]!r}")
-        if not clean:
-            if STOCK_WORD_RE.search(message or "") or MARKET_WORD_RE.search(message or ""):
-                clean = [{"type": "stock_news", "query": "", "modifiers": {}, "target": None}]
-            else:
-                return None
-    # ONE widget by default. Composition only for an explicitly broad ask —
-    # the prompt's "a BROAD or rich ask should COMPOSE" is advisory, and it was
-    # being applied to greetings whenever the canvas already held a dashboard.
-    if len(clean) > 1 and not composition_allowed(message or ""):
-        logger.info(f"[ROUTER] composition suppressed for {message[:60]!r}: "
-                    f"{[w['type'] for w in clean]} -> {clean[0]['type']}")
-        clean = clean[:1]
-    # A converter pick is the one classification with no net underneath it (see
-    # build_router_widget), and `checks.is_arithmetic` is the model's own answer
-    # to "is this actually a calculation?" — when it says no, believe it.
-    if checks.get("is_arithmetic") is False:
-        for w in clean:
-            if w["type"] == "converter":
-                logger.info(f"[ROUTER] demoted converter -> answer "
-                            f"(checks.is_arithmetic=false): {message[:70]!r}")
-                w["type"] = "answer"
-                w["query"] = w["query"] or message
-    return {"widgets": clean, "reason": str(data.get("reason", ""))[:80],
-            "checks": checks}
 
 
 __all__ = [k for k in globals().keys() if not k.startswith('__')]

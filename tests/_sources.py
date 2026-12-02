@@ -34,6 +34,12 @@ _FILES = {
     "CANVAS_SRC": APP / "canvas_manager.py",
     "UTILS_SRC": APP / "utils.py",
     "FINANCE_SRC": APP / "services" / "finance.py",
+    "HARNESS_LOOP_SRC": APP / "harness" / "loop.py",
+    "HARNESS_PROMPT_SRC": APP / "harness" / "prompt.py",
+    "HARNESS_HYDRATION_SRC": APP / "harness" / "hydration.py",
+    "HARNESS_HOOKS_SRC": APP / "harness" / "hooks.py",
+    "HARNESS_GATEWAY_SRC": APP / "harness" / "llm_gateway.py",
+    "HARNESS_UI_SRC": APP / "harness" / "ui_controls.py",
 }
 
 _missing = [str(p) for p in _FILES.values() if not p.exists()]
@@ -52,6 +58,12 @@ BUILDERS_SRC = _FILES["BUILDERS_SRC"].read_text()
 CANVAS_SRC = _FILES["CANVAS_SRC"].read_text()
 UTILS_SRC = _FILES["UTILS_SRC"].read_text()
 FINANCE_SRC = _FILES["FINANCE_SRC"].read_text()
+HARNESS_LOOP_SRC = _FILES["HARNESS_LOOP_SRC"].read_text()
+HARNESS_PROMPT_SRC = _FILES["HARNESS_PROMPT_SRC"].read_text()
+HARNESS_HYDRATION_SRC = _FILES["HARNESS_HYDRATION_SRC"].read_text()
+HARNESS_HOOKS_SRC = _FILES["HARNESS_HOOKS_SRC"].read_text()
+HARNESS_GATEWAY_SRC = _FILES["HARNESS_GATEWAY_SRC"].read_text()
+HARNESS_UI_SRC = _FILES["HARNESS_UI_SRC"].read_text()
 
 #: Every module the request path spans, concatenated. For "does this string
 #: exist ANYWHERE on the server" questions only — never for ordering, because

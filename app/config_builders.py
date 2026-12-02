@@ -506,20 +506,6 @@ async def build_news_card(message: str, *, finance: bool = False,
             return await build_market_research_config(message)
         return await build_news_brief_config(message)
 
-    should_use_pipe = use_pipeline if use_pipeline is not None else getattr(config, "USE_DETERMINISTIC_NEWS_PIPELINE", False)
-    if should_use_pipe:
-        try:
-            from app.services.news_pipeline import build_news_response
-            resp = await build_news_response(
-                message,
-                finance=finance,
-                general=general,
-                category=category
-            )
-            return resp.card_config
-        except Exception as e:
-            logger.warning(f"[NEWS PIPELINE] deterministic pipeline error ({e}) — falling back to legacy card builder")
-
     # 1. GROUND — skipped for a general ask (nothing to disambiguate, and
     #    ground_query will invent a subject for anything: "hello" became
     #    "hello (greeting)"). The general verdict comes from the MESSAGE.

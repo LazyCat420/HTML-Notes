@@ -117,11 +117,16 @@ def test_removal_intent_leaves_ordinary_asks_alone(text):
     assert not m.REMOVAL_INTENT_RE.search(text), text
 
 
+async def _stub_harness_turn(*a, **k):
+    yield 'data: {"type": "debug", "path": "harness", "mode": "in-repo"}\n\n'
+    yield 'data: {"type": "chunk", "content": "agent"}\n\n'
+    yield 'data: {"type": "done"}\n\n'
+
+
 # ── endpoint behaviour ──────────────────────────────────────────────────────
 
-def test_remove_it_with_focus_closes_only_the_focused_widget(patch_server):
+def test_remove_it_with_focus_closes_only_the_focused_widget():
     _seed()
-    patch_server("route_with_llm", lambda *a, **k: None)
 
     res = _post("remove it", focus="widget-clock-1")
     assert res.status_code == 200
@@ -135,9 +140,8 @@ def test_remove_it_with_focus_closes_only_the_focused_widget(patch_server):
     assert "Clock" in chunks and "Closed" in chunks
 
 
-def test_remove_it_without_focus_closes_only_the_most_recent_widget(patch_server):
+def test_remove_it_without_focus_closes_only_the_most_recent_widget():
     _seed()
-    patch_server("route_with_llm", lambda *a, **k: None)
 
     res = _post("remove it")
     html = _events(res.text, "component")[0]["content"]
@@ -145,9 +149,8 @@ def test_remove_it_without_focus_closes_only_the_most_recent_widget(patch_server
     assert "widget-weather-1" in html and "widget-clock-1" in html
 
 
-def test_remove_it_on_empty_canvas_touches_nothing_and_says_so(patch_server):
+def test_remove_it_on_empty_canvas_touches_nothing_and_says_so():
     _seed()
-    patch_server("route_with_llm", lambda *a, **k: None)
 
     res = _post("remove it", canvas='<div id="dashboard-grid" class="dashboard-grid"></div>')
     assert res.status_code == 200
@@ -156,9 +159,8 @@ def test_remove_it_on_empty_canvas_touches_nothing_and_says_so(patch_server):
     assert "no widget" in chunks.lower()
 
 
-def test_removal_emits_a_debug_frame(patch_server):
+def test_removal_emits_a_debug_frame():
     _seed()
-    patch_server("route_with_llm", lambda *a, **k: None)
 
     res = _post("close the clock")
     debug = _events(res.text, "debug")
@@ -168,9 +170,8 @@ def test_removal_emits_a_debug_frame(patch_server):
     assert "widget-weather-1" in html and "widget-chart-1" in html
 
 
-def test_unmatched_target_reports_instead_of_wiping(patch_server):
+def test_unmatched_target_reports_instead_of_wiping():
     _seed()
-    patch_server("route_with_llm", lambda *a, **k: None)
 
     res = _post("close the crypto card")
     assert not _events(res.text, "component")
@@ -178,25 +179,23 @@ def test_unmatched_target_reports_instead_of_wiping(patch_server):
     assert "Nothing matched" in chunks
 
 
-def test_list_item_removal_never_takes_the_widget_path(patch_server):
+def test_list_item_removal_never_takes_the_widget_path():
     """'remove eggs from my shopping list' names a strong verb, but the target
     is a LIST ITEM; the list-item guard keeps it off the canvas mutation."""
     _seed()
-    patch_server("route_with_llm", lambda *a, **k: None)
 
-    with patch("httpx.AsyncClient.stream", return_value=_DoneStream()):
+    with patch("app.harness.loop.AgentHarness.run_turn", side_effect=_stub_harness_turn):
         res = _post("remove eggs from my shopping list")
     debug = _events(res.text, "debug")
     assert not any(d.get("widget_type") == "remove" for d in debug), debug
-    assert any(d.get("path") == "agent" for d in debug), debug
+    assert any(d.get("path") == "harness" for d in debug), debug
 
 
-def test_clear_skies_is_not_a_removal(patch_server):
+def test_clear_skies_is_not_a_removal():
     """The verb "clear" must not reach the removal path on a weather ask."""
     _seed()
-    patch_server("route_with_llm", lambda *a, **k: None)
 
-    with patch("httpx.AsyncClient.stream", side_effect=AssertionError("agent streamed")):
+    with patch("app.harness.loop.AgentHarness.run_turn", side_effect=_stub_harness_turn):
         res = _post("clear skies in Denver", canvas=CANVAS.replace(
             '<div class="canvas-widget" id="widget-weather-1" data-widget-type="weather" data-title="Denver">Denver 42F</div>',
             '<div class="canvas-widget" id="widget-weather-2" data-widget-type="weather" data-title="Denver">Denver 42F</div>'))
@@ -204,22 +203,20 @@ def test_clear_skies_is_not_a_removal(patch_server):
     assert not any(d.get("widget_type") == "remove" for d in debug), debug
 
 
-def test_widget_color_edit_is_not_settings(patch_server):
+def test_widget_color_edit_is_not_settings():
     """'make the chart green' names a widget part — it must not repaint the app."""
     _seed()
-    patch_server("route_with_llm", lambda *a, **k: None)
 
-    with patch("httpx.AsyncClient.stream", return_value=_DoneStream()):
+    with patch("app.harness.loop.AgentHarness.run_turn", side_effect=_stub_harness_turn):
         res = _post("make the chart green")
     debug = _events(res.text, "debug")
     assert not any(d.get("widget_type") == "settings" for d in debug), debug
 
 
-def test_skin_care_ask_is_not_settings(patch_server):
+def test_skin_care_ask_is_not_settings():
     _seed()
-    patch_server("route_with_llm", lambda *a, **k: None)
 
-    with patch("httpx.AsyncClient.stream", return_value=_DoneStream()):
+    with patch("app.harness.loop.AgentHarness.run_turn", side_effect=_stub_harness_turn):
         res = _post("what's a good skin care routine")
     debug = _events(res.text, "debug")
     assert not any(d.get("widget_type") == "settings" for d in debug), debug

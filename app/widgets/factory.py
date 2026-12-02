@@ -1305,22 +1305,27 @@ def render_mini_music_player(widget_id: str, config: dict) -> str:
     # and drives the card over postMessage.
     from app.config import MUSIC_PLAYER_URL, MUSIC_PLAYER_WEB_URL, WALKMAN_CARD_URL, WALLGARDEN_URL
     genre = config.get("genre", "")
-    # 'genre' | 'artist' | '' — routing's guess at what the query names.
-    # The widget tries the genre pipeline first when unset; a miss fails over
-    # to the artist mix client-side, so a wrong guess self-corrects.
     kind = config.get("kind", "")
-    autoplay = str(config.get("autoplay", False)).lower()
+    autoplay = bool(config.get("autoplay", False))
     stream_ticket = (config.get("stream_ticket") or config.get("streamTicket") or "").strip()
-    cfg_dict = {"genre": genre, "kind": kind, "autoplay": autoplay == "true",
-                "base": MUSIC_PLAYER_URL, "webBase": MUSIC_PLAYER_WEB_URL,
-                "cardUrl": WALKMAN_CARD_URL, "wallgardenUrl": WALLGARDEN_URL,
-                **({"streamTicket": stream_ticket} if stream_ticket else {})}
-    ticket_js = f', streamTicket: {json_escape(stream_ticket)}' if stream_ticket else ''
-    cfg_js = (f'{{ genre: {json_escape(genre)}, kind: {json_escape(kind)}, autoplay: {autoplay}, '
-              f'base: {json_escape(MUSIC_PLAYER_URL)}, webBase: {json_escape(MUSIC_PLAYER_WEB_URL)}, '
-              f'cardUrl: {json_escape(WALKMAN_CARD_URL)}, wallgardenUrl: {json_escape(WALLGARDEN_URL)}{ticket_js} }}')
-    # data-hn-config preserves strict JSON config across self-heal rebuilds.
+    tracks = config.get("tracks") if isinstance(config.get("tracks"), list) else []
+    queue_label = str(config.get("queueLabel") or config.get("queue_label") or "").strip()
+    endless = config.get("endless")
+    cfg_dict = {
+        "genre": genre,
+        "kind": kind,
+        "autoplay": autoplay,
+        "base": MUSIC_PLAYER_URL,
+        "webBase": MUSIC_PLAYER_WEB_URL,
+        "cardUrl": WALKMAN_CARD_URL,
+        "wallgardenUrl": WALLGARDEN_URL,
+        **({"streamTicket": stream_ticket} if stream_ticket else {}),
+        **({"tracks": tracks[:40]} if tracks else {}),
+        **({"queueLabel": queue_label} if queue_label else {}),
+        **({"endless": bool(endless)} if endless is not None else {}),
+    }
     hn_config = json_escape(cfg_dict)
+    cfg_js = hn_config
 
     return f"""
     <div id="{widget_id}" class="widget-container music-widget-root col-span-2 relative text-white flex flex-col" :style="{{ height: walkmanHeight + 'px' }}" data-hn-config="{hn_config}" x-data="musicPlayerWidget({cfg_js})">
@@ -1354,7 +1359,12 @@ def render_youtube_player(widget_id: str, config: dict) -> str:
              surface. -->
         <iframe x-ref="crt" :src="'/static/crt/player.html?v=1'" class="w-full h-full border-none block" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen title="YouTube on a CRT"></iframe>
 
-        <div class="absolute top-2 left-2 z-20 max-w-[60%] truncate bg-black/60 text-emerald-300 font-mono text-[11px] px-2 py-0.5 rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none" x-text="title"></div>
+        <div class="absolute top-2 left-2 z-20 max-w-[55%] truncate bg-black/60 text-emerald-300 font-mono text-[11px] px-2 py-0.5 rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none" x-text="title"></div>
+        <div class="absolute top-2 right-9 z-20 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+            <button title="Like in Wallgarden" @click="wallgardenFeedback('like')" class="bg-black/60 hover:bg-emerald-600/80 text-white/80 hover:text-white rounded px-1.5 py-0.5 text-[11px]" :class="wgState === 'like' ? 'bg-emerald-600/90 text-white' : ''">👍</button>
+            <button title="Dislike in Wallgarden" @click="wallgardenFeedback('dislike')" class="bg-black/60 hover:bg-rose-600/80 text-white/80 hover:text-white rounded px-1.5 py-0.5 text-[11px]" :class="wgState === 'dislike' ? 'bg-rose-600/90 text-white' : ''">👎</button>
+            <button title="Save to Wallgarden Queue" @click="wallgardenFeedback('queue_add')" class="bg-black/60 hover:bg-indigo-600/80 text-white/80 hover:text-white rounded px-1.5 py-0.5 text-[11px]">+Q</button>
+        </div>
         <button title="Close Widget" @click="window.WidgetManager.dismiss($el.closest('.widget-container'))" class="close-widget-btn absolute top-2 right-2 z-20 text-white/60 hover:text-white opacity-0 group-hover:opacity-100 transition-opacity">
             <span class="material-symbols-outlined text-[1.1rem]">close</span>
         </button>

@@ -152,12 +152,16 @@ def test_pre_paint_theme_script_in_head():
 
 
 def test_system_prompt_teaches_the_settings_route():
-    assert "APPEARANCE / theme" in m.SYSTEM_PROMPT if hasattr(m, "SYSTEM_PROMPT") else True
-    # The system prompt moved from app/main.py into app/routes/message.py
-    # (see tests/_sources.py) — read it where it actually lives.
-    src = pathlib.Path(ROOT / "app/routes/message.py").read_text()
-    assert "widget_type='settings'" in src
-    assert "closest palette" in src.lower() or "CLOSEST palette" in src
+    from app.harness.hooks import HarnessTurnContext
+    from app.harness.hydration import WIDGET_CATALOG
+    from app.harness.prompt import build_system_prompt
+
+    assert any(w["type"] == "settings" for w in WIDGET_CATALOG)
+    prompt = build_system_prompt(HarnessTurnContext(session_id="s-theme", user_message="change theme"))
+    assert "settings" in prompt
+    src = pathlib.Path(ROOT / "app/harness/ui_controls.py").read_text()
+    assert "THEME_INTENT_RE" in src
+    assert '"settings"' in src
 
 
 def test_bottom_left_settings_button_and_drawer_wired():

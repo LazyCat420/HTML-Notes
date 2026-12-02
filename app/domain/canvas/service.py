@@ -3,7 +3,7 @@ from typing import Any, Dict, Optional
 from bs4 import BeautifulSoup
 from app.canvas_dismiss import sanitize_widget_id
 from app.widgets.factory import generate_widget_html
-from app.tooling.html_notes_manifest import manifest_registry
+from app.harness.hydration import is_singleton_widget
 
 logger = logging.getLogger(__name__)
 
@@ -16,8 +16,7 @@ class CanvasDomainService:
     - Structured DOM mutations (append, prepend, replace, remove)
     """
 
-    def __init__(self, registry=manifest_registry):
-        self.registry = registry
+    def __init__(self):
         self._widget_sessions: Dict[str, str] = {}
 
     def _resolve_target_widget_id(
@@ -53,8 +52,7 @@ class CanvasDomainService:
         Renders widget markup server-side and prepares canvas insertion/update.
         """
         config = config or {}
-        catalog = self.registry.get_widget_catalog()
-        is_singleton = any(w.get("type") == widget_type and w.get("is_singleton") for w in catalog.get("widgets", []))
+        is_singleton = is_singleton_widget(widget_type)
 
         clean_id = sanitize_widget_id(widget_id)
         for key in (widget_id, clean_id):
@@ -231,7 +229,9 @@ class CanvasDomainService:
         if not current_canvas_html:
             return {
                 "count": 0,
+                "component_count": 0,
                 "widgets": [],
+                "components": [],
                 "summary": "Canvas is empty"
             }
 
@@ -239,15 +239,22 @@ class CanvasDomainService:
         nodes = soup.select(".widget-container") or soup.find_all(attrs={"data-widget-type": True})
 
         widgets = []
+        components = []
         for n in nodes:
             wid = n.get("id") or "unknown"
             wtype = n.get("data-widget-type") or "unknown"
             title_el = n.find(["h2", "h3", "h4", "header"])
-            title = title_el.get_text(strip=True) if title_el else ""
+            title = str(n.get("data-widget-title") or n.get("data-title") or (title_el.get_text(strip=True) if title_el else ""))
             widgets.append({
                 "widget_id": wid,
                 "widget_type": wtype,
-                "title": title
+                "title": title,
+            })
+            components.append({
+                "id": wid,
+                "selector": f"#{wid}" if wid != "unknown" else "",
+                "type": wtype,
+                "title": title,
             })
 
         matched_html = None
@@ -258,8 +265,10 @@ class CanvasDomainService:
 
         return {
             "count": len(widgets),
+            "component_count": len(components),
             "widgets": widgets,
-            "matched_html": matched_html
+            "components": components,
+            "matched_html": matched_html,
         }
 
 canvas_service = CanvasDomainService()

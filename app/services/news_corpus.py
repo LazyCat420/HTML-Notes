@@ -1,26 +1,20 @@
-"""Access to the trading-service MongoDB news corpus (trading_bot.news_articles).
+"""Read-only MongoDB fallback for the trading_bot database.
 
-The corpus is the network's pre-scraped article store: scraper-service
-continuously extracts full article bodies into `summary` (~4k chars median),
-quality-gates them (`quality_status: ok`), and attributes tickers. It is the
-same store trading-client's chat reads. The market-news card checks it BEFORE
-fanning out to external news APIs — if yesterday's collector already pulled
-the story, we do not re-scrape it.
-
-Read-only, best-effort, fail-open: any error returns [] and the card falls
-back to the live providers, exactly as if the corpus did not exist.
+Primary access flows through `trading-client` (:8888/api/v1/*) via `trading_hub.py`;
+this module provides a fail-open read-only fallback directly against MongoDB
+(`trading_bot.news_articles`, `morning_briefings`, `flash_briefings`, `market_regime`)
+if `trading-client` is restarting or unreachable.
 """
+from __future__ import annotations
+
 import logging
 import os
 import re
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
-# Credentials come from the staged deploy env (deploy-kit/.env.deploy); the
-# fallback assembles the DSN at call time so no credential-shaped literal is
-# stored here.  # secret-ok
 _MONGO_HOST = os.getenv("MONGO_HOST", "10.0.0.16:27017")
 _MONGO_DB = os.getenv("MONGO_DB", "trading_bot")
 _MONGO_COL = os.getenv("MONGO_NEWS_COL", "news_articles")
@@ -31,21 +25,32 @@ def _mongo_uri() -> str:
     if uri:
         return uri
     from urllib.parse import quote
+
     user = os.getenv("MONGO_USER", "sun")
     pw = quote(os.getenv("MONGO_PASSWORD", ""))
-    return "mongodb://" + user + ":" + pw + "@" + _MONGO_HOST + \
-        "/?directConnection=true&authSource=admin"
+    return (
+        "mongodb://" + user + ":" + pw + "@" + _MONGO_HOST
+        + "/?directConnection=true&authSource=admin"
+    )
+
 
 _client = None
 _coll = None
 
 
-def _collection():
-    global _client, _coll
-    if _coll is None:
+def _db():
+    global _client
+    if _client is None:
         from pymongo import MongoClient
-        _client = MongoClient(_mongo_uri(), serverSelectionTimeoutMS=4000)
-        _coll = _client[_MONGO_DB][_MONGO_COL]
+
+        _client = MongoClient(_mongo_uri(), serverSelectionTimeoutMS=3000)
+    return _client[_MONGO_DB]
+
+
+def _collection():
+    global _coll
+    if _coll is None:
+        _coll = _db()[_MONGO_COL]
     return _coll
 
 
@@ -62,13 +67,10 @@ def corpus_news(
     hours: int = 48,
     limit: int = 10,
 ) -> list:
-    """Recent quality-gated articles from the corpus, newest first.
+    """Recent quality-gated articles from `trading_bot.news_articles`, newest first.
 
-    Matching mirrors the external providers: ticker rows match `ticker`
-    attribution, keyword rows match the subject against title + body. The
-    body rides in `summary`; the card's editor consumes it as article text.
-    Returns stock_news-shaped items: {title, publisher, published, url,
-    summary, related_tickers}.
+    Prefers `llm_summary` over raw `summary` (matching trading-client's chat_context.py).
+    Fail-open: any connection error returns [].
     """
     q = (query or "").strip()
     if not tickers and not q:
@@ -79,22 +81,25 @@ def corpus_news(
         clauses = []
         if tickers:
             clauses.append({"ticker": {"$in": [t.upper() for t in tickers if t]}})
-        q = (query or "").strip()
         if q:
-            # Keyword match on title (indexed-feel, selective); the body is
-            # scraped prose and would match everything, so keep it out.
-            rx = {"$options": "i", "$regex": "|".join(
-                re.escape(w) for w in q.split() if len(w) > 2)}
-            clauses.append({"title": rx})
+            words = [re.escape(w) for w in q.split() if len(w) > 2]
+            if words:
+                clauses.append({"title": {"$regex": "|".join(words), "$options": "i"}})
         if not clauses:
             return []
-        rows = list(col.find(
-            {"$or": clauses, "quality_status": "ok", "published_at": {"$gte": since}},
-            {"title": 1, "publisher": 1, "source": 1, "published_at": 1,
-             "url": 1, "summary": 1, "ticker": 1},
-        ).sort([("published_at", -1), ("summary", -1)]).limit(limit * 2))
+        rows = list(
+            col.find(
+                {"$or": clauses, "quality_status": "ok", "published_at": {"$gte": since}},
+                {
+                    "title": 1, "publisher": 1, "source": 1, "published_at": 1,
+                    "url": 1, "summary": 1, "llm_summary": 1, "ticker": 1,
+                },
+            )
+            .sort([("published_at", -1), ("llm_summary", -1)])
+            .limit(limit * 2)
+        )
     except Exception as e:
-        logger.info(f"[NEWS] corpus fetch unavailable: {e}")
+        logger.info("[NEWS] corpus fetch unavailable: %s", e)
         return []
 
     seen, out = set(), []
@@ -105,17 +110,44 @@ def corpus_news(
             continue
         seen.add(url)
         pub = r.get("published_at")
+        preferred_summary = _clean(r.get("llm_summary") or r.get("summary") or "")
         out.append({
             "title": title[:200],
             "publisher": _clean(r.get("publisher") or r.get("source") or "corpus"),
-            "published": pub.strftime("%Y-%m-%d %H:%M UTC") if isinstance(pub, datetime) else "",
+            "published": pub.strftime("%Y-%m-%d %H:%M UTC") if isinstance(pub, datetime) else str(pub or ""),
             "url": url,
-            # Full scraped body — the editor reads this instead of a snippet.
-            "summary": _clean(r.get("summary") or "")[:4000],
+            "summary": preferred_summary[:4000],
             "related_tickers": [r["ticker"]] if r.get("ticker") else [],
+            "source_origin": "trading_bot_mongo",
         })
         if len(out) >= limit:
             break
-    logger.info(f"[NEWS] corpus -> {len(out)} articles "
-                f"({'%s' % (tickers or query)!r}, last {hours}h)")
+    logger.info("[NEWS] corpus -> %d articles (%r, last %dh)", len(out), tickers or query, hours)
+    return out
+
+
+def corpus_briefings_and_regime() -> Dict[str, Any]:
+    """Read latest morning/flash briefings & market regime directly from `trading_bot` MongoDB."""
+    out: Dict[str, Any] = {"morning_briefing": None, "flash_briefing": None, "regime": None}
+    try:
+        db = _db()
+        mb = db["morning_briefings"].find_one({}, {"report_content": 1, "created_at": 1, "tickers_evaluated": 1}, sort=[("created_at", -1)])
+        if mb:
+            out["morning_briefing"] = {
+                "created_at": str(mb.get("created_at") or ""),
+                "report_content": str(mb.get("report_content") or "")[:3000],
+            }
+        fb = db["flash_briefings"].find_one({}, {"report_content": 1, "created_at": 1, "source_urls": 1}, sort=[("created_at", -1)])
+        if fb:
+            out["flash_briefing"] = {
+                "created_at": str(fb.get("created_at") or ""),
+                "report_content": str(fb.get("report_content") or "")[:3000],
+                "source_urls": fb.get("source_urls") or [],
+            }
+        reg = db["market_regime"].find_one({}, sort=[("date", -1)])
+        if reg:
+            reg.pop("_id", None)
+            out["regime"] = {k: str(v) if isinstance(v, datetime) else v for k, v in reg.items()}
+    except Exception as e:
+        logger.info("[NEWS] MongoDB briefings/regime fallback unavailable: %s", e)
     return out

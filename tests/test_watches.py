@@ -235,16 +235,12 @@ def test_watch_ask_creates_a_row_and_a_watch_widget(patch_server):
         return "NVDA" if "nvidia" in name.lower() else ""
     patch_server("_resolve_ticker", fake_resolve)
 
-    async def router_boom(*a, **k):
-        raise AssertionError("router ran for a watch ask")
-    patch_server("route_with_llm", router_boom)
-    with patch("httpx.AsyncClient.stream"):
-        res = client.post("/session/message", json={
-            "session_id": SESSION, "message": "tell me when nvidia drops 3%", "provider": "vllm",
-            "model": "nemotron35", "current_canvas": EMPTY})
+    res = client.post("/session/message", json={
+        "session_id": SESSION, "message": "tell me when nvidia drops 3%", "provider": "vllm",
+        "model": "nemotron35", "current_canvas": EMPTY})
     assert res.status_code == 200
     debug = _events(res.text, "debug")
-    assert debug and (debug[0]["path"], debug[0].get("id_prefix")) == ("fast-path", "watch"), debug
+    assert debug and (debug[0]["path"], debug[0].get("id_prefix")) == ("ui-control", "watch"), debug
     rows = database.list_watches(SESSION)
     assert len(rows) == 1 and rows[0]["kind"] == "price_alert"
     html = _events(res.text, "component")[-1]["content"]

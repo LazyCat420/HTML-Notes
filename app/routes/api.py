@@ -142,10 +142,57 @@ async def api_crypto(coin_id: str, range: str = "30d"):
 async def api_youtube_candidates(query: str, limit: int = 6,
                                  form: Optional[str] = None):
     """Multi-result YouTube search used by the player widget to recover from
-    embed-blocked videos (it walks the list until one plays). `form` keeps the
-    replacement the same KIND as what was playing (a Short hops to a Short)."""
-    results = await search_youtube_videos(query, limit=min(limit, 12), form=form)
+    embed-blocked videos, filtered against Wallgarden blocked channels & dislikes."""
+    from app.services.hub.wallgarden_hub import wallgarden_hub
+
+    raw = await search_youtube_videos(query, limit=min(limit * 2, 16), form=form)
+    results = (await wallgarden_hub.filter_videos(raw or []))[: min(limit, 12)]
     return {"results": results, "count": len(results)}
+
+
+@router.post("/api/hub/wallgarden/feedback")
+async def api_hub_wallgarden_feedback(request: Request):
+    """Same-origin proxy for Wallgarden like/dislike/watched/queue/block writes."""
+    from app.services.hub.wallgarden_hub import wallgarden_hub
+
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    action = str(body.get("action") or "").strip().lower()
+    if not action:
+        raise HTTPException(status_code=400, detail="action is required")
+    res = await wallgarden_hub.sync_feedback(
+        action=action,
+        video_id=str(body.get("video_id") or ""),
+        title=str(body.get("title") or ""),
+        channel_name=str(body.get("channel_name") or body.get("artist") or ""),
+        channel_id=str(body.get("channel_id") or ""),
+        duration=int(body.get("duration") or 0),
+        thumbnail_url=str(body.get("thumbnail_url") or ""),
+    )
+    if res.get("is_error"):
+        raise HTTPException(status_code=502, detail=res.get("error", "Wallgarden sync failed"))
+    return res
+
+
+@router.get("/api/hub/wallgarden/stream/{video_id}")
+async def api_hub_wallgarden_stream(video_id: str):
+    """Resolve direct mp4 stream URL via scraper-service as embed-block fallback."""
+    from app.services.hub.wallgarden_hub import wallgarden_hub
+
+    res = await wallgarden_hub.get_direct_stream_url(video_id)
+    if res.get("is_error"):
+        raise HTTPException(status_code=502, detail=res.get("error", "Stream unavailable"))
+    return res
+
+
+@router.get("/api/hub/music/stream-ticket")
+async def api_hub_music_stream_ticket(resource: str = ""):
+    """Mint a short-lived music-player stream ticket when music-player auth is enabled."""
+    from app.services.hub.music_hub import music_hub
+
+    return await music_hub.mint_stream_ticket(resource)
 
 
 @router.get("/api/session/{session_id}/canvas/dismissed")

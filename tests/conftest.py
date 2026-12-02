@@ -121,7 +121,11 @@ def _no_live_models(request, monkeypatch):
         return any(getattr(k, "_patches", None) for k in _tree(Mocker))
 
     async def _guard(self, request_, *a, **kw):
-        if request_.url.host in ("10.0.0.30", "10.0.0.141", "10.0.0.37", "10.0.0.131") and not _respx_intercepting():
+        is_live_vllm = (
+            request_.url.host in ("10.0.0.30", "10.0.0.141", "10.0.0.37", "10.0.0.131")
+            or (request_.url.host == "10.0.0.16" and request_.url.port == 5591)
+        )
+        if is_live_vllm and not _respx_intercepting():
             raise AssertionError(
                 f"live model call to {request_.url} from a unit test — the mock "
                 "did not take. Use the patch_server fixture, or mark the test "
@@ -157,30 +161,3 @@ def pytest_configure(config):
 
 def pytest_unconfigure(config):
     shutil.rmtree(_PYTEST_BOOT_DIR, ignore_errors=True)
-
-
-@pytest.fixture(autouse=True)
-def runtime_test_signing_key(monkeypatch):
-    import secrets
-    from app.adapters.runtime.models import global_replay_cache
-    global_replay_cache.clear()
-    monkeypatch.setenv("RUNTIME_AUTH_SECRET", secrets.token_hex(32))
-
-@pytest.fixture(autouse=True)
-def isolated_runtime_http_tests(request, monkeypatch, tmp_path, patch_server):
-    if request.path.name not in {"test_runtime_hardening_integration.py", "test_runtime_integration.py", "test_runtime_cutover.py"}:
-        return
-    from unittest.mock import AsyncMock
-    import httpx
-    from app import main, database
-    from app.adapters.runtime import config
-    monkeypatch.setattr(database, "DATABASE_URL", str(tmp_path / "runtime.db"))
-    database.init_db()
-    patch_server("route_with_llm", AsyncMock(return_value={"defer": True}))
-    patch_server("build_apps_prompt_block", AsyncMock(return_value=""))
-    patch_server("build_actions_prompt_block", AsyncMock(return_value=""))
-    patch_server("capture_user_facts", lambda *a, **kw: None)
-    monkeypatch.setattr(config, "check_runtime_readiness", AsyncMock(return_value=config.RuntimeReadinessResult(is_ready=True)))
-    async def catalog(*args, **kwargs):
-        return httpx.Response(200, json={"models": {"vllm": [{"name": "llama-3-8b", "modelType": "conversation", "tools": ["Tool Calling"]}]}})
-    monkeypatch.setattr(httpx.AsyncClient, "get", catalog)

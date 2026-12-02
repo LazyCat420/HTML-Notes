@@ -1,48 +1,30 @@
-"""Every widget type the agent prompt advertises must be in the live
-canvas_add_widget enum, or the tool call is rejected by the gateway and the
-model apologises instead of rendering. quality_profile and settings were
-advertised (message.py ROUTING) but absent from the enum at HEAD cf1a937.
+"""Single canonical tool & widget contract parity.
 
-The flat tool_schemas.json is what the gateway loads at boot. It lives in the
-sibling lazy-agent-service checkout; set LAZY_AGENT_SERVICE_DIR to point at a
-worktree. Skipped (not passed) when no checkout is found.
+Previously checked static JSON manifests against prompts; now the in-repo
+ToolRegistry + WIDGET_CATALOG are the sole source of truth, so every widget
+advertised in WIDGET_CATALOG must have a live renderer in WIDGET_RENDERERS
+and every registered harness tool must emit a valid OpenAI function schema.
 """
-import json
-import os
-import pathlib
-import re
-
-import pytest
-
-from tests._sources import MESSAGE_SRC
+from app.harness.hydration import WIDGET_CATALOG
+from app.harness.tools import register_all_tools
+from app.widgets.factory import WIDGET_RENDERERS
 
 
-def _flat_schema_path():
-    env = os.environ.get("LAZY_AGENT_SERVICE_DIR")
-    if env:
-        p = pathlib.Path(env) / "tool_schemas.json"
-        if p.exists():
-            return p
-    # Packaged in-repo versioned schema artifact (independent of sibling worktrees)
-    repo_root = pathlib.Path(__file__).resolve().parent.parent
-    packaged = repo_root / "app" / "schemas" / "tool-contract-v1.json"
-    if packaged.exists():
-        return packaged
-    return None
+def test_every_catalog_widget_type_has_a_live_renderer():
+    catalog_types = {w["type"] for w in WIDGET_CATALOG}
+    assert len(catalog_types) >= 25
+    missing = sorted(catalog_types - set(WIDGET_RENDERERS.keys()))
+    assert not missing, f"catalog widget types missing from WIDGET_RENDERERS: {missing}"
 
 
-def _live_enum():
-    path = _flat_schema_path()
-    if path is None:
-        pytest.fail("Tool contract schema not found; app/schemas/tool-contract-v1.json is missing")
-    tools = json.loads(path.read_text())
-    tool = next(t for t in tools if t["name"] == "canvas_add_widget")
-    return set(tool["parameters"]["properties"]["widget_type"]["enum"]), path
-
-
-def test_every_prompt_advertised_widget_type_is_in_the_live_enum():
-    advertised = set(re.findall(r"widget_type='([a-z_]+)'", MESSAGE_SRC))
-    assert len(advertised) >= 20, "the prompt scan found too few types — wrong source?"
-    enum, path = _live_enum()
-    missing = sorted(advertised - enum)
-    assert not missing, f"advertised in the prompt but not in {path}: {missing}"
+def test_registry_generates_valid_openai_schemas_for_all_tools():
+    reg = register_all_tools()
+    schemas = reg.openai_tools()
+    assert len(schemas) >= 25
+    names = {s["function"]["name"] for s in schemas}
+    assert {"canvas_upsert_widget", "market_briefing", "wallgarden_library", "music_play"} <= names
+    for s in schemas:
+        assert s["type"] == "function"
+        fn = s["function"]
+        assert fn["name"] and fn["description"]
+        assert fn["parameters"]["type"] == "object"

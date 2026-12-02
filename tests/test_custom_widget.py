@@ -124,9 +124,31 @@ def _components(sse):
     return out
 
 
-def _drive(events, canvas='<div id="dashboard-grid" class="dashboard-grid"></div>', patch_server=None):
+def _drive_tool(tool_name, tool_args, canvas='<div id="dashboard-grid" class="dashboard-grid"></div>'):
+    from app.harness.llm_gateway import LLMStreamEvent
+
     _seed()
-    with patch("httpx.AsyncClient.stream", return_value=_Stream(events)):
+    call_idx = {"n": 0}
+
+    async def fake_stream_chat(self, messages, **kwargs):
+        call_idx["n"] += 1
+        if call_idx["n"] == 1:
+            yield LLMStreamEvent(
+                kind="tool_call",
+                tool_calls=[{
+                    "id": "call_custom_1",
+                    "type": "function",
+                    "function": {"name": tool_name, "arguments": json.dumps(tool_args)},
+                }],
+                finish_reason="tool_calls",
+                model="test-model",
+            )
+            yield LLMStreamEvent(kind="finish", finish_reason="tool_calls", model="test-model")
+        else:
+            yield LLMStreamEvent(kind="text_delta", text="Custom widget ready.")
+            yield LLMStreamEvent(kind="finish", finish_reason="stop", model="test-model")
+
+    with patch("app.harness.llm_gateway.LLMGateway.stream_chat", new=fake_stream_chat):
         res = client.post("/session/message", json={
             "session_id": SESSION, "message": "build me a custom widget that counts my push-ups",
             "provider": "vllm", "model": "nemotron35", "current_canvas": canvas})
@@ -134,36 +156,37 @@ def _drive(events, canvas='<div id="dashboard-grid" class="dashboard-grid"></div
     return res.text
 
 
-def _tool(name, args):
-    return {"type": "tool_execution", "status": "done",
-            "tool": {"name": f"mcp__lazy-agent-service__{name}", "args": args, "result": "ok"}}
-
-
-def test_create_widget_commits_a_sandboxed_custom_widget(patch_server):
-    sse = _drive([_tool("create_widget", {
-        "widgetType": "custom", "title": "Push-up counter",
-        "htmlContent": CFG["html"], "cssContent": CFG["css"], "jsContent": CFG["js"]})])
+def test_create_widget_commits_a_sandboxed_custom_widget():
+    sse = _drive_tool("canvas_upsert_widget", {
+        "widget_type": "custom",
+        "config": {
+            "title": "Push-up counter",
+            "htmlContent": CFG["html"], "cssContent": CFG["css"], "jsContent": CFG["js"],
+        },
+    })
     comps = _components(sse)
     assert comps, "no component frame"
     html = comps[-1]
     assert 'data-widget-type="custom"' in html
     assert "<script" not in html.lower(), "the model's JS must not be inline"
     assert 'sandbox="allow-scripts"' in html
-    # The document is persisted, so the iframe has something to load — and it
-    # survives a restart.
     import re
     wid = re.search(r'/widgets/custom/(widget-[0-9a-f]{8})', html).group(1)
     stored = json.loads(database.get_widget_state(f"custom:{wid}"))
     assert stored["js"] == CFG["js"] and stored["title"] == "Push-up counter"
 
 
-def test_update_widget_rerenders_a_custom_widget_in_place(patch_server):
+def test_update_widget_rerenders_a_custom_widget_in_place():
     _seed()
     wid = "widget-upd00001"
     database.set_widget_state(f"custom:{wid}", json.dumps(CFG))
     canvas = ('<div id="dashboard-grid" class="dashboard-grid">'
               + generate_widget_html("custom", wid, CFG) + '</div>')
-    sse = _drive([_tool("update_widget", {"widgetId": wid, "title": "Sit-up counter"})], canvas=canvas)
+    sse = _drive_tool(
+        "canvas_upsert_widget",
+        {"widget_type": "custom", "widget_id": wid, "config": {"title": "Sit-up counter"}},
+        canvas=canvas,
+    )
     html = _components(sse)[-1]
     assert html.count('data-widget-type="custom"') == 1, "must update, not stack"
     assert "Sit-up counter" in html

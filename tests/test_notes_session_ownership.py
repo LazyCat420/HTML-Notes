@@ -303,43 +303,43 @@ def test_http_routes_enforce_session_ownership(isolated_db):
 
 @pytest.mark.asyncio
 async def test_internal_tools_enforce_session_ownership(isolated_db):
-    from app.routes.internal import internal_tool_execute
-    from app.main import InternalToolRequest
+    from app.harness.hooks import HarnessTurnContext
+    from app.harness.tools import register_all_tools
+
+    reg = register_all_tools()
+    create_tool = reg.get("notes_create")
+    update_tool = reg.get("notes_update")
 
     # Create note in session_int_1
-    req_create = InternalToolRequest(
-        tool="html_notes_create_note",
-        args={"title": "Internal Note", "rendered_html": "<p>Int</p>"},
-        session_id="session_int_1"
+    ctx_owner = HarnessTurnContext(session_id="session_int_1", user_message="save note")
+    res_create = await create_tool.handler(
+        create_tool.args_model(title="Internal Note", rendered_html="<p>Int</p>"),
+        ctx_owner,
     )
-    res_create = await internal_tool_execute(req_create)
     assert res_create.get("success") is True
     note_id = res_create["note_id"]
 
     # Update without session -> rejected
-    req_up_no_sess = InternalToolRequest(
-        tool="html_notes_update_note",
-        args={"note_id": note_id, "title": "Bypass"}
+    ctx_none = HarnessTurnContext(session_id="", user_message="update note")
+    res_up_no_sess = await update_tool.handler(
+        update_tool.args_model(note_id=note_id, title="Bypass"),
+        ctx_none,
     )
-    res_up_no_sess = await internal_tool_execute(req_up_no_sess)
     assert res_up_no_sess.get("is_error") is True
     assert res_up_no_sess.get("code") == "SESSION_REQUIRED"
 
     # Update with foreign session -> rejected
-    req_up_foreign = InternalToolRequest(
-        tool="html_notes_update_note",
-        args={"note_id": note_id, "title": "Foreign Int"},
-        session_id="session_foreign"
+    ctx_foreign = HarnessTurnContext(session_id="session_foreign", user_message="update note")
+    res_up_foreign = await update_tool.handler(
+        update_tool.args_model(note_id=note_id, title="Foreign Int"),
+        ctx_foreign,
     )
-    res_up_foreign = await internal_tool_execute(req_up_foreign)
     assert res_up_foreign.get("is_error") is True
     assert res_up_foreign.get("code") == "NOTE_SESSION_MISMATCH"
 
     # Update with authorized session -> success
-    req_up_valid = InternalToolRequest(
-        tool="html_notes_update_note",
-        args={"note_id": note_id, "title": "Authorized Int Update"},
-        session_id="session_int_1"
+    res_up_valid = await update_tool.handler(
+        update_tool.args_model(note_id=note_id, title="Authorized Int Update"),
+        ctx_owner,
     )
-    res_up_valid = await internal_tool_execute(req_up_valid)
     assert res_up_valid.get("success") is True

@@ -135,28 +135,6 @@ def test_extract_location_precedence(monkeypatch):
     assert loc.extract_location("weather") == "Home Town"
 
 
-def test_bare_weather_ask_defaults_to_the_place_on_canvas(patch_server):
-    _seed()
-    cm.remember_widget_subject(SESSION, "traffic-1", "map", {"subject": {"kind": "place", "value": "Seattle"}})
-    canvas = _canvas(("map", "traffic-1", {"subject": {"kind": "place", "value": "Seattle"}, "markers": []}))
-    cm.set_session_canvas(SESSION, canvas)
-    seen = []
-
-    async def fake_weather(location):
-        seen.append(location)
-        return {"location": location, "current": {"temp": 1, "condition": "Clear"}, "daily": []}
-    patch_server("get_weather", fake_weather)
-
-    async def router_boom(*a, **k):
-        raise AssertionError("router ran")
-    patch_server("route_with_llm", router_boom)
-    with patch("httpx.AsyncClient.stream"):
-        res = client.post("/session/message", json={
-            "session_id": SESSION, "message": "weather", "provider": "vllm",
-            "model": "nemotron35", "current_canvas": canvas})
-    assert res.status_code == 200 and seen == ["Seattle"], seen
-
-
 @pytest.mark.asyncio
 async def test_router_weather_and_sports_branches_use_defaults_only_when_the_query_names_nothing(patch_server):
     seen = {"w": [], "s": []}
@@ -178,78 +156,3 @@ async def test_router_weather_and_sports_branches_use_defaults_only_when_the_que
                                  defaults={"league": "nba"})
     assert [x.lower() for x in seen["w"]] == ["oslo", "tokyo"]
     assert seen["s"] == ["nba"]
-
-
-# ─── anaphora ──────────────────────────────────────────────────────────────
-
-def test_compare_these_resolves_the_two_most_recent_tickers(patch_server):
-    _seed()
-    w = [("stock_card", "stock-nvda", {"symbol": "NVDA", "values": [1], "labels": [1]}),
-         ("stock_card", "stock-amd", {"symbol": "AMD", "values": [1], "labels": [1]})]
-    for t, i, c in w:
-        cm.remember_widget_subject(SESSION, i, t, c)
-    canvas = _canvas(*w)
-    cm.set_session_canvas(SESSION, canvas)
-    specs = []
-
-    async def fake_build(spec, session_id, message, defaults=None):
-        specs.append(spec)
-        return ("chart", "stock-compare", {"title": "NVDA vs AMD", "labels": [1], "values": [1]})
-    patch_server("build_router_widget", fake_build)
-
-    async def router_boom(*a, **k):
-        raise AssertionError("router ran for an anaphora the canvas can resolve")
-    patch_server("route_with_llm", router_boom)
-    with patch("httpx.AsyncClient.stream"):
-        res = client.post("/session/message", json={
-            "session_id": SESSION, "message": "compare these two", "provider": "vllm",
-            "model": "nemotron35", "current_canvas": canvas})
-    assert res.status_code == 200
-    assert specs == [{"type": "stock", "query": "NVDA vs AMD"}], specs
-
-
-def test_same_for_x_rewrites_the_previous_ask(patch_server):
-    _seed()
-    canvas = _canvas(("weather", "weather-1", {"location": "Seattle", "current": {}, "daily": []}))
-    cm.set_session_canvas(SESSION, canvas)
-    cm.remember_widget_subject(SESSION, "weather-1", "weather", {"location": "Seattle"})
-    cm.record_turn(SESSION, "weather in seattle", "fast-path:weather", [("weather-1", "weather", "Seattle", "")])
-    seen = []
-
-    async def fake_weather(location):
-        seen.append(location)
-        return {"location": location, "current": {}, "daily": []}
-    patch_server("get_weather", fake_weather)
-
-    async def router_boom(*a, **k):
-        raise AssertionError("router ran")
-    patch_server("route_with_llm", router_boom)
-    with patch("httpx.AsyncClient.stream"):
-        res = client.post("/session/message", json={
-            "session_id": SESSION, "message": "same for tokyo", "provider": "vllm",
-            "model": "nemotron35", "current_canvas": canvas})
-    assert res.status_code == 200 and seen == ["tokyo"], seen
-
-
-def test_bare_traffic_ask_defaults_to_the_place_on_canvas_in_the_fast_lane(patch_server):
-    """The router branch got the default first; the fast lane answered a bare
-    'traffic' with a 'couldn't find anything' card on the deployed box."""
-    _seed()
-    canvas = _canvas(("weather", "weather-1", {"location": "Seattle", "current": {}, "daily": []}))
-    cm.set_session_canvas(SESSION, canvas)
-    cm.remember_widget_subject(SESSION, "weather-1", "weather", {"location": "Seattle"})
-    seen = []
-
-    async def fake_traffic(message, force_traffic=False, default_place=""):
-        seen.append(default_place)
-        return ("map", {"title": f"Traffic · {default_place}", "markers": [], "traffic": True})
-    patch_server("build_traffic_widget", fake_traffic)
-
-    async def router_boom(*a, **k):
-        raise AssertionError("router ran")
-    patch_server("route_with_llm", router_boom)
-    with patch("httpx.AsyncClient.stream"):
-        res = client.post("/session/message", json={
-            "session_id": SESSION, "message": "traffic", "provider": "vllm",
-            "model": "nemotron35", "current_canvas": canvas})
-    assert res.status_code == 200 and seen == ["Seattle"], seen

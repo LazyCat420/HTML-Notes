@@ -283,79 +283,25 @@ def _post(message, canvas=EMPTY):
         "model": "nemotron35", "current_canvas": canvas})
 
 
-def test_earthquake_ask_takes_the_fast_lane_not_the_web_search_map(fake_toolsvc, patch_server):
+@pytest.mark.asyncio
+async def test_agent_can_ask_for_a_kind_and_the_server_fills_the_widget(fake_toolsvc):
+    """canvas_upsert_widget(config={'toolsvc': 'iss'}) — the model names the
+    kind, never types coordinates; hydration corrects the widget_type and commits."""
+    from app.canvas_manager import get_session_canvas
+    from app.harness.hooks import HarnessTurnContext
+    from app.harness.tools import register_all_tools
+
     _seed()
-
-    async def router_boom(message_, context_block):
-        raise AssertionError("route_with_llm ran for a deterministic toolsvc ask")
-    patch_server("route_with_llm", router_boom)
-
-    async def map_boom(*a, **k):
-        raise AssertionError("the web-search map builder ran for an earthquake ask")
-    patch_server("build_map_config", map_boom)
-
-    with patch("httpx.AsyncClient.stream") as agent_stream:
-        res = _post("recent earthquakes")
-    assert res.status_code == 200
-    debug = _events(res.text, "debug")
-    assert debug and (debug[0]["path"], debug[0].get("id_prefix")) == ("fast-path", "earthquakes"), debug
-    comp = _events(res.text, "component")
-    assert comp and 'data-widget-type="map"' in comp[-1]["content"]
-    urls = [str(a) for c in agent_stream.call_args_list for a in c.args]
-    assert not any("/agent" in u for u in urls), "the agent was reached"
-
-
-def test_a_dead_source_falls_through_instead_of_a_dead_card(patch_server):
-    _seed()
-
-    async def dead(path, params=None, timeout=8.0):
-        return {"is_error": True}
-    patch_server("toolsvc_get", dead)
-    seen = []
-
-    async def router_reply(message_, context_block):
-        seen.append(message_)
-        return {"reply": "stub", "reason": "test", "checks": {}}
-    patch_server("route_with_llm", router_reply)
-    with patch("httpx.AsyncClient.stream"):
-        res = _post("upcoming rocket launches")
-    assert res.status_code == 200 and seen, "must fall through to the next tier"
-
-
-class _Stream:
-    status_code = 200
-
-    def __init__(self, events):
-        self._chunks = [f'data: {json.dumps(e)}\n' for e in events] + ['data: {"type": "done"}\n']
-
-    async def aiter_text(self):
-        for c in self._chunks:
-            yield c
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *a):
-        pass
-
-
-def test_agent_can_ask_for_a_kind_and_the_server_fills_the_widget(fake_toolsvc, patch_server):
-    """canvas_add_widget(config={'toolsvc': 'iss'}) — the model names the
-    kind, never types coordinates; the server even corrects the widget_type."""
-    _seed()
-
-    async def _no_plan(*a, **kw):
-        return None
-    patch_server("route_with_llm", _no_plan)
-    ev = {"type": "tool_execution", "status": "done",
-          "tool": {"name": "mcp__lazy-agent-service__canvas_add_widget",
-                   "args": {"widget_type": "data_card", "config": {"toolsvc": "iss"}}, "result": "ok"}}
-    with patch("httpx.AsyncClient.stream", return_value=_Stream([ev])):
-        res = _post("Add an audio box please")
-    comp = _events(res.text, "component")
-    assert comp, "no component frame"
-    html = comp[-1]["content"]
-    assert 'data-widget-type="map"' in html, "the server picks the right widget for the kind"
+    tool = register_all_tools().get("canvas_upsert_widget")
+    ctx = HarnessTurnContext(session_id=SESSION, user_message="where is the iss")
+    res = await tool.handler(
+        tool.args_model(widget_type="data_card", config={"toolsvc": "iss"}),
+        ctx,
+    )
+    assert res["success"] is True
+    assert res["widget_type"] == "map"
+    html = get_session_canvas(SESSION)
+    assert 'data-widget-type="map"' in html
     assert "International Space Station" in html
 
 
@@ -368,10 +314,3 @@ def test_action_registry_exposes_every_kind_read_only():
         assert kind in block, f"{kind} missing from app_actions.json"
         assert block[kind]["method"] == "GET" and block[kind]["destructive"] is False
         assert block[kind]["url"].endswith(spec["path"])
-
-
-def test_router_catalog_and_prompt_know_the_kinds():
-    for kind in toolsvc.TOOLSVC_KINDS:
-        assert kind in m.ROUTER_WIDGETS, kind
-    from tests._sources import MESSAGE_SRC
-    assert "config={'toolsvc': '<earthquakes|" in MESSAGE_SRC

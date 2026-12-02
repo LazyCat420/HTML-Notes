@@ -150,35 +150,18 @@ def _fake_httpx(client_cls):
 # ── agent model selection: a DECLARED capability is not a measured one ───────
 
 def test_agent_model_selection_rejects_embedding_models():
-    """The gateway's /config-local advertises, verbatim on 2026-09-05:
-
-        vllm    | nemotron35          | conversation | ['Tool Calling']
-        vllm-2  | GLM-5.3-Flash-EXL3  | conversation | ['Thinking','Tool Calling']
-        vllm-3  | embeddinggemma      | conversation | ['Tool Calling']
-
-    embeddinggemma has no chat endpoint at all, so one of the three entries
-    declares a capability it provably does not have. The selection loop took the
-    FIRST match in dict order — it lands on nemotron today by luck, not policy.
-    """
-    from tests._sources import MESSAGE_SRC
-    assert "_is_chat_capable_model" in MESSAGE_SRC, (
-        "model selection must reject known-non-chat models rather than trusting "
-        "the catalog's 'Tool Calling' claim")
-    assert "PREFERRED_AGENT_PROVIDERS" in MESSAGE_SRC, (
-        "the Jetson must be a declared preference, not dict-iteration order")
+    """LLMGateway must filter non-chat embedding models from both /models and discovery."""
+    from tests._sources import HARNESS_GATEWAY_SRC
+    assert "is_chat_capable_model" in HARNESS_GATEWAY_SRC
+    assert "embedding" in HARNESS_GATEWAY_SRC
 
 
 def test_agent_model_selection_does_not_block_the_event_loop():
-    """`httpx.Client` (sync) inside the async handler stalled the whole event
-    loop for up to 10s per agent turn — /config-local takes ~3s by its own
-    comment, and that is serialised across every concurrent user."""
-    from tests._sources import MESSAGE_SRC
+    """The in-repo LLM gateway must use async httpx.AsyncClient, never sync httpx.Client."""
+    from tests._sources import HARNESS_GATEWAY_SRC
     import re
-    start = MESSAGE_SRC.index("target_url = LAZY_AGENT_URL")
-    end = MESSAGE_SRC.index("payload = {", start)
-    region = MESSAGE_SRC[start:end]
-    assert not re.search(r"with httpx\.Client\(", region), (
-        "blocking httpx.Client is back in the agent payload build")
+    assert not re.search(r"httpx\.Client\(", HARNESS_GATEWAY_SRC), (
+        "blocking httpx.Client appeared in LLMGateway")
 
 
 def test_embeddinggemma_is_not_chat_capable():
@@ -257,31 +240,6 @@ async def test_caller_endpoint_budget_is_honoured(patch_server):
     t = seen.get("timeout")
     assert t is not None, "fast_llm_json must build httpx.Timeout from the caller budget"
     assert t.read == 5.0, f"read budget {t.read!r} ignored endpoint_timeout=5.0"
-
-
-@pytest.mark.asyncio
-async def test_router_uses_the_short_budget(patch_server):
-    """route_with_llm is the tier-2 classify call; it must not inherit 20s."""
-    assert cfg.ROUTER_ENDPOINT_TIMEOUT_S <= 8.0
-    seen = {}
-
-    class _Client:
-        def __init__(self, *a, **kw):
-            seen["timeout"] = kw.get("timeout")
-        async def __aenter__(self): return self
-        async def __aexit__(self, *a): return False
-        async def get(self, url, **kw):
-            return _R(200, {"data": [{"id": "nemotron35"}]})
-        async def post(self, url, json=None, **kw):
-            return _R(200, {"choices": [{"message": {"content": '{"defer": true}'}}]})
-
-    class _R:
-        def __init__(self, code, body): self.status_code, self._b = code, body
-        def json(self): return self._b
-
-    patch_server("httpx", _fake_httpx(_Client))
-    await m.route_with_llm("what time is it in tokyo", "")
-    assert seen["timeout"].read == cfg.ROUTER_ENDPOINT_TIMEOUT_S
 
 
 # ── /v1/models discovery must not pick a non-chat entry ──────────────────────

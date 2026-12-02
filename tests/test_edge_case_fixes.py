@@ -591,41 +591,6 @@ def test_user_facts_prompt():
     db.wipe_user_facts()
 
 
-# ── Agentic router (LLM widget selection + composition) ─────────────────────
-@pytest.mark.asyncio
-async def test_route_with_llm_validates_and_filters(patch_server):
-    """The router must accept only known types, cap at 4, and pass a defer through
-    untouched — a malformed model reply degrades to None (→ agent), never a crash."""
-    import app.main as m
-
-    async def run(fake):
-        async def fake_llm(instruction, max_tokens=400, **kwargs):
-            return fake
-        patch_server("fast_llm_json", fake_llm)
-        # An explicitly BROAD ask: the router now returns ONE widget unless the
-        # ask is broad (composition_allowed), so the multi-widget and cap-at-4
-        # assertions below need a message that is allowed to compose. The
-        # validation behaviour they pin is unchanged.
-        return await m.route_with_llm("plan my whole day in Seattle", "")
-
-    # valid multi-widget plan, plus one bogus type that must be dropped
-    plan = await run({
-        "widgets": [{"type": "weather", "query": "Seattle"},
-                    {"type": "map", "query": "things to do in Seattle"},
-                    {"type": "bogus", "query": "x"}],
-        "reason": "plan the day"})
-    assert [w["type"] for w in plan["widgets"]] == ["weather", "map"]
-    # explicit deferral is preserved
-    assert (await run({"defer": True}))["defer"] is True
-    # no valid widgets → None (caller falls back to the agent)
-    assert await run({"widgets": [{"type": "nope"}]}) is None
-    # model failure (None) → None
-    assert await run(None) is None
-    # cap at 4
-    big = await run({"widgets": [{"type": "answer", "query": str(i)} for i in range(9)]})
-    assert len(big["widgets"]) == 4
-
-
 @pytest.mark.asyncio
 async def test_build_router_widget_dispatches_each_type(patch_server):
     """Each router type routes to the matching builder and returns a spawnable

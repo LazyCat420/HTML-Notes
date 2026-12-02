@@ -585,7 +585,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from typing import List, Dict, Any, Optional
 from app import database
-from app.config import _DEFAULT_VLLM_URL, PORT, LAZY_AGENT_URL, VLLM_URL, VLLM_ENDPOINTS, VLLM_ENDPOINT_PROVIDERS, LAZY_AGENT_SERVICE_URL, TTS_SERVICE_URL, MUSIC_PLAYER_URL, SCRAPER_SERVICE_URL, VAULT_SERVICE_URL, VAULT_SERVICE_TOKEN, OBSIDIAN_VAULT_DIR, PORTAL_SERVICE_URL, MUSIC_ROUTER_BUDGET_S, MUSIC_ROUTER_REFINE_S, ROUTER_ENDPOINT_TIMEOUT_S
+from app.config import _DEFAULT_VLLM_URL, PORT, LAZY_AGENT_URL, VLLM_URL, VLLM_ENDPOINTS, VLLM_ENDPOINT_PROVIDERS, LAZY_AGENT_SERVICE_URL, VLLM_SHIM_PATH, TTS_SERVICE_URL, MUSIC_PLAYER_URL, WALLGARDEN_URL, TRADING_CLIENT_URL, SCRAPER_SERVICE_URL, VAULT_SERVICE_URL, VAULT_SERVICE_TOKEN, OBSIDIAN_VAULT_DIR, PORTAL_SERVICE_URL, ROUTER_ENDPOINT_TIMEOUT_S
 import asyncio
 import contextvars
 import datetime
@@ -1179,16 +1179,12 @@ def _followup_target_id(session_id: str, focus_id: Optional[str],
 
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
-    from app.adapters.runtime.config import is_shared_runtime_enabled, check_runtime_readiness
-    if is_shared_runtime_enabled():
-        readiness = await check_runtime_readiness()
-        _app.state.runtime_readiness = readiness
-        logger.log(logging.INFO if readiness.is_ready else logging.ERROR,
-                   "Runtime preflight: ready=%s profile=%s contract=%s error=%s",
-                   readiness.is_ready, readiness.profile_id, readiness.contract_version, readiness.error)
+    from app.harness.tools import register_all_tools
+
+    registry = register_all_tools()
+    logger.info("[BOOT] in-repo harness initialized with %d tools", len(registry.names()))
     await _warn_if_research_is_down()
-    # Standing asks (watches) — the one thing that puts a widget on the canvas
-    # without a message. Bounded builders only; see app/services/watches.py.
+    # Standing asks (watches) — bounded background refreshes.
     watch_task = asyncio.create_task(_watch_scheduler())
     try:
         yield
@@ -2563,23 +2559,10 @@ def _overview_is_grounded(overview: str, items: list) -> bool:
 
 
 def _drop_pr_spam(items: list) -> list:
-    """Remove paid-placement and stock-promo rows.
+    """Remove paid-placement and stock-promo rows via the single canonical guardrail."""
+    from app.harness.safety import is_pr_spam_item
 
-    Returns the FILTERED list even when that is empty. The previous version
-    ended `filtered or raw_yahoo`, which reinstated every ad in exactly the case
-    the filter existed for — an all-spam page came back in full. An empty news
-    card is a truthful "nothing worth showing"; a card full of ads is not.
-    """
-    out = []
-    for it in items or []:
-        blob = " ".join(str(it.get(k) or "") for k in
-                        ("title", "meta", "publisher", "source", "url")).lower()
-        if any(sig in blob for sig in _PR_SPAM_SIGNATURES):
-            continue
-        if _PR_SPAM_TITLE_RE.search(str(it.get("title") or "")):
-            continue
-        out.append(it)
-    return out
+    return [it for it in (items or []) if not is_pr_spam_item(it)]
 
 
 def _classify_content_quality(item: dict) -> dict:
@@ -3586,54 +3569,10 @@ async def get_graph():
 
 
 async def _agent_dependency_status() -> dict:
-    """Can a research ask actually work right now?
+    """Check whether the local LLM gateway (LAS /vllm-shim or direct vLLM) is reachable."""
+    from app.harness.llm_gateway import get_llm_gateway
 
-    Every tier-3 ask runs on lazy-agent-service (:5591), which hosts the
-    agentic loop AND the MCP tool catalog. None of that lives in this repo, and
-    when it breaks this app keeps answering /health/app with "ok" while every
-    research ask dies on `Unknown tool error`. So check the thing that actually
-    has to be true: the gateway is reachable and its config endpoint answers.
-
-    Never raises: a health probe that throws is worse than one that reports.
-    """
-    detail = {"gateway": LAZY_AGENT_URL}
-    try:
-        # Same header contract as the /agent call: without these the gateway
-        # logs every ~2/min probe as default/anonymous.
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            resp = await client.get(f"{LAZY_AGENT_URL}/config",
-                                    headers={"x-project": AGENT_PROJECT,
-                                             "x-username": AGENT_USERNAME})
-            if resp.status_code != 200:
-                return {**detail, "ok": False,
-                        "error": f"gateway /config returned HTTP {resp.status_code}"}
-            return {**detail, "ok": True}
-    except Exception as e:
-        return {**detail, "ok": False, "error": f"lazy-agent-service unreachable: {e}"}
-
-
-
-
-class InternalToolRequest(BaseModel):
-    tool: str
-    args: Dict[str, Any] = {}
-    session_id: Optional[str] = None
-
-# The complete dispatch set of internal_tool_execute. Membership is checked
-# BEFORE dispatch so a compromised or misconfigured caller can only name these
-# tools — anything else is rejected without touching the elif chain.
-_INTERNAL_EXECUTE_TOOLS = frozenset({
-    "html_notes_create_note", "html_notes_update_note", "html_notes_get_note",
-    "html_notes_search_notes", "html_notes_link_notes", "html_notes_modify_dom",
-    "render_component", "canvas_read_dom", "canvas_modify_dom",
-    "html_notes_add_youtube_widget", "create_widget", "update_widget",
-    "html_notes_youtube_search", "html_notes_web_search", "html_notes_read_page",
-    "html_notes_news", "html_notes_stock_history", "html_notes_stock_news",
-    "html_notes_get_weather", "html_notes_sports_scores", "canvas_add_widget",
-    "html_notes_list_services", "html_notes_open_app", "html_notes_curate_app",
-    "html_notes_app_action", "html_notes_list_actions",
-})
-_internal_execute_auth_warned = False
+    return await get_llm_gateway().canary_status()
 
 
 CANVAS_BLOCK_RE = re.compile(r'<!--CANVAS_HTML_START-->(.*?)<!--CANVAS_HTML_END-->', re.DOTALL)
@@ -3759,7 +3698,7 @@ from app.routes.health import router as health_router
 app.include_router(health_router)
 from app.routes.api import router as api_router
 app.include_router(api_router)
-from app.routes.internal import router as internal_router, internal_tool_execute, InternalToolRequest
+from app.routes.internal import router as internal_router
 app.include_router(internal_router)
 from app.routes.quality import router as quality_router
 app.include_router(quality_router)

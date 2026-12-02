@@ -1,0 +1,413 @@
+"""Unified lifecycle hook & guardrail pipeline for html-notes's in-repo harness.
+
+Single choke point for:
+- Pre-turn context assembly & user fact capture
+- Pre-tool argument validation, repeat/budget caps, destructive confirm gates,
+  HTML safety checks, and the informational image-only ban
+- Post-tool result normalization & SSE framing
+- Post-turn non-empty grounded chat response guarantee + SQLite persistence
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import re
+import uuid
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional, Set, Tuple
+
+from app.harness.registry import ToolRegistry, ToolSpec
+from app.harness.safety import validate_widget_html_safety
+
+logger = logging.getLogger("html_notes.harness.hooks")
+
+_EXPLICIT_IMAGE_ASK_RE = re.compile(
+    r"\b(picture|pictures|photo|photos|image|images|wallpaper|poster|posters|artwork|screenshot|draw|gallery|look like|looks like)\b",
+    re.IGNORECASE,
+)
+_INFO_QUESTION_RE = re.compile(
+    r"(?:^\s*(?:what|who|why|how|when|where|tell me|explain|describe|summarize|give me info|details? about|overview of|briefing on|news|update)\b|\?\s*$)",
+    re.IGNORECASE,
+)
+
+
+def explicitly_asks_for_images(message: str) -> bool:
+    return bool(_EXPLICIT_IMAGE_ASK_RE.search(message or ""))
+
+
+def is_informational_question(message: str) -> bool:
+    text = (message or "").strip()
+    if not text:
+        return False
+    if explicitly_asks_for_images(text):
+        return False
+    return bool(_INFO_QUESTION_RE.search(text))
+
+
+@dataclass
+class CommittedWidget:
+    widget_id: str
+    widget_type: str
+    title: str
+    config: Dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class ToolExecutionRecord:
+    tool: str
+    args: Dict[str, Any]
+    result: Dict[str, Any]
+    is_error: bool = False
+
+
+@dataclass
+class HarnessTurnContext:
+    session_id: str
+    user_message: str
+    current_canvas: str = ""
+    focus_widget_id: Optional[str] = None
+    canvas_version: Optional[int] = None
+    provider: Optional[str] = None
+    model: Optional[str] = None
+    req_seq: int = 0
+    max_iterations: int = 8
+    max_tool_calls: int = 10
+
+    # Mutable turn state
+    canvas_context_block: str = ""
+    user_facts_block: str = ""
+    tool_history: List[ToolExecutionRecord] = field(default_factory=list)
+    committed_widgets: List[CommittedWidget] = field(default_factory=list)
+    emitted_open_apps: Set[str] = field(default_factory=set)
+    repeat_counts: Dict[str, int] = field(default_factory=dict)
+    total_tool_calls: int = 0
+    pending_sse: List[str] = field(default_factory=list)
+    canvas_mutated: bool = False
+
+    def emit_sse(self, payload: Dict[str, Any]) -> None:
+        self.pending_sse.append(f"data: {json.dumps(payload, default=str)}\n\n")
+
+    def emit_raw_sse(self, line: str) -> None:
+        if line:
+            self.pending_sse.append(line)
+
+    def drain_sse(self) -> List[str]:
+        out = list(self.pending_sse)
+        self.pending_sse.clear()
+        return out
+
+    def has_information_evidence(self) -> bool:
+        info_tools = {
+            "web_search", "read_web_page", "get_news", "get_weather",
+            "get_sports_scores", "market_briefing", "stock_analysis",
+            "market_screener", "trading_portfolio", "smart_money_and_macro",
+            "notes_get", "notes_search", "wallgarden_library", "music_browse",
+        }
+        return any(rec.tool in info_tools and not rec.is_error for rec in self.tool_history)
+
+
+class HookPipeline:
+    """Deterministic lifecycle guardrails around every harness turn."""
+
+    def __init__(self, registry: ToolRegistry) -> None:
+        self.registry = registry
+
+    async def pre_turn(self, ctx: HarnessTurnContext) -> None:
+        """Capture user profile facts and assemble bounded canvas/session context."""
+        import app.main as main
+        from app import database
+
+        try:
+            main.capture_user_facts(ctx.user_message)
+        except Exception as e:
+            logger.debug("capture_user_facts skipped: %s", e)
+
+        try:
+            turn_ctx = main.build_turn_context(
+                ctx.session_id,
+                ctx.current_canvas or "",
+            )
+            ctx.canvas_context_block = str(turn_ctx.get("context_block") or "")
+        except Exception as e:
+            logger.warning("build_turn_context skipped: %s", e)
+            ctx.canvas_context_block = ""
+
+        try:
+            facts = database.get_user_facts() or {}
+            if facts:
+                lines = [f"- {k}: {v}" for k, v in list(facts.items())[:12] if v]
+                ctx.user_facts_block = "\n".join(lines)
+        except Exception as e:
+            logger.debug("get_user_facts skipped: %s", e)
+
+    async def pre_tool(
+        self,
+        ctx: HarnessTurnContext,
+        tool_name: str,
+        raw_args: Any,
+    ) -> Tuple[Optional[ToolSpec], Optional[Any], Optional[Dict[str, Any]]]:
+        """Validate and guard a tool call BEFORE execution.
+
+        Returns `(spec, validated_args, rejection_dict)`. When `rejection_dict` is
+        not None, execution is skipped and `rejection_dict` is handed back to the
+        model as the tool result.
+        """
+        # 1. Total call budget
+        if ctx.total_tool_calls >= ctx.max_tool_calls:
+            return None, None, {
+                "is_error": True,
+                "error": (
+                    f"Tool call budget reached ({ctx.max_tool_calls}). "
+                    "Synthesize your final response now from the data already collected."
+                ),
+            }
+
+        # 2. Registry lookup & Pydantic validation
+        spec = self.registry.get(tool_name)
+        validated, err = self.registry.validate_args(tool_name, raw_args)
+        if err or spec is None or validated is None:
+            return None, None, {"is_error": True, "error": err or f"Unknown tool: {tool_name}"}
+
+        # 3. Identical call repeat cap
+        canonical = json.dumps(validated.model_dump(mode="json"), sort_keys=True, default=str)
+        sig = hashlib.md5(f"{tool_name}\x00{canonical}".encode("utf-8")).hexdigest()
+        seen = ctx.repeat_counts.get(sig, 0)
+        if seen >= spec.max_repeats:
+            return None, None, {
+                "is_error": True,
+                "error": (
+                    f"Duplicate tool call blocked: {tool_name} already ran {seen} time(s) "
+                    "with the exact same arguments. Use the existing result or try a different query."
+                ),
+            }
+        ctx.repeat_counts[sig] = seen + 1
+
+        # 4. Informational image-only guardrail (prevents the Mortal Kombat bug)
+        if tool_name == "canvas_upsert_widget":
+            wtype = getattr(validated, "widget_type", "")
+            if (
+                wtype == "image"
+                and is_informational_question(ctx.user_message)
+                and not ctx.has_information_evidence()
+                and not any(w.widget_type != "image" for w in ctx.committed_widgets)
+            ):
+                return None, None, {
+                    "is_error": True,
+                    "error": (
+                        "Blocked: the user asked an informational question, not for pictures only. "
+                        "First gather facts with web_search / get_news / hub tools and answer in text "
+                        "(optionally adding a data_card or supporting image after)."
+                    ),
+                }
+
+        # 5. HTML safety guardrail on model-supplied DOM snippets
+        if tool_name == "canvas_modify_dom":
+            snippet = getattr(validated, "html_snippet", "") or ""
+            ok, errors = validate_widget_html_safety(snippet)
+            if not ok:
+                return None, None, {
+                    "is_error": True,
+                    "error": f"HTML safety policy rejected snippet: {'; '.join(errors)}",
+                }
+
+        # 6. Destructive tool confirmation gate
+        if spec.destructive:
+            return None, None, {
+                "confirmation_required": True,
+                "message": (
+                    f"Tool '{tool_name}' is destructive and requires explicit user confirmation."
+                ),
+            }
+
+        ctx.total_tool_calls += 1
+        return spec, validated, None
+
+    async def post_tool(
+        self,
+        ctx: HarnessTurnContext,
+        tool_name: str,
+        args_dict: Dict[str, Any],
+        result: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Record tool telemetry and keep tool payloads bounded for local context windows."""
+        is_err = bool(isinstance(result, dict) and result.get("is_error"))
+        ctx.tool_history.append(
+            ToolExecutionRecord(
+                tool=tool_name,
+                args=args_dict,
+                result=result if isinstance(result, dict) else {"value": result},
+                is_error=is_err,
+            )
+        )
+        return _truncate_tool_payload(result)
+
+    async def post_turn(
+        self,
+        ctx: HarnessTurnContext,
+        assistant_text: str,
+        *,
+        llm_gateway: Any = None,
+    ) -> Tuple[str, bool]:
+        """Guarantee a real grounded chat response and persist turn state to SQLite.
+
+        Returns `(final_text, synthesized_fallback)` where `synthesized_fallback`
+        is True if `post_turn` had to generate text because the model returned empty
+        (or bare title-only) text — in which case the loop must stream it as a `chunk`.
+        """
+        import app.main as main
+        from app import database
+        from app.canvas_manager import get_session_canvas
+
+        text = (assistant_text or "").strip()
+        synthesized = False
+
+        # Non-empty grounded chat guarantee: never end with "" or bare title-only text
+        # when we placed widgets or fetched tool data.
+        if _needs_fallback_synthesis(text, ctx):
+            text = await _synthesize_fallback_reply(ctx, llm_gateway=llm_gateway)
+            synthesized = bool(text)
+
+        # Persist assistant turn (prose + live canvas snapshot if mutated)
+        persisted_content = text
+        if ctx.canvas_mutated:
+            live_canvas = get_session_canvas(ctx.session_id) or ""
+            persisted_content = (
+                f"{text}\n\n<!--CANVAS_HTML_START-->\n{live_canvas}\n<!--CANVAS_HTML_END-->"
+                if text
+                else f"\n\n<!--CANVAS_HTML_START-->\n{live_canvas}\n<!--CANVAS_HTML_END-->"
+            )
+
+        if persisted_content:
+            try:
+                database.save_chat_message(
+                    message_id=f"msg_{uuid.uuid4().hex[:8]}",
+                    session_id=ctx.session_id,
+                    role="assistant",
+                    content=persisted_content,
+                )
+            except Exception as e:
+                logger.warning("Failed to persist assistant message: %s", e)
+
+        try:
+            widget_tuples = [
+                (w.widget_id, w.widget_type, w.title or ctx.user_message, main._widget_detail(w.config))
+                for w in ctx.committed_widgets
+            ]
+            main.record_turn(
+                ctx.session_id,
+                ctx.user_message,
+                "harness",
+                widget_tuples,
+                assistant_reply=text,
+            )
+        except Exception as e:
+            logger.debug("record_turn skipped: %s", e)
+
+        return text, synthesized
+
+
+def _needs_fallback_synthesis(text: str, ctx: HarnessTurnContext) -> bool:
+    if not text:
+        return True
+    # Detect bare title echoes (e.g. "Mortal Kombat 2.") when we actually ran tools
+    if len(text) < 28 and (ctx.tool_history or ctx.committed_widgets):
+        bare = text.rstrip(".! ").lower()
+        widget_titles = {(w.title or "").strip().lower() for w in ctx.committed_widgets if w.title}
+        if bare in widget_titles:
+            return True
+    return False
+
+
+async def _synthesize_fallback_reply(ctx: HarnessTurnContext, llm_gateway: Any = None) -> str:
+    """Produce a grounded, concise conversational reply from this turn's tool outputs."""
+    # Gather compact evidence from successful tool runs & committed widgets
+    evidence_bits: List[str] = []
+    for rec in ctx.tool_history[-5:]:
+        if rec.is_error:
+            continue
+        compact = json.dumps(rec.result, default=str)[:1200]
+        evidence_bits.append(f"[{rec.tool}]: {compact}")
+    for w in ctx.committed_widgets[-3:]:
+        evidence_bits.append(f"[widget {w.widget_type} #{w.widget_id}]: {w.title}")
+
+    if llm_gateway is not None and evidence_bits:
+        try:
+            reply = await llm_gateway.complete_text(
+                [
+                    {
+                        "role": "system",
+                        "content": (
+                            "Write a clear, helpful 2-4 sentence answer to the user's request "
+                            "grounded strictly in the tool outputs below. Never invent facts or "
+                            "mention internal tool names."
+                        ),
+                    },
+                    {
+                        "role": "user",
+                        "content": (
+                            f"User request: {ctx.user_message}\n\n"
+                            f"Tool & canvas results:\n" + "\n".join(evidence_bits)
+                        ),
+                    },
+                ],
+                model=ctx.model,
+                provider=ctx.provider,
+                temperature=0.2,
+                max_tokens=400,
+            )
+            if reply:
+                return reply
+        except Exception as e:
+            logger.warning("Fallback reply LLM synthesis failed: %s", e)
+
+    # Deterministic last-resort summary (still always informative & non-empty)
+    if ctx.committed_widgets:
+        w = ctx.committed_widgets[-1]
+        cfg = w.config or {}
+        if cfg.get("answer"):
+            return str(cfg["answer"]).strip()[:800]
+        if cfg.get("overview"):
+            return str(cfg["overview"]).strip()[:800]
+        if w.widget_type == "mini_music_player":
+            label = cfg.get("queueLabel") or cfg.get("genre") or "your music"
+            return f"Started playing {label} in the Walkman player."
+        if w.widget_type == "youtube_player":
+            return f"Loaded \"{w.title or 'the requested video'}\" on the CRT player."
+        if w.widget_type == "checklist":
+            count = len(cfg.get("items") or [])
+            return f"Added your checklist \"{w.title}\" ({count} items) to the canvas."
+        if w.widget_type == "action_confirm":
+            return "That action needs your confirmation — click **Run** on the confirmation card to proceed."
+        return f"Updated your canvas with {w.title or w.widget_type.replace('_', ' ')}."
+
+    if ctx.emitted_open_apps:
+        return f"Opened {', '.join(sorted(ctx.emitted_open_apps))} in a new tab."
+
+    return "I couldn't gather enough verified data to answer that cleanly — could you rephrase or give me a little more detail?"
+
+
+def _truncate_tool_payload(result: Any, max_chars: int = 9000) -> Dict[str, Any]:
+    """Keep serialized tool responses within a safe size for local vLLM context."""
+    if not isinstance(result, dict):
+        result = {"result": result}
+    encoded = json.dumps(result, default=str)
+    if len(encoded) <= max_chars:
+        return result
+    # Trim large nested list/string fields cleanly while preserving top-level keys
+    trimmed: Dict[str, Any] = {}
+    for k, v in result.items():
+        if isinstance(v, str) and len(v) > 2000:
+            trimmed[k] = v[:2000] + "… [truncated]"
+        elif isinstance(v, list) and len(v) > 15:
+            trimmed[k] = v[:15]
+            trimmed[f"{k}_truncated_from"] = len(v)
+        else:
+            trimmed[k] = v
+    re_encoded = json.dumps(trimmed, default=str)
+    if len(re_encoded) <= max_chars:
+        return trimmed
+    return {
+        "truncated": True,
+        "preview": re_encoded[:max_chars],
+    }

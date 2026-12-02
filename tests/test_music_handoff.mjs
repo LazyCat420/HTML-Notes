@@ -168,7 +168,7 @@ test("the walkman card's open key reaches the handoff", () => {
 });
 
 test("the server hands the widget the music-player WEB url, not just the api", () => {
-  assert.match(factoryPy, /webBase: \{json_escape\(MUSIC_PLAYER_WEB_URL\)\}/,
+  assert.match(factoryPy, /"webBase":\s*MUSIC_PLAYER_WEB_URL/,
     "factory.py must pass webBase into the Alpine component");
   assert.match(widgetsJs, /webBase: cfg\.webBase \|\|/,
     "widgets.js must default webBase when the server did not supply it");

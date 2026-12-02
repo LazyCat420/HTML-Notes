@@ -129,11 +129,16 @@ test("the channel knob advances to an unattempted candidate and wraps around wit
   assert.equal(ctx.posted.find(m => m.action === "tune").video, "bbbbbbbbbbb");
   // All candidates tried: next click wraps back to the first channel instead of dead-ending
   ctx.posted.length = 0;
-  const fetchesBefore = ctx.fetchCalls.length;
+  const candFetchesBefore = ctx.fetchCalls.filter(c => String(c.url || c).includes("/api/youtube/candidates")).length;
   fromCard(ctx, { type: "crt", action: "channel-up" });
   await new Promise(r => setTimeout(r, 0));
   assert.equal(ctx.posted.find(m => m.action === "tune").video, "abc123DEF45");
-  assert.equal(ctx.fetchCalls.length, fetchesBefore + 1, "at most one re-search fetch");
+  const candFetchesAfter = ctx.fetchCalls.filter(c => String(c.url || c).includes("/api/youtube/candidates")).length;
+  assert.equal(candFetchesAfter, candFetchesBefore + 1, "at most one re-search fetch");
+  assert.ok(
+    ctx.fetchCalls.some(c => String(c.url || c).includes("/api/hub/wallgarden/feedback")),
+    "tuning a channel should sync watched state to Wallgarden proxy"
+  );
 });
 
 test("the knobs' settings are remembered, not acted on", async () => {

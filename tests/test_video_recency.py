@@ -642,11 +642,23 @@ async def _no_secret(_name):
     return ""
 
 
-def test_mcp_recency_uses_channel_feed_not_keyword_search(patch_server):
-    """The MCP tool (the AGENT's path) called search_youtube_videos directly, so
-    the channel logic never ran there: 'primeagen' + freshness returned a
-    5-day-old keyword hit while the creator's 3-hour-old upload existed. The
-    chat path being fixed did not fix the agent path."""
+def _run_yt_tool(monkeypatch, **kwargs):
+    from app.harness.hooks import HarnessTurnContext
+    from app.harness.tools import register_all_tools
+    from app.services.hub.wallgarden_hub import wallgarden_hub
+
+    async def _passthrough(vids, **kw):
+        return list(vids)
+
+    monkeypatch.setattr(wallgarden_hub, "filter_videos", _passthrough)
+    tool = register_all_tools().get("youtube_search")
+    kwargs.setdefault("auto_play", False)
+    ctx = HarnessTurnContext(session_id="test-yt-recency", user_message=kwargs.get("query", ""))
+    return asyncio.run(tool.handler(tool.args_model(**kwargs), ctx))
+
+
+def test_mcp_recency_uses_channel_feed_not_keyword_search(patch_server, monkeypatch):
+    """The agent tool must use the creator's upload feed on freshness asks."""
     async def fake_resolve_many(name, limit=3, evidence="plain"):
         return [{"channel_id": "UC_MAIN", "title": "ThePrimeagen", "handle": "@ThePrimeagen",
                  "match": 0.9, "rank_score": 1.2, "rank": 0, "verified": True}]
@@ -662,16 +674,13 @@ def test_mcp_recency_uses_channel_feed_not_keyword_search(patch_server):
     patch_server("_resolve_youtube_channels", fake_resolve_many)
     patch_server("_youtube_channel_uploads", fake_uploads)
     patch_server("search_youtube_videos", fake_search)
-
     patch_server("_fetch_secret", _no_secret)
-    out = asyncio.run(m.internal_tool_execute(m.InternalToolRequest(
-        tool="html_notes_youtube_search",
-        args={"query": "primeagen", "freshness": "newest", "limit": 4})))
+    out = _run_yt_tool(monkeypatch, query="primeagen", freshness="newest", limit=4)
     assert out["results"][0]["video_id"] == "FRESH3HRS", \
         "the agent path must use the creator's feed, not keyword search"
 
 
-def test_mcp_non_creator_query_still_uses_search(patch_server):
+def test_mcp_non_creator_query_still_uses_search(patch_server, monkeypatch):
     """A topic ask must NOT be hijacked into some channel's feed."""
     async def boom(*a, **k):
         raise AssertionError("channel path must not run for a topic query")
@@ -686,9 +695,7 @@ def test_mcp_non_creator_query_still_uses_search(patch_server):
         return []
     patch_server("_resolve_youtube_channels", no_chan)
     patch_server("_fetch_secret", _no_secret)
-    out = asyncio.run(m.internal_tool_execute(m.InternalToolRequest(
-        tool="html_notes_youtube_search",
-        args={"query": "cookie recipe", "freshness": "new", "limit": 3})))
+    out = _run_yt_tool(monkeypatch, query="cookie recipe", freshness="new", limit=3)
     assert out["results"][0]["video_id"] == "TOPIC12345"
 
 
@@ -944,7 +951,7 @@ def test_recency_pick_asks_the_feed_for_shorts(patch_server):
         "the format word must not become part of the channel-name guess"
 
 
-def test_mcp_format_arg_reaches_the_channel_feed(patch_server):
+def test_mcp_format_arg_reaches_the_channel_feed(patch_server, monkeypatch):
     """The agent's rewrite drops the word 'short' as readily as it drops time
     words, so the tool takes an explicit format arg."""
     got = {}
@@ -966,14 +973,12 @@ def test_mcp_format_arg_reaches_the_channel_feed(patch_server):
     patch_server("search_youtube_videos", fake_search)
     patch_server("_fetch_secret", _no_secret)
 
-    out = asyncio.run(m.internal_tool_execute(m.InternalToolRequest(
-        tool="html_notes_youtube_search",
-        args={"query": "mkbhd", "format": "short", "limit": 4})))
+    out = _run_yt_tool(monkeypatch, query="mkbhd", format="short", limit=4)
     assert got["form"] == "short"
     assert out["results"][0]["video_id"] == "SHORT9"
 
 
-def test_mcp_format_video_means_no_shorts(patch_server):
+def test_mcp_format_video_means_no_shorts(patch_server, monkeypatch):
     """format='video' is the schema's word for long-form; the server speaks
     'long'. A silent mismatch here would re-open the bug."""
     got = {}
@@ -990,14 +995,12 @@ def test_mcp_format_video_means_no_shorts(patch_server):
     patch_server("_resolve_youtube_channels", fake_resolve_many)
     patch_server("_youtube_channel_uploads", fake_uploads)
     patch_server("_fetch_secret", _no_secret)
-    out = asyncio.run(m.internal_tool_execute(m.InternalToolRequest(
-        tool="html_notes_youtube_search",
-        args={"query": "mkbhd", "freshness": "newest", "format": "video"})))
+    out = _run_yt_tool(monkeypatch, query="mkbhd", freshness="newest", format="video")
     assert got["form"] == "long"
     assert out["results"][0]["video_id"] == "VID1"
 
 
-def test_mcp_flags_a_shorts_ask_that_fell_back_to_videos(patch_server):
+def test_mcp_flags_a_shorts_ask_that_fell_back_to_videos(patch_server, monkeypatch):
     """Fail-open must be VISIBLE — the model may not call a 20-minute review a
     Short just because the tool had nothing better."""
     async def no_chan(name, limit=3, evidence="plain"):
@@ -1010,7 +1013,5 @@ def test_mcp_flags_a_shorts_ask_that_fell_back_to_videos(patch_server):
     patch_server("_resolve_youtube_channels", no_chan)
     patch_server("search_youtube_videos", fake_search)
     patch_server("_fetch_secret", _no_secret)
-    out = asyncio.run(m.internal_tool_execute(m.InternalToolRequest(
-        tool="html_notes_youtube_search",
-        args={"query": "cat compilation", "format": "short"})))
+    out = _run_yt_tool(monkeypatch, query="cat compilation", format="short")
     assert "note" in out and "Shorts" in out["note"]
