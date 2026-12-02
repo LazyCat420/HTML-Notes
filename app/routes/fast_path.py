@@ -1,8 +1,8 @@
 """Fast-path canvas helpers used by app.routes.message.
 
 Widget placement, post-commit bookkeeping, the spoken summary, the list-build
-guard and the list-vs-video arbitration live here so message.py does not grow
-past its Boy-Scout file budget (see 00-code-health.md).
+guard and the list-vs-video arbitration live here so message.py stays a
+reviewable size.
 
 Everything is resolved through `app.main` at call time: main imports this
 package's sibling `message` module late in its own import, so importing names
@@ -16,15 +16,20 @@ import app.main as main
 _LIST_NOUN_RE = re.compile(
     r'\b(lists?|checklist|watch ?list|to[- ]?do list|to-?dos?)\b')
 _PLAY_VERB_RE = re.compile(r'\b(play|watch|show|pull up|put on|find)\b')
+# "make a movies list" names a list through the verb, not a list kind.
+_CREATE_LIST_RE = re.compile(
+    r'\b(make|create|write|start|give me|new)\b[^.]*\blists?\b')
 
 
 def list_overrides_video(text_clean):
     """True when a list ask should win over a video ask.
 
-    VIDEO_ASK_RE matches the bare noun "movies", so "list of jackie chan movies"
-    would otherwise be a video. Only that bare-noun signal is overridden: an ask
-    that also says video/youtube/clip/trailer/highlights keeps the video lane,
-    and a play verb keeps it too. The text must actually name a list.
+    VIDEO_ASK_RE matches the bare noun "movies", so "make a watchlist of horror
+    movies" would otherwise be a video. Only that bare-noun signal is overridden:
+    an ask that also says video/youtube/clip/trailer/highlights keeps the video
+    lane, and so does a play verb. The text must actually name a list, and a bare
+    "list of jackie chan movies" deliberately stays in the video lane because it
+    names no list kind and carries no list edit.
     """
     if not _LIST_NOUN_RE.search(text_clean):
         return False
@@ -35,9 +40,11 @@ def list_overrides_video(text_clean):
     # before looking for a play verb.
     if _PLAY_VERB_RE.search(_LIST_NOUN_RE.sub(' ', text_clean)):
         return False
-    return bool(main.LIST_INTENT_RE.search(text_clean)
+    return bool(main.LIST_NAMED_RE.search(text_clean)
                 or main.LIST_EDIT_RE.search(text_clean)
-                or main.LIST_RESTORE_RE.search(text_clean))
+                or main.LIST_RESTORE_RE.search(text_clean)
+                or main.LIST_ITEM_REMOVE_RE.search(text_clean)
+                or _CREATE_LIST_RE.search(text_clean))
 
 
 async def resolve_fast_path_config(widget_type, base_config, config_builder):

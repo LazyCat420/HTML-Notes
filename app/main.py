@@ -1723,10 +1723,24 @@ CHANNEL_DISLIKE_RE = re.compile(
 # So: decide the widget AND whether it needs content. List intent outranks notes
 # intent ("notes for a grocery list" is a list, not a notepad). Content the model
 # can simply write is filled by ONE direct completion (~2s) instead of the agent.
-LIST_INTENT_RE = re.compile(
-    r'\b(grocery|groceries|shopping|packing|chores?|checklist|to-?dos?|to[- ]do list|task list|'
+# Named list kinds. A bare "list of X" is deliberately NOT here: it belongs to
+# the video lane when X is media, and the create lane below still accepts it for
+# everything else.
+LIST_NAMED_RE = re.compile(
+    r'\b(grocery|groceries|shopping|packing|chore lists?|checklist|to-?dos?|to[- ]do list|task list|'
     r'bucket list|reading list|watch ?list|wish ?list|guest list|gift list|'
+    r'christmas list|birthday list|wedding list|moving list|party list|'
     r'ingredients?)\b')
+# The deterministic list lane accepts the named kinds, a generic "list of X", and
+# an explicit create verb + "list". Media asks never reach it: the lane is gated
+# on `not _video_ask_active` in app/routes/message.py.
+LIST_INTENT_RE = re.compile(
+    r'\b(grocery|groceries|shopping|packing|chore lists?|checklist|to-?dos?|to[- ]do list|task list|'
+    r'bucket list|reading list|watch ?list|wish ?list|guest list|gift list|'
+    r'christmas list|birthday list|wedding list|moving list|party list|'
+    r'ingredients?)\b'
+    r'|\blist of\b'
+    r'|\b(make|create|write|start|give me|new)\b[^.]*\blists?\b')
 # "add greek salad TO THE grocery list", "also add milk", "put eggs on the list".
 # An EDIT of an existing checklist, not a request for a new one — distinguished
 # from "add a grocery list" (create) by the "to/onto/on the ... list" / "also"

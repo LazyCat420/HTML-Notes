@@ -73,8 +73,11 @@ def test_video_ask_ignores_plain_clock():
 
 # ── LIST_INTENT_RE: no bare "list of X" ─────────────────────────────────────
 
-def test_list_intent_does_not_match_bare_list_of():
-    assert not m.LIST_INTENT_RE.search("list of jackie chan movies worth watching")
+def test_bare_list_of_movies_is_not_a_list_lane_ask():
+    # LIST_INTENT_RE accepts the generic "list of X" for non-media asks; the
+    # media case is kept out by the lane gate and by the override, not the regex.
+    from app.routes.fast_path import list_overrides_video
+    assert not list_overrides_video("list of jackie chan movies worth watching")
 
 
 @pytest.mark.parametrize("text", [
@@ -87,6 +90,10 @@ def test_list_intent_does_not_match_bare_list_of():
     "the guest list",
     "gift list ideas",
     "watchlist",
+    "make me a list of baby names",
+    "start a new list",
+    "christmas list",
+    "list of baby names",
 ])
 def test_real_list_asks_still_match(text):
     assert m.LIST_INTENT_RE.search(text), text
@@ -233,6 +240,8 @@ def test_watchlist_of_movies_is_a_checklist(patch_server):
     ("add a youtube video of cats to my dashboard", False),
     ("list of jackie chan movies worth watching", False),
     ("watch a jackie chan movie", False),
+    ("remove alien from my movies list", True),
+    ("cross the marvel movies off my watchlist", True),
 ])
 def test_list_override_is_narrow(text, expected):
     from app.routes.fast_path import list_overrides_video
@@ -243,8 +252,9 @@ def test_list_override_is_narrow(text, expected):
     "how to do a kickflip",
     "things to do in tokyo",
     "what is there to do tonight",
+    "how do i split chores with my roommate",
 ])
-def test_to_do_without_list_noun_is_not_a_list(text):
+def test_incidental_phrases_are_not_list_asks(text):
     assert not m.LIST_INTENT_RE.search(text), text
 
 
@@ -282,3 +292,48 @@ def test_watch_list_two_words_is_a_checklist(patch_server):
 
     assert any(d.get("widget_type") == "checklist"
                for d in _events(res.text, "debug")), res.text
+
+
+def test_add_to_movies_list_with_no_checklist_creates_a_list(patch_server):
+    session = "test-session-movies-list-edit-empty"
+    _seed(session)
+
+    async def fake_items(_prompt):
+        return {"title": "Movies List", "items": ["Rush Hour"]}
+    patch_server("fast_llm_json", fake_items)
+
+    res = client.post("/session/message", json={
+        "session_id": session, "message": "add rush hour to my movies list",
+        "provider": "vllm", "model": "nemotron35", "current_canvas": EMPTY})
+
+    assert any(d.get("widget_type") == "checklist"
+               for d in _events(res.text, "debug")), res.text
+    assert not any(d.get("widget_type") == "youtube_player"
+                   for d in _events(res.text, "debug")), res.text
+
+
+def test_item_removal_on_a_movies_list_edits_in_place(patch_server):
+    session = "test-session-movies-item-remove"
+    _seed(session)
+
+    async def fake_items(_prompt):
+        return {"title": "Movies List", "items": ["Alien", "Rush Hour"]}
+    patch_server("fast_llm_json", fake_items)
+
+    first = client.post("/session/message", json={
+        "session_id": session, "message": "make a movies list",
+        "provider": "vllm", "model": "nemotron35", "current_canvas": EMPTY})
+    assert any(d.get("widget_type") == "checklist"
+               for d in _events(first.text, "debug")), first.text
+    canvas = next((c.get("content") for c in _events(first.text, "component")), "")
+
+    async def fake_remove(_prompt, _title, _items):
+        return {"title": "Movies List", "items": ["Rush Hour"]}
+    patch_server("build_list_remove_config", fake_remove)
+
+    second = client.post("/session/message", json={
+        "session_id": session, "message": "remove alien from my movies list",
+        "provider": "vllm", "model": "nemotron35", "current_canvas": canvas})
+    assert any(d.get("widget_type") == "checklist"
+               for d in _events(second.text, "debug")), second.text
+    assert "Alien" not in (next((c.get("content") for c in _events(second.text, "component")), "") or "")

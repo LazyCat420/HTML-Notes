@@ -761,7 +761,7 @@ async def send_message(req: MessageRequest):
         # LIST ITEM REMOVE — "delete the veggies from the grocery list" edits the
         # list in place. Checked before CLEAR_ALL and before wants_removal sends it
         # to the agent (which would decompose the whole widget).
-        if LIST_ITEM_REMOVE_RE.search(text_clean) and not is_video_ask:
+        if LIST_ITEM_REMOVE_RE.search(text_clean) and not _video_ask_active:
             existing_list = _extract_existing_checklist(req.session_id)
             if existing_list:
                 ex_id, ex_title, ex_items = existing_list
@@ -1126,7 +1126,7 @@ async def send_message(req: MessageRequest):
         # naming a channel is itself a request for that channel's newest
         # upload. The picker returns None when no channel binds, so topic
         # asks ("a cookie recipe video") fall through to normal search.
-        if (is_video_ask and not is_compound_ask
+        if (_video_ask_active and not is_compound_ask
                 and not wants_removal and not is_live_ask):
             # Channel- and date-verified: "fox news video newest about the
             # stock market" must come from the FOX News uploads feed, not
@@ -1438,7 +1438,9 @@ async def send_message(req: MessageRequest):
             # 4. LISTS — checked BEFORE notes, so "notes for a grocery list" is a
             #    list, not a blank notepad. A list always gets real items written
             #    into it; an empty checklist is never what anyone asked for.
-            if LIST_INTENT_RE.search(text_clean) and not is_searching and not music_fallback:
+            if ((LIST_INTENT_RE.search(text_clean)
+                 or _list_overrides_video(text_clean))
+                    and not is_searching and not music_fallback):
                 return spawn_widget_stream(
                     "checklist", "checklist",
                     config_builder=lambda: build_list_config(req.message),
@@ -1538,7 +1540,7 @@ async def send_message(req: MessageRequest):
         # map), and music is excluded so "play live jazz" still reaches the
         # player — the same guards the old fast-path branch used.
         if (not wants_removal and not wants_music
-                and (is_video_ask
+                and (_video_ask_active
                      or (is_live_ask
                          and not league
                          and not TRAFFIC_MAP_RE.search(text_clean)))):
