@@ -52,9 +52,9 @@ _YEAR_RE = re.compile(r"\b(19\d{2}|20\d{2})\b")
 _COUNT_RE = re.compile(r"\b(?:top|best)\s+(\d{1,2})\b", re.IGNORECASE)
 _COUNT_RE_ALT = re.compile(r"\b(\d{1,2})\s+(?:best|top)\b", re.IGNORECASE)
 _FILM_RE = re.compile(r"\b(movies?|films?)\b", re.IGNORECASE)
-# Bare "series" is ambiguous (book/podcast/world series), so TV needs an
-# explicit "tv"/"television" qualifier; "show" alone is usually the verb.
-_TV_RE = re.compile(r"\b(tv|television)(\s+(shows?|series))?\b", re.IGNORECASE)
+# TV asks need a shows/series qualifier: bare "tv" can mean hardware, actors
+# or awards, and bare "series" can be books/podcasts/world series.
+_TV_RE = re.compile(r"\b(?:tv|television)\s+(?:shows?|series)\b", re.IGNORECASE)
 # The film word is only a qualifier in these compounds, so they must not be
 # treated as a request for films.
 _FILM_COMPOUND_RE = re.compile(
@@ -182,6 +182,8 @@ def _parse_fetch_bindings(bindings: list[dict], limit: int) -> list[dict]:
             continue
         item_uri = (row.get("item") or {}).get("value", "")
         sl = (row.get("sl") or {}).get("value", "0")
+        if not sl.isdigit():
+            continue  # malformed popularity value: drop the row, keep the rest
         items.append({
             "text": label,
             "year": int(first[:4]),

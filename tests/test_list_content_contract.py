@@ -42,9 +42,6 @@ def _patch_llm(monkeypatch, payload):
 
 
 def _patch_grounding(monkeypatch, *, fetch=None, verify=None, llm_verify=None):
-    async def raise_unavailable(*_a, **_k):
-        raise GroundingUnavailable("wikidata down")
-
     if fetch is not None:
         monkeypatch.setattr(list_config, "fetch_list", fetch)
     if verify is not None:
@@ -114,7 +111,6 @@ def test_all_grounded_rows_wrong_year_falls_back(monkeypatch):
 # ── 2. verification drops wrong-year items ─────────────────────────────────
 
 def test_verification_drops_wrong_year_items(monkeypatch):
-    _patch_grounding(monkeypatch, verify=lambda items, c, transport=None: None)
     _patch_llm(monkeypatch, {"title": "Action Movies",
                              "items": ["Die Hard", "Spider-Man: Brand New Day"]})
 

@@ -408,3 +408,32 @@ def test_malformed_results_shape_raises():
     with pytest.raises(GroundingUnavailable):
         _run(verify_items(["Spider-Man: Brand New Day"], constraints,
                           transport=httpx.MockTransport(_empty_results_handler)))
+
+
+def test_extract_tv_compounds_not_factual():
+    """Bare "tv" means hardware/actors/awards, not TV series."""
+    for message in ("best 4k tv of 2026 give me a list",
+                    "top tv actors of 2026 list",
+                    "best tv awards of 2026 list"):
+        c = lg.extract_list_constraints(message)
+        assert c.kind is None, message
+        assert c.factual is False, message
+    shows = lg.extract_list_constraints("best tv shows of 2026 give me a list")
+    assert shows.kind == "tv" and shows.factual is True
+
+
+def test_fetch_list_skips_malformed_sitelinks_row():
+    """A nonnumeric sitelinks value drops the row instead of raising."""
+    def handler(request):
+        return _sparql_response([
+            {"item": _uri("http://www.wikidata.org/entity/Q1"),
+             "itemLabel": _literal("Broken"), "first": _literal("2026-05-01T00:00:00Z"),
+             "sl": _literal("n/a")},
+            {"item": _uri("http://www.wikidata.org/entity/Q2"),
+             "itemLabel": _literal("Good"), "first": _literal("2026-06-01T00:00:00Z"),
+             "sl": _literal("7")},
+        ])
+
+    items = _run(fetch_list(ListConstraints(year=2026, kind="film"),
+                            transport=httpx.MockTransport(handler)))
+    assert [i["text"] for i in items] == ["Good"]
