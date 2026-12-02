@@ -1,0 +1,13 @@
+{"_doc": "Content-accuracy eval for list asks (2026-12-01). Unlike routing_eval.json (which lane fired), this measures whether the checklist CONTENT satisfies the ask. Rows with expect.year are scored by re-verifying every produced item against Wikidata (app.list_grounding.verify_items): constraint_satisfaction = kept/total, PASS needs >= 0.8 and at least expect.min_items. Rows with expect.year null are free-form lists (no factual constraint) and PASS when min_items are produced. expect.widget is checked against the lane the turn reported. Used by scripts/list_eval.py --mode offline|live and tests/test_list_content_eval_set.py (offline gate).", "rows": [
+  {"m": "top action movies of 2026 give me a list.", "expect": {"widget": "checklist", "year": 2026, "genre": "action", "kind": "film", "min_items": 3}},
+  {"m": "give me a list of the top movies of 2026", "expect": {"widget": "checklist", "year": 2026, "genre": null, "kind": "film", "min_items": 3}},
+  {"m": "top 10 horror movies of 2025 give me a list", "expect": {"widget": "checklist", "year": 2025, "genre": "horror", "kind": "film", "min_items": 3}},
+  {"m": "best comedy movies of 2024 give me a list", "expect": {"widget": "checklist", "year": 2024, "genre": "comedy", "kind": "film", "min_items": 3}},
+  {"m": "top 10 tv series of 2025 give me a list", "expect": {"widget": "checklist", "year": 2025, "genre": null, "kind": "tv", "min_items": 3}},
+  {"m": "give me a grocery list for tacos", "expect": {"widget": "checklist", "year": null, "genre": null, "kind": null, "min_items": 3}},
+  {"m": "make a list of chores for this weekend", "expect": {"widget": "checklist", "year": null, "genre": null, "kind": null, "min_items": 2}},
+  {"m": "list of jackie chan movies worth watching", "expect": {"widget": "video", "year": null, "genre": null, "kind": null, "min_items": 0}},
+  {"m": "top action movies please", "expect": {"widget": "video", "year": null, "genre": null, "kind": null, "min_items": 0}},
+  {"m": "avatar 3 trailer", "expect": {"widget": "video", "year": null, "genre": null, "kind": null, "min_items": 0}},
+  {"m": "what is midnight run about?", "expect": {"widget": "data_card", "year": null, "genre": null, "kind": null, "min_items": 0}}
+]}

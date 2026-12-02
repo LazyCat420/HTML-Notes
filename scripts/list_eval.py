@@ -8,9 +8,9 @@ kind, null for free-form lists) and a minimum item count.
 
 Modes
   offline — no network, no model. Asserts the deterministic layer agrees with
-            every label: the list lane accepts checklist rows (LIST_INTENT_RE,
-            list_overrides_video, or a factual constraint), extract_list_constraints
-            reproduces year/genre/kind and .factual matches, and video rows hit
+            every label: checklist rows must name a list (LIST_INTENT_RE or
+            list_overrides_video), extract_list_constraints reproduces
+            year/genre/kind and .factual matches, and video rows hit
             VIDEO_ASK_RE without being overridden by the list lane.
   live    — drives the real POST /session/message in-process (TestClient), reads
             SSE to `done` (the checklist commit happens late, so we never break
