@@ -184,40 +184,20 @@ class HookPipeline:
         ctx.repeat_counts[sig] = seen + 1
 
         # 4. Informational image-only guardrail (prevents the Mortal Kombat bug)
-        if tool_name == "canvas_upsert_widget":
-            wtype = getattr(validated, "widget_type", "")
-            if (
-                wtype == "image"
-                and is_informational_question(ctx.user_message)
-                and not ctx.has_information_evidence()
-                and not any(w.widget_type != "image" for w in ctx.committed_widgets)
-            ):
-                return None, None, {
-                    "is_error": True,
-                    "error": (
-                        "Blocked: the user asked an informational question, not for pictures only. "
-                        "First gather facts with web_search / get_news / hub tools and answer in text "
-                        "(optionally adding a data_card or supporting image after)."
-                    ),
-                }
+        img_err = _check_image_only_guard(ctx, tool_name, validated)
+        if img_err is not None:
+            return None, None, img_err
 
         # 5. HTML safety guardrail on model-supplied DOM snippets
-        if tool_name == "canvas_modify_dom":
-            snippet = getattr(validated, "html_snippet", "") or ""
-            ok, errors = validate_widget_html_safety(snippet)
-            if not ok:
-                return None, None, {
-                    "is_error": True,
-                    "error": f"HTML safety policy rejected snippet: {'; '.join(errors)}",
-                }
+        dom_err = _check_dom_safety_guard(tool_name, validated)
+        if dom_err is not None:
+            return None, None, dom_err
 
         # 6. Destructive tool confirmation gate
         if spec.destructive:
             return None, None, {
                 "confirmation_required": True,
-                "message": (
-                    f"Tool '{tool_name}' is destructive and requires explicit user confirmation."
-                ),
+                "message": f"Tool '{tool_name}' is destructive and requires explicit user confirmation.",
             }
 
         ctx.total_tool_calls += 1
@@ -319,18 +299,64 @@ def _needs_fallback_synthesis(text: str, ctx: HarnessTurnContext) -> bool:
     return False
 
 
+def _check_image_only_guard(ctx: HarnessTurnContext, tool_name: str, validated: Any) -> Optional[Dict[str, Any]]:
+    if tool_name != "canvas_upsert_widget":
+        return None
+    if getattr(validated, "widget_type", "") != "image":
+        return None
+    if not is_informational_question(ctx.user_message):
+        return None
+    if ctx.has_information_evidence() or any(w.widget_type != "image" for w in ctx.committed_widgets):
+        return None
+    return {
+        "is_error": True,
+        "error": (
+            "Blocked: the user asked an informational question, not for pictures only. "
+            "First gather facts with web_search / get_news / hub tools and answer in text "
+            "(optionally adding a data_card or supporting image after)."
+        ),
+    }
+
+
+def _check_dom_safety_guard(tool_name: str, validated: Any) -> Optional[Dict[str, Any]]:
+    if tool_name != "canvas_modify_dom":
+        return None
+    ok, errors = validate_widget_html_safety(getattr(validated, "html_snippet", "") or "")
+    if ok:
+        return None
+    return {"is_error": True, "error": f"HTML safety policy rejected snippet: {'; '.join(errors)}"}
+
+
+def _collect_evidence_bits(ctx: HarnessTurnContext) -> List[str]:
+    bits: List[str] = []
+    for rec in ctx.tool_history[-5:]:
+        if not rec.is_error:
+            bits.append(f"[{rec.tool}]: {json.dumps(rec.result, default=str)[:1200]}")
+    for w in ctx.committed_widgets[-3:]:
+        bits.append(f"[widget {w.widget_type} #{w.widget_id}]: {w.title}")
+    return bits
+
+
+def _widget_fallback_summary(w: CommittedWidget) -> str:
+    cfg = w.config or {}
+    for key in ("answer", "overview"):
+        if cfg.get(key):
+            return str(cfg[key]).strip()[:800]
+    if w.widget_type == "mini_music_player":
+        label = cfg.get("queueLabel") or cfg.get("genre") or "your music"
+        return f"Started playing {label} in the Walkman player."
+    if w.widget_type == "youtube_player":
+        return f"Loaded \"{w.title or 'the requested video'}\" on the CRT player."
+    if w.widget_type == "checklist":
+        return f"Added your checklist \"{w.title}\" ({len(cfg.get('items') or [])} items) to the canvas."
+    if w.widget_type == "action_confirm":
+        return "That action needs your confirmation — click **Run** on the confirmation card to proceed."
+    return f"Updated your canvas with {w.title or w.widget_type.replace('_', ' ')}."
+
+
 async def _synthesize_fallback_reply(ctx: HarnessTurnContext, llm_gateway: Any = None) -> str:
     """Produce a grounded, concise conversational reply from this turn's tool outputs."""
-    # Gather compact evidence from successful tool runs & committed widgets
-    evidence_bits: List[str] = []
-    for rec in ctx.tool_history[-5:]:
-        if rec.is_error:
-            continue
-        compact = json.dumps(rec.result, default=str)[:1200]
-        evidence_bits.append(f"[{rec.tool}]: {compact}")
-    for w in ctx.committed_widgets[-3:]:
-        evidence_bits.append(f"[widget {w.widget_type} #{w.widget_id}]: {w.title}")
-
+    evidence_bits = _collect_evidence_bits(ctx)
     if llm_gateway is not None and evidence_bits:
         try:
             reply = await llm_gateway.complete_text(
@@ -345,10 +371,7 @@ async def _synthesize_fallback_reply(ctx: HarnessTurnContext, llm_gateway: Any =
                     },
                     {
                         "role": "user",
-                        "content": (
-                            f"User request: {ctx.user_message}\n\n"
-                            f"Tool & canvas results:\n" + "\n".join(evidence_bits)
-                        ),
+                        "content": f"User request: {ctx.user_message}\n\nTool & canvas results:\n" + "\n".join(evidence_bits),
                     },
                 ],
                 model=ctx.model,
@@ -361,29 +384,10 @@ async def _synthesize_fallback_reply(ctx: HarnessTurnContext, llm_gateway: Any =
         except Exception as e:
             logger.warning("Fallback reply LLM synthesis failed: %s", e)
 
-    # Deterministic last-resort summary (still always informative & non-empty)
     if ctx.committed_widgets:
-        w = ctx.committed_widgets[-1]
-        cfg = w.config or {}
-        if cfg.get("answer"):
-            return str(cfg["answer"]).strip()[:800]
-        if cfg.get("overview"):
-            return str(cfg["overview"]).strip()[:800]
-        if w.widget_type == "mini_music_player":
-            label = cfg.get("queueLabel") or cfg.get("genre") or "your music"
-            return f"Started playing {label} in the Walkman player."
-        if w.widget_type == "youtube_player":
-            return f"Loaded \"{w.title or 'the requested video'}\" on the CRT player."
-        if w.widget_type == "checklist":
-            count = len(cfg.get("items") or [])
-            return f"Added your checklist \"{w.title}\" ({count} items) to the canvas."
-        if w.widget_type == "action_confirm":
-            return "That action needs your confirmation — click **Run** on the confirmation card to proceed."
-        return f"Updated your canvas with {w.title or w.widget_type.replace('_', ' ')}."
-
+        return _widget_fallback_summary(ctx.committed_widgets[-1])
     if ctx.emitted_open_apps:
         return f"Opened {', '.join(sorted(ctx.emitted_open_apps))} in a new tab."
-
     return "I couldn't gather enough verified data to answer that cleanly — could you rephrase or give me a little more detail?"
 
 

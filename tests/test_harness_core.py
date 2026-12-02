@@ -284,3 +284,171 @@ async def test_duplicate_tool_calls_blocked_by_repeat_guard():
     _spec, _val, rej3 = await hooks.pre_tool(ctx, "canvas_read", {})
     assert rej3 is not None and rej3.get("is_error") is True
     assert "duplicate" in rej3["error"].lower()
+
+
+@pytest.mark.asyncio
+async def test_gateway_honors_explicit_picked_model():
+    import respx
+    from app.harness import llm_gateway as gw
+
+    gw._MODEL_CACHE.clear()
+    gw._ENDPOINT_LAST_FAILURE.clear()
+    gateway = gw.LLMGateway(
+        las_url="http://10.0.0.16:5591",
+        shim_path="/vllm-shim/qwen",
+        fallback_endpoints=[],
+    )
+    chunk = json.dumps({"choices": [{"delta": {"content": "hi"}, "finish_reason": None}]})
+    stop = json.dumps({"choices": [{"delta": {}, "finish_reason": "stop"}]})
+
+    with respx.mock(assert_all_mocked=False) as mock:
+        mock.get("http://10.0.0.16:5591/vllm-shim/qwen/v1/models").respond(
+            200, json={"data": [{"id": "first-model"}, {"id": "picked-model"}]}
+        )
+        chat_route = mock.post("http://10.0.0.16:5591/vllm-shim/qwen/v1/chat/completions").respond(
+            200,
+            headers={"content-type": "text/event-stream"},
+            text=f"data: {chunk}\n\ndata: {stop}\n\ndata: [DONE]\n\n",
+        )
+        events = [ev async for ev in gateway.stream_chat([{"role": "user", "content": "hi"}], model="picked-model")]
+
+    assert any(ev.kind == "text_delta" and ev.text == "hi" for ev in events)
+    sent = json.loads(chat_route.calls[0].request.content.decode("utf-8"))
+    assert sent["model"] == "picked-model", sent
+
+
+@pytest.mark.asyncio
+async def test_gateway_does_not_failover_after_partial_stream(monkeypatch):
+    import httpx
+    from app.harness import llm_gateway as gw
+
+    gw._MODEL_CACHE.clear()
+    gw._ENDPOINT_LAST_FAILURE.clear()
+    gateway = gw.LLMGateway(
+        las_url="http://10.0.0.16:5591",
+        shim_path="/vllm-shim/qwen",
+        fallback_endpoints=["http://10.0.0.141:8000"],
+    )
+    seen_urls: list[str] = []
+
+    class _PartialStream:
+        status_code = 200
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        async def aiter_lines(self):
+            yield 'data: {"choices": [{"delta": {"content": "Half reply "}, "finish_reason": null}]}'
+            raise httpx.ReadTimeout("stream interrupted")
+
+    class _Client:
+        def __init__(self, *a, **kw): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        async def get(self, url, **kw):
+            return type("_R", (), {"status_code": 200, "json": lambda self: {"data": [{"id": "local-m"}]}})()
+        def stream(self, method, url, **kw):
+            seen_urls.append(url)
+            return _PartialStream()
+
+    monkeypatch.setattr(gw.httpx, "AsyncClient", _Client)
+    chunks: list[str] = []
+    with pytest.raises(gw.LLMGatewayError):
+        async for ev in gateway.stream_chat([{"role": "user", "content": "hi"}]):
+            if ev.kind == "text_delta":
+                chunks.append(ev.text)
+    assert chunks == ["Half reply "]
+    assert len(seen_urls) == 1, f"must not fail over after partial output: {seen_urls}"
+
+
+def test_safety_parser_allows_prose_with_equals_and_rejects_inline_handlers():
+    from app.harness.safety import validate_widget_html_safety
+
+    ok, errs = validate_widget_html_safety("<p>Here only = 3 and one=1 are ordinary prose.</p>")
+    assert ok is True and errs == []
+    ok2, errs2 = validate_widget_html_safety('<div onclick="evil()">bad</div>')
+    assert ok2 is False and any("onclick" in e for e in errs2)
+
+
+@pytest.mark.asyncio
+async def test_loop_persists_canvas_mutation_on_mid_turn_gateway_error():
+    from app import database
+    from app.harness.hooks import HarnessTurnContext
+    from app.harness.llm_gateway import LLMGatewayError, LLMStreamEvent
+    from app.harness.loop import AgentHarness
+    from app.harness.tools import register_all_tools
+
+    sid = "sess-mid-turn-err"
+    database.create_chat_session(sid, "Mid Turn Error")
+    reg = register_all_tools()
+
+    class _MidFailGateway:
+        def __init__(self):
+            self.calls = 0
+        async def stream_chat(self, messages, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                yield LLMStreamEvent(
+                    kind="tool_call",
+                    tool_calls=[{
+                        "id": "call_mid_1",
+                        "type": "function",
+                        "function": {
+                            "name": "canvas_upsert_widget",
+                            "arguments": json.dumps({"widget_type": "checklist", "config": {"title": "Saved Before Fail", "items": ["Milk"]}}),
+                        },
+                    }],
+                    finish_reason="tool_calls",
+                )
+                yield LLMStreamEvent(kind="finish", finish_reason="tool_calls")
+            else:
+                raise LLMGatewayError("box restarted mid-turn")
+
+    harness = AgentHarness(registry=reg, gateway=_MidFailGateway())
+    ctx = HarnessTurnContext(session_id=sid, user_message="make a quick milk checklist")
+    frames = [f async for f in harness.run_turn(ctx)]
+    assert any('"code": "LLM_UNAVAILABLE"' in f for f in frames)
+    history = database.get_session_messages(sid)
+    assert any(m["role"] == "assistant" and "Saved Before Fail" in m["content"] for m in history)
+
+
+@pytest.mark.asyncio
+async def test_loop_does_not_duplicate_title_echo_before_fallback_reply():
+    from app import database
+    from app.harness.hooks import HarnessTurnContext
+    from app.harness.llm_gateway import LLMStreamEvent
+    from app.harness.loop import AgentHarness
+    from app.harness.tools import register_all_tools
+
+    sid = "sess-no-echo-dup"
+    database.create_chat_session(sid, "Echo Dedup")
+    reg = register_all_tools()
+
+    class _EchoGateway:
+        def __init__(self):
+            self.calls = 0
+        async def stream_chat(self, messages, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                yield LLMStreamEvent(
+                    kind="tool_call",
+                    tool_calls=[{
+                        "id": "call_echo_1",
+                        "type": "function",
+                        "function": {
+                            "name": "canvas_upsert_widget",
+                            "arguments": json.dumps({"widget_type": "data_card", "config": {"title": "Mortal Kombat 2", "answer": "Sequel details."}}),
+                        },
+                    }],
+                    finish_reason="tool_calls",
+                )
+                yield LLMStreamEvent(kind="finish", finish_reason="tool_calls")
+            else:
+                yield LLMStreamEvent(kind="text_delta", text="Mortal Kombat 2.")
+                yield LLMStreamEvent(kind="finish", finish_reason="stop")
+        async def complete_text(self, messages, **kwargs):
+            return "Mortal Kombat 2 is the 2026 theatrical sequel featuring Karl Urban as Johnny Cage."
+
+    harness = AgentHarness(registry=reg, gateway=_EchoGateway())
+    ctx = HarnessTurnContext(session_id=sid, user_message="tell me more about Mortal Kombat 2")
+    frames = [json.loads(f[6:]) for f in [x async for x in harness.run_turn(ctx)] if f.startswith("data: ")]
+    chunks = [f["content"] for f in frames if f.get("type") == "chunk"]
+    assert chunks == ["Mortal Kombat 2 is the 2026 theatrical sequel featuring Karl Urban as Johnny Cage."], chunks

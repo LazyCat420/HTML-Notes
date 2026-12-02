@@ -33,30 +33,36 @@ import time as _time
 _ENDPOINT_LAST_FAILURE: dict = {}
 
 
+def _las_shim_url() -> str:
+    from app import config as _cfg
+
+    las = str(getattr(main, "LAZY_AGENT_URL", getattr(_cfg, "LAZY_AGENT_URL", "")) or "").strip().rstrip("/")
+    shim = str(getattr(main, "VLLM_SHIM_PATH", getattr(_cfg, "VLLM_SHIM_PATH", "/vllm-shim/qwen")) or "/vllm-shim/qwen").strip("/")
+    return f"{las}/{shim}" if las else ""
+
+
+def _append_unique(dst: list[str], url: str) -> None:
+    if url and url not in dst:
+        dst.append(url)
+
+
 def _configured_vllm_urls() -> list[str]:
     """Collect deduplicated local vLLM URLs: LAS /vllm-shim first, then direct fallbacks."""
     from app import config as _cfg
 
     urls: list[str] = []
-    # Consolidate through LAS /vllm-shim first when available unless VLLM_URL was explicitly overridden.
     vllm_primary = str(getattr(main, "VLLM_URL", "") or "").strip()
     default_url = getattr(main, "_DEFAULT_VLLM_URL", getattr(_cfg, "_DEFAULT_VLLM_URL", ""))
     vllm_explicit = bool(os.getenv("VLLM_URL")) or (bool(vllm_primary) and vllm_primary != default_url)
     if not vllm_explicit:
-        las = str(getattr(main, "LAZY_AGENT_URL", getattr(_cfg, "LAZY_AGENT_URL", "")) or "").strip().rstrip("/")
-        shim = str(getattr(main, "VLLM_SHIM_PATH", getattr(_cfg, "VLLM_SHIM_PATH", "/vllm-shim/qwen")) or "/vllm-shim/qwen").strip("/")
-        if las:
-            urls.append(f"{las}/{shim}")
+        _append_unique(urls, _las_shim_url())
 
     configured_urls = list(getattr(main, "VLLM_ENDPOINTS", None) or [])
-    if vllm_primary and (not configured_urls or vllm_explicit):
-        if vllm_primary not in urls:
-            urls.append(vllm_primary)
+    if vllm_explicit or not configured_urls:
+        _append_unique(urls, vllm_primary)
     for u in configured_urls:
-        if u and u not in urls:
-            urls.append(u)
-    if vllm_primary and vllm_primary not in urls:
-        urls.append(vllm_primary)
+        _append_unique(urls, u)
+    _append_unique(urls, vllm_primary)
     return urls
 
 

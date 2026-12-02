@@ -1,0 +1,121 @@
+"""General web research, news, weather, sports, and image tools."""
+from __future__ import annotations
+
+from typing import Any, Dict, Literal
+
+from pydantic import BaseModel, Field
+
+from app.harness.hooks import HarnessTurnContext
+from app.harness.registry import ToolRegistry, ToolSpec, tool_registry
+from app.harness.safety import filter_and_rank_news_items
+
+
+class WebSearchArgs(BaseModel):
+    query: str = Field(..., description="Focused web search query.")
+    limit: int = Field(default=6, ge=1, le=12)
+
+
+class ReadWebPageArgs(BaseModel):
+    url: str = Field(..., description="Public http(s) URL to fetch and read.")
+    max_chars: int = Field(default=8000, ge=500, le=20000)
+
+
+class GetNewsArgs(BaseModel):
+    topic: str = Field(default="", description="Specific news topic (leave blank for top general headlines).")
+    category: str = Field(default="", description="Optional section: world, us, business, technology, sports, science, entertainment.")
+    limit: int = Field(default=8, ge=1, le=15)
+
+
+class GetWeatherArgs(BaseModel):
+    location: str = Field(..., description="City or region name (e.g., 'Seattle', 'Tokyo').")
+    units: Literal["fahrenheit", "celsius"] = Field(default="fahrenheit")
+
+
+class GetSportsScoresArgs(BaseModel):
+    league: str = Field(..., description="League code: nba, nfl, mlb, nhl, ncaab, ncaaf, mls, epl, ufc, f1.")
+
+
+class GetImagesArgs(BaseModel):
+    query: str = Field(..., description="Visual subject to find verified images for.")
+
+
+async def _web_search(args: WebSearchArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
+    import app.main as main
+
+    hits, engines_down = await main.web_search_ex(args.query, limit=args.limit)
+    if engines_down:
+        return {
+            "is_error": True,
+            "query": args.query,
+            "results": [],
+            "count": 0,
+            "message": "Web search backends are currently unreachable — do not retry searching.",
+        }
+    hits = filter_and_rank_news_items(hits or [])
+    if not hits:
+        return {
+            "query": args.query,
+            "results": [],
+            "count": 0,
+            "message": "No web results found for that query; you may try rewording one more time.",
+        }
+    return {"query": args.query, "results": hits[: args.limit], "count": len(hits[: args.limit])}
+
+
+async def _read_web_page(args: ReadWebPageArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
+    import app.main as main
+
+    return await main.read_web_page(args.url, max_chars=args.max_chars)
+
+
+async def _get_news(args: GetNewsArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
+    import app.main as main
+
+    items = await main.news_search(args.topic, limit=max(args.limit * 2, 12), category=args.category, country="us")
+    filtered = filter_and_rank_news_items(items or [])[: args.limit]
+    return {"topic": args.topic or args.category or "top stories", "items": filtered, "count": len(filtered)}
+
+
+async def _get_weather(args: GetWeatherArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
+    import app.main as main
+
+    return await main.get_weather(args.location, units=args.units)
+
+
+async def _get_sports_scores(args: GetSportsScoresArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
+    import app.main as main
+
+    return await main.sports_scores(args.league)
+
+
+async def _get_images(args: GetImagesArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
+    import app.main as main
+
+    built = await main.build_image_config(args.query)
+    if not built or not built.get("images"):
+        return {"query": args.query, "images": [], "count": 0}
+    return {"query": args.query, "title": built.get("title", args.query), "images": built["images"], "count": len(built["images"])}
+
+
+_RESEARCH_SPECS = (
+    ToolSpec("web_search", "Search the web for factual information, movies, books, docs, events, or general research.", WebSearchArgs, _web_search, "research", "read"),
+    ToolSpec("read_web_page", "Fetch and extract clean readable text from a public URL (SSRF-guarded).", ReadWebPageArgs, _read_web_page, "research", "read"),
+    ToolSpec(
+        "get_news",
+        "Fetch current general/world/politics/tech/sports headlines (via LAS news_search + Google News RSS fallback) filtered through the unified quality & PR-spam guardrail. For stock market or finance news, prefer market_briefing.",
+        GetNewsArgs,
+        _get_news,
+        "research",
+        "read",
+    ),
+    ToolSpec("get_weather", "Get live current weather and forecast for a location.", GetWeatherArgs, _get_weather, "utility", "read"),
+    ToolSpec("get_sports_scores", "Get live sports scores and schedules from ESPN for a league (nba, nfl, mlb, nhl, ufc, epl, etc.).", GetSportsScoresArgs, _get_sports_scores, "utility", "read"),
+    ToolSpec("get_images", "Find verified images for a visual subject (only use when the user wants pictures or as supplemental media alongside an answer).", GetImagesArgs, _get_images, "research", "read"),
+)
+
+
+def register_research_tools(registry: ToolRegistry = tool_registry) -> None:
+    if registry.get("web_search") is not None:
+        return
+    for spec in _RESEARCH_SPECS:
+        registry.register_spec(spec)

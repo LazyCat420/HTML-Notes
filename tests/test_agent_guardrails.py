@@ -13,7 +13,7 @@ from tests._sources import (
 
 
 def test_image_hydration_always_resources_and_verifies():
-    assert 'if wtype == "image":' in HARNESS_HYDRATION_SRC
+    assert '"image": _hydrate_image' in HARNESS_HYDRATION_SRC
     assert "build_image_config" in HARNESS_HYDRATION_SRC
     assert 'k not in ("image_query", "query", "images")' in HARNESS_HYDRATION_SRC
 

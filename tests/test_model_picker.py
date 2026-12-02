@@ -33,8 +33,8 @@ def test_model_dropdown_trusts_server_provider_order():
 def test_models_endpoint_hides_models_that_cannot_chat():
     """A model the user cannot successfully pick must not be in the list."""
     from tests._sources import HARNESS_GATEWAY_SRC
-    start = HARNESS_GATEWAY_SRC.index("async def list_models(")
-    body = HARNESS_GATEWAY_SRC[start:start + 2200]
+    start = HARNESS_GATEWAY_SRC.index("def _parse_config_models(")
+    body = HARNESS_GATEWAY_SRC[start:start + 1200]
     assert "is_chat_capable_model" in body, (
         "/models still offers embedding models as selectable chat models")
 

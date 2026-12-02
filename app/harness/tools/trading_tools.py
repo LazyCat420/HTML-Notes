@@ -2,13 +2,13 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
 from app.harness.hooks import CommittedWidget, HarnessTurnContext
 from app.harness.hydration import commit_widget_to_canvas
-from app.harness.registry import ToolRegistry, tool_registry
+from app.harness.registry import ToolRegistry, ToolSpec, tool_registry
 from app.services.hub.trading_hub import trading_hub
 
 logger = logging.getLogger("html_notes.harness.tools.trading")
@@ -49,163 +49,178 @@ class SmartMoneyMacroArgs(BaseModel):
     ticker: Optional[str] = Field(default=None, description="Optional ticker to filter Congress trades and institutional signals.")
 
 
+def _headline_card_item(h: Dict[str, Any], badge: str = "") -> Dict[str, Any]:
+    item: Dict[str, Any] = {
+        "title": h.get("title", ""),
+        "url": h.get("url", ""),
+        "meta": h.get("publisher", ""),
+        "date": h.get("published", ""),
+        "description": h.get("summary") or "",
+    }
+    if badge:
+        item["badge"] = badge
+    return item
+
+
+def _format_briefing_subtitle(brief: Dict[str, Any]) -> str:
+    indices = brief.get("indices_and_macro") or []
+    parts = [
+        f"{q.get('label') or q.get('ticker')} {q['change_pct']:+.2f}%"
+        for q in indices[:5]
+        if isinstance(q.get("change_pct"), (int, float))
+    ]
+    idx_line = " · ".join(parts)
+    regime = brief.get("market_regime") or {}
+    regime_lbl = regime.get("regime_label") or regime.get("label") or ""
+    combined = " | ".join(p for p in (regime_lbl, idx_line) if p)
+    return combined or f"Market Briefing ({brief.get('session_date')})"
+
+
+def _pick_briefing_overview(brief: Dict[str, Any]) -> str:
+    for key in ("latest_flash_briefing", "latest_morning_briefing"):
+        txt = ((brief.get(key) or {}).get("report_content") or "").strip()
+        if txt:
+            return txt[:600]
+    return ""
+
+
+def _build_briefing_card_cfg(brief: Dict[str, Any], limit: int) -> Dict[str, Any]:
+    items: List[Dict[str, Any]] = [
+        _headline_card_item(h) for h in (brief.get("market_headlines") or [])[:limit]
+    ]
+    wl_heads = ((brief.get("watchlist_highlights") or {}).get("headlines") or [])[:3]
+    items.extend(_headline_card_item(h, badge="Your watchlist") for h in wl_heads)
+    return {
+        "title": "US Stock Market & Finance Briefing",
+        "subtitle": _format_briefing_subtitle(brief),
+        "overview": _pick_briefing_overview(brief),
+        "items": items,
+        "provenance": {
+            "source": brief.get("source", "trading_bot_db"),
+            "freshness": "live+db" if brief.get("used_live_fallback") else "stored_db",
+        },
+    }
+
+
+async def _market_briefing(args: MarketBriefingArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
+    brief = await trading_hub.get_market_briefing(
+        hours=args.hours,
+        include_watchlist=args.include_watchlist,
+        limit=args.limit,
+    )
+    if args.place_card:
+        card_cfg = _build_briefing_card_cfg(brief, args.limit)
+        rid, evt, wtype, final_cfg = await commit_widget_to_canvas(
+            ctx.session_id,
+            "data_card",
+            card_cfg,
+            widget_id="market-briefing",
+            req_seq=ctx.req_seq,
+            user_message=ctx.user_message,
+        )
+        if evt:
+            ctx.canvas_mutated = True
+            ctx.committed_widgets.append(
+                CommittedWidget(widget_id=rid, widget_type=wtype, title=final_cfg.get("title", "Market Briefing"), config=final_cfg)
+            )
+            ctx.emit_raw_sse(evt)
+            brief["canvas_widget_id"] = rid
+    return brief
+
+
+async def _stock_analysis(args: StockAnalysisArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
+    intel = await trading_hub.get_ticker_intelligence(
+        args.symbol,
+        range_=args.range_,
+        include_chart=args.place_card,
+    )
+    if intel.get("is_error"):
+        return intel
+
+    snap = intel.pop("stock_card_snapshot", None)
+    if args.place_card and isinstance(snap, dict) and not snap.get("is_error"):
+        rid, evt, wtype, final_cfg = await commit_widget_to_canvas(
+            ctx.session_id,
+            "stock_card",
+            snap,
+            widget_id=f"stock-{intel['symbol'].lower()}",
+            req_seq=ctx.req_seq,
+            user_message=ctx.user_message,
+        )
+        if evt:
+            ctx.canvas_mutated = True
+            ctx.committed_widgets.append(
+                CommittedWidget(widget_id=rid, widget_type=wtype, title=final_cfg.get("name") or intel["symbol"], config=final_cfg)
+            )
+            ctx.emit_raw_sse(evt)
+            intel["canvas_widget_id"] = rid
+    return intel
+
+
+async def _market_screener(args: MarketScreenerArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
+    return await trading_hub.screen_market(
+        sector=args.sector,
+        min_market_cap_b=args.min_market_cap_b,
+        sort=args.sort,
+        direction=args.direction,
+        limit=args.limit,
+    )
+
+
+async def _trading_portfolio(args: EmptyTradingArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
+    return await trading_hub.get_portfolio_state()
+
+
+async def _smart_money_and_macro(args: SmartMoneyMacroArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
+    return await trading_hub.get_smart_money_and_macro(ticker=args.ticker)
+
+
+_TRADING_SPECS = (
+    ToolSpec(
+        "market_briefing",
+        "Get today's US stock market news, major indices (SPY/QQQ/DIA/IWM/VIX/TNX), market regime, stored morning/flash briefings, sector heatmap, and a clearly separated watchlist digest. Reads stored trading_bot MongoDB data FIRST and only fetches live news if stored data is stale or sparse.",
+        MarketBriefingArgs,
+        _market_briefing,
+        "trading",
+        "read",
+    ),
+    ToolSpec(
+        "stock_analysis",
+        "Deep ticker intelligence from trading_bot MongoDB first: live quote, fundamentals, technicals, V4 analyst verdicts, research dossier, LLM-summarized news, Reddit sentiment, and YouTube analyst transcripts. Automatically places a stock_card when place_card=true.",
+        StockAnalysisArgs,
+        _stock_analysis,
+        "trading",
+        "read",
+    ),
+    ToolSpec(
+        "market_screener",
+        "Screen top stock movers, sector leaders, or fundamentals from trading-client's 1,049-ticker MongoDB snapshot. Enforces a $10B minimum market cap by default so broad asks never surface random micro-caps.",
+        MarketScreenerArgs,
+        _market_screener,
+        "trading",
+        "read",
+    ),
+    ToolSpec(
+        "trading_portfolio",
+        "Read the user's live trading-bot portfolio performance, open positions, watchlist, and current cycle status.",
+        EmptyTradingArgs,
+        _trading_portfolio,
+        "trading",
+        "read",
+    ),
+    ToolSpec(
+        "smart_money_and_macro",
+        "Read Congress trades, 13F institutional consensus, FRED macro indicators (rates, inflation, unemployment, VIX), and economic calendar.",
+        SmartMoneyMacroArgs,
+        _smart_money_and_macro,
+        "trading",
+        "read",
+    ),
+)
+
+
 def register_trading_tools(registry: ToolRegistry = tool_registry) -> None:
     if registry.get("market_briefing") is not None:
         return
-
-    @registry.register(
-        name="market_briefing",
-        description=(
-            "Get today's US stock market news, major indices (SPY/QQQ/DIA/IWM/VIX/TNX), market regime, "
-            "stored morning/flash briefings, sector heatmap, and a clearly separated watchlist digest. "
-            "Reads stored trading_bot MongoDB data FIRST and only fetches live news if stored data is stale or sparse."
-        ),
-        args_model=MarketBriefingArgs,
-        category="trading",
-        side_effect="read",
-    )
-    async def _market_briefing(args: MarketBriefingArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
-        brief = await trading_hub.get_market_briefing(
-            hours=args.hours,
-            include_watchlist=args.include_watchlist,
-            limit=args.limit,
-        )
-        if args.place_card:
-            indices = brief.get("indices_and_macro") or []
-            idx_line = " · ".join(
-                f"{q.get('label') or q.get('ticker')} {q.get('change_pct'):+.2f}%"
-                for q in indices[:5]
-                if isinstance(q.get("change_pct"), (int, float))
-            )
-            regime = brief.get("market_regime") or {}
-            regime_lbl = regime.get("regime_label") or regime.get("label") or ""
-            subtitle = " | ".join(p for p in (regime_lbl, idx_line) if p) or f"Market Briefing ({brief.get('session_date')})"
-
-            items = []
-            for h in (brief.get("market_headlines") or [])[: args.limit]:
-                items.append({
-                    "title": h.get("title", ""),
-                    "url": h.get("url", ""),
-                    "meta": h.get("publisher", ""),
-                    "date": h.get("published", ""),
-                    "description": h.get("summary") or "",
-                })
-            wl_heads = ((brief.get("watchlist_highlights") or {}).get("headlines") or [])[:3]
-            for h in wl_heads:
-                items.append({
-                    "title": h.get("title", ""),
-                    "url": h.get("url", ""),
-                    "meta": h.get("publisher", ""),
-                    "date": h.get("published", ""),
-                    "description": h.get("summary") or "",
-                    "badge": "Your watchlist",
-                })
-
-            flash_txt = ((brief.get("latest_flash_briefing") or {}).get("report_content") or "").strip()
-            morning_txt = ((brief.get("latest_morning_briefing") or {}).get("report_content") or "").strip()
-            overview = (flash_txt or morning_txt)[:600]
-
-            card_cfg = {
-                "title": "US Stock Market & Finance Briefing",
-                "subtitle": subtitle,
-                "overview": overview,
-                "items": items,
-                "provenance": {
-                    "source": brief.get("source", "trading_bot_db"),
-                    "freshness": "live+db" if brief.get("used_live_fallback") else "stored_db",
-                },
-            }
-            rid, evt, wtype, final_cfg = await commit_widget_to_canvas(
-                ctx.session_id,
-                "data_card",
-                card_cfg,
-                widget_id="market-briefing",
-                req_seq=ctx.req_seq,
-                user_message=ctx.user_message,
-            )
-            if evt:
-                ctx.canvas_mutated = True
-                ctx.committed_widgets.append(
-                    CommittedWidget(widget_id=rid, widget_type=wtype, title=final_cfg.get("title", "Market Briefing"), config=final_cfg)
-                )
-                ctx.emit_raw_sse(evt)
-                brief["canvas_widget_id"] = rid
-        return brief
-
-    @registry.register(
-        name="stock_analysis",
-        description=(
-            "Deep ticker intelligence from trading_bot MongoDB first: live quote, fundamentals, technicals, "
-            "V4 analyst verdicts, research dossier, LLM-summarized news, Reddit sentiment, and YouTube analyst transcripts. "
-            "Automatically places a stock_card when place_card=true."
-        ),
-        args_model=StockAnalysisArgs,
-        category="trading",
-        side_effect="read",
-    )
-    async def _stock_analysis(args: StockAnalysisArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
-        intel = await trading_hub.get_ticker_intelligence(
-            args.symbol,
-            range_=args.range_,
-            include_chart=args.place_card,
-        )
-        if intel.get("is_error"):
-            return intel
-
-        snap = intel.pop("stock_card_snapshot", None)
-        if args.place_card and isinstance(snap, dict) and not snap.get("is_error"):
-            rid, evt, wtype, final_cfg = await commit_widget_to_canvas(
-                ctx.session_id,
-                "stock_card",
-                snap,
-                widget_id=f"stock-{intel['symbol'].lower()}",
-                req_seq=ctx.req_seq,
-                user_message=ctx.user_message,
-            )
-            if evt:
-                ctx.canvas_mutated = True
-                ctx.committed_widgets.append(
-                    CommittedWidget(widget_id=rid, widget_type=wtype, title=final_cfg.get("name") or intel["symbol"], config=final_cfg)
-                )
-                ctx.emit_raw_sse(evt)
-                intel["canvas_widget_id"] = rid
-        return intel
-
-    @registry.register(
-        name="market_screener",
-        description=(
-            "Screen top stock movers, sector leaders, or fundamentals from trading-client's 1,049-ticker MongoDB snapshot. "
-            "Enforces a $10B minimum market cap by default so broad asks never surface random micro-caps."
-        ),
-        args_model=MarketScreenerArgs,
-        category="trading",
-        side_effect="read",
-    )
-    async def _market_screener(args: MarketScreenerArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
-        return await trading_hub.screen_market(
-            sector=args.sector,
-            min_market_cap_b=args.min_market_cap_b,
-            sort=args.sort,
-            direction=args.direction,
-            limit=args.limit,
-        )
-
-    @registry.register(
-        name="trading_portfolio",
-        description="Read the user's live trading-bot portfolio performance, open positions, watchlist, and current cycle status.",
-        args_model=EmptyTradingArgs,
-        category="trading",
-        side_effect="read",
-    )
-    async def _trading_portfolio(args: EmptyTradingArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
-        return await trading_hub.get_portfolio_state()
-
-    @registry.register(
-        name="smart_money_and_macro",
-        description="Read Congress trades, 13F institutional consensus, FRED macro indicators (rates, inflation, unemployment, VIX), and economic calendar.",
-        args_model=SmartMoneyMacroArgs,
-        category="trading",
-        side_effect="read",
-    )
-    async def _smart_money_and_macro(args: SmartMoneyMacroArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
-        return await trading_hub.get_smart_money_and_macro(ticker=args.ticker)
+    for spec in _TRADING_SPECS:
+        registry.register_spec(spec)

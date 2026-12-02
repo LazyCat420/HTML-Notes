@@ -61,6 +61,37 @@ def _clean(text: str) -> str:
     return _TAG_RE.sub("", text or "").strip()
 
 
+def _build_corpus_clauses(query: str, tickers: Optional[list]) -> list:
+    clauses = []
+    if tickers:
+        clean_tickers = [t.upper() for t in tickers if t]
+        if clean_tickers:
+            clauses.append({"ticker": {"$in": clean_tickers}})
+    if query:
+        words = [re.escape(w) for w in query.split() if len(w) > 2]
+        if words:
+            clauses.append({"title": {"$regex": "|".join(words), "$options": "i"}})
+    return clauses
+
+
+def _normalize_corpus_row(r: dict) -> Optional[dict]:
+    title = _clean(r.get("title") or "")
+    url = r.get("url") or ""
+    if not title or not url:
+        return None
+    pub = r.get("published_at")
+    preferred_summary = _clean(r.get("llm_summary") or r.get("summary") or "")
+    return {
+        "title": title[:200],
+        "publisher": _clean(r.get("publisher") or r.get("source") or "corpus"),
+        "published": pub.strftime("%Y-%m-%d %H:%M UTC") if isinstance(pub, datetime) else str(pub or ""),
+        "url": url,
+        "summary": preferred_summary[:4000],
+        "related_tickers": [r["ticker"]] if r.get("ticker") else [],
+        "source_origin": "trading_bot_mongo",
+    }
+
+
 def corpus_news(
     query: str = "",
     tickers: Optional[list] = None,
@@ -72,21 +103,12 @@ def corpus_news(
     Prefers `llm_summary` over raw `summary` (matching trading-client's chat_context.py).
     Fail-open: any connection error returns [].
     """
-    q = (query or "").strip()
-    if not tickers and not q:
+    clauses = _build_corpus_clauses((query or "").strip(), tickers)
+    if not clauses:
         return []
     try:
         col = _collection()
         since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=hours)
-        clauses = []
-        if tickers:
-            clauses.append({"ticker": {"$in": [t.upper() for t in tickers if t]}})
-        if q:
-            words = [re.escape(w) for w in q.split() if len(w) > 2]
-            if words:
-                clauses.append({"title": {"$regex": "|".join(words), "$options": "i"}})
-        if not clauses:
-            return []
         rows = list(
             col.find(
                 {"$or": clauses, "quality_status": "ok", "published_at": {"$gte": since}},
@@ -102,24 +124,14 @@ def corpus_news(
         logger.info("[NEWS] corpus fetch unavailable: %s", e)
         return []
 
-    seen, out = set(), []
+    seen: set = set()
+    out: list = []
     for r in rows:
-        title = _clean(r.get("title") or "")
-        url = r.get("url") or ""
-        if not title or not url or url in seen:
+        item = _normalize_corpus_row(r)
+        if not item or item["url"] in seen:
             continue
-        seen.add(url)
-        pub = r.get("published_at")
-        preferred_summary = _clean(r.get("llm_summary") or r.get("summary") or "")
-        out.append({
-            "title": title[:200],
-            "publisher": _clean(r.get("publisher") or r.get("source") or "corpus"),
-            "published": pub.strftime("%Y-%m-%d %H:%M UTC") if isinstance(pub, datetime) else str(pub or ""),
-            "url": url,
-            "summary": preferred_summary[:4000],
-            "related_tickers": [r["ticker"]] if r.get("ticker") else [],
-            "source_origin": "trading_bot_mongo",
-        })
+        seen.add(item["url"])
+        out.append(item)
         if len(out) >= limit:
             break
     logger.info("[NEWS] corpus -> %d articles (%r, last %dh)", len(out), tickers or query, hours)

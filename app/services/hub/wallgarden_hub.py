@@ -17,7 +17,7 @@ import logging
 import os
 import re
 import time
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 import httpx
 
@@ -28,6 +28,122 @@ _STATE_CACHE_TTL_S = 30.0
 
 def _norm_channel(name: str) -> str:
     return re.sub(r"[^a-z0-9]", "", (name or "").lower())
+
+
+def _extract_blocked_channels(fields: Dict[str, Any]) -> Tuple[Set[str], Set[str]]:
+    ids: Set[str] = set()
+    names: Set[str] = set()
+    for key, entry in (fields.get("blocked_channels") or {}).items():
+        if not isinstance(entry, dict) or not entry.get("blocked", True):
+            continue
+        if entry.get("id"):
+            ids.add(str(entry["id"]).strip())
+        if entry.get("name"):
+            names.add(_norm_channel(str(entry["name"])))
+        if key:
+            names.add(_norm_channel(str(key)))
+    return ids, names
+
+
+def _extract_disliked_ids(fields: Dict[str, Any]) -> Set[str]:
+    disliked = {str(vid).strip() for vid in (fields.get("avoided") or {}) if vid}
+    for vid, entry in (fields.get("ratings") or {}).items():
+        if isinstance(entry, dict) and (entry.get("r") or 0) <= -5:
+            disliked.add(str(vid).strip())
+    return disliked
+
+
+def _video_blocked_by_sets(v: Dict[str, Any], sets: Dict[str, Set[str]], exclude_watched: bool) -> bool:
+    vid = str(v.get("video_id") or v.get("id") or "").strip()
+    ch_id = str(v.get("channel_id") or v.get("channelId") or "").strip()
+    ch_name = _norm_channel(str(v.get("channel") or v.get("channelName") or ""))
+    if vid and vid in sets["disliked_video_ids"]:
+        return True
+    if exclude_watched and vid and vid in sets["watched_video_ids"]:
+        return True
+    if ch_id and ch_id in sets["blocked_channel_ids"]:
+        return True
+    return bool(ch_name and ch_name in sets["blocked_channel_names"])
+
+
+def _format_video_row(vid: str, entry: Dict[str, Any], ts_key: str) -> Dict[str, Any]:
+    v = entry.get("v") or {}
+    return {
+        "video_id": vid,
+        "title": v.get("title") or vid,
+        "channel": v.get("channelName") or "",
+        "duration": v.get("duration"),
+        "thumbnail": v.get("thumbnailUrl") or f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
+        ts_key: entry.get("t", 0),
+    }
+
+
+def _extract_queue_items(fields: Dict[str, Any], limit: int) -> List[Dict[str, Any]]:
+    items = [
+        _format_video_row(vid, entry, "added_at")
+        for vid, entry in (fields.get("queue") or {}).items()
+        if isinstance(entry, dict) and entry.get("p") == 1
+    ]
+    items.sort(key=lambda x: x.get("added_at", 0), reverse=True)
+    return items[:limit]
+
+
+def _extract_liked_items(fields: Dict[str, Any], limit: int) -> List[Dict[str, Any]]:
+    items = [
+        _format_video_row(vid, entry, "rated_at")
+        for vid, entry in (fields.get("ratings") or {}).items()
+        if isinstance(entry, dict) and (entry.get("r") or 0) >= 5
+    ]
+    items.sort(key=lambda x: x.get("rated_at", 0), reverse=True)
+    return items[:limit]
+
+
+def _extract_playlists(fields: Dict[str, Any], limit: int) -> List[Dict[str, Any]]:
+    pls: List[Dict[str, Any]] = []
+    for pl_id, pl in (fields.get("playlists") or {}).items():
+        if not isinstance(pl, dict) or pl.get("deleted"):
+            continue
+        vids = [
+            {
+                "video_id": vid,
+                "title": (ve.get("v") or {}).get("title") or vid,
+                "channel": (ve.get("v") or {}).get("channelName") or "",
+                "added_at": ve.get("t", 0),
+            }
+            for vid, ve in (pl.get("videos") or {}).items()
+            if isinstance(ve, dict) and ve.get("p") == 1
+        ]
+        vids.sort(key=lambda x: x.get("added_at", 0), reverse=True)
+        pls.append({"id": pl_id, "name": pl.get("name") or pl_id, "count": len(vids), "videos": vids[:limit]})
+    return pls
+
+
+def _build_feedback_patch(
+    act: str,
+    vid: str,
+    now_ms: int,
+    meta: Dict[str, Any],
+    channel_id: str,
+    channel_name: str,
+) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    video_actions = {
+        "like": ("ratings", {"r": 5, "t": now_ms, "v": meta}),
+        "dislike": ("ratings", {"r": -5, "t": now_ms, "v": meta}),
+        "watched": ("watched", now_ms),
+        "queue_add": ("queue", {"p": 1, "t": now_ms, "v": meta}),
+        "queue_remove": ("queue", {"p": 0, "t": now_ms, "v": meta}),
+    }
+    if act in video_actions:
+        if not vid:
+            return None, f"video_id required for {act}"
+        field, val = video_actions[act]
+        return {field: {vid: val}}, None
+    if act == "block_channel":
+        key = channel_id or (channel_name or "").strip().lower()
+        if not key:
+            return None, "channel_id or channel_name required for block_channel"
+        return {"blocked_channels": {key: {"id": channel_id, "name": channel_name or key, "t": now_ms, "blocked": True}}}, None
+    return None, f"Unsupported Wallgarden action: {act}"
 
 
 class WallgardenHub:
@@ -85,33 +201,9 @@ class WallgardenHub:
     async def get_filter_sets(self) -> Dict[str, Set[str]]:
         """Extract active blocked channel IDs/names, avoided/disliked video IDs, and watched IDs."""
         fields = await self.get_state()
-        blocked_ids: Set[str] = set()
-        blocked_names: Set[str] = set()
-        disliked_ids: Set[str] = set()
-        watched_ids: Set[str] = set()
-
-        for key, entry in (fields.get("blocked_channels") or {}).items():
-            if not isinstance(entry, dict) or not entry.get("blocked", True):
-                continue
-            if entry.get("id"):
-                blocked_ids.add(str(entry["id"]).strip())
-            if entry.get("name"):
-                blocked_names.add(_norm_channel(str(entry["name"])))
-            if key:
-                blocked_names.add(_norm_channel(str(key)))
-
-        for vid, entry in (fields.get("avoided") or {}).items():
-            if vid:
-                disliked_ids.add(str(vid).strip())
-
-        for vid, entry in (fields.get("ratings") or {}).items():
-            if isinstance(entry, dict) and (entry.get("r") or 0) <= -5:
-                disliked_ids.add(str(vid).strip())
-
-        for vid in (fields.get("watched") or {}).keys():
-            if vid:
-                watched_ids.add(str(vid).strip())
-
+        blocked_ids, blocked_names = _extract_blocked_channels(fields)
+        disliked_ids = _extract_disliked_ids(fields)
+        watched_ids = {str(vid).strip() for vid in (fields.get("watched") or {}) if vid}
         return {
             "blocked_channel_ids": blocked_ids,
             "blocked_channel_names": blocked_names,
@@ -129,156 +221,71 @@ class WallgardenHub:
         if not videos:
             return []
         sets = await self.get_filter_sets()
-        blocked_ids = sets["blocked_channel_ids"]
-        blocked_names = sets["blocked_channel_names"]
-        disliked_ids = sets["disliked_video_ids"]
-        watched_ids = sets["watched_video_ids"]
+        return [
+            v for v in videos
+            if isinstance(v, dict) and not _video_blocked_by_sets(v, sets, exclude_watched)
+        ]
 
-        kept: List[Dict[str, Any]] = []
-        for v in videos:
-            if not isinstance(v, dict):
-                continue
-            vid = str(v.get("video_id") or v.get("id") or "").strip()
-            ch_id = str(v.get("channel_id") or v.get("channelId") or "").strip()
-            ch_name = _norm_channel(str(v.get("channel") or v.get("channelName") or ""))
-            if vid and vid in disliked_ids:
-                continue
-            if exclude_watched and vid and vid in watched_ids:
-                continue
-            if ch_id and ch_id in blocked_ids:
-                continue
-            if ch_name and ch_name in blocked_names:
-                continue
-            kept.append(v)
-        return kept
+    async def _attach_profile_section(self, fields: Dict[str, Any], out: Dict[str, Any]) -> None:
+        prof = fields.get("profile") or {}
+        out["taste_profile"] = {
+            "text": str(prof.get("text") or "")[:1200],
+            "like_count": prof.get("likeCount", 0),
+            "clusters": (prof.get("clusters") or [])[:10],
+        }
+        brain = await self.get_brain_recommendations(n=12)
+        out["brain_recommendations"] = [
+            {"topic": r.get("topic"), "score": r.get("score"), "role": r.get("role")}
+            for r in (brain.get("recommendations") or [])[:12]
+            if isinstance(r, dict)
+        ]
 
     async def get_library(self, *, section: str = "all", limit: int = 20) -> Dict[str, Any]:
         """Read stored Wallgarden user data: queue, playlists, likes, watched, taste profile, brain topics."""
         fields = await self.get_state()
         sec = (section or "all").strip().lower()
         out: Dict[str, Any] = {"source": "youtube_wallgarden"}
-
         if sec in ("all", "queue"):
-            q_items = []
-            for vid, entry in (fields.get("queue") or {}).items():
-                if not isinstance(entry, dict) or entry.get("p") != 1:
-                    continue
-                v = entry.get("v") or {}
-                q_items.append({
-                    "video_id": vid,
-                    "title": v.get("title") or vid,
-                    "channel": v.get("channelName") or "",
-                    "duration": v.get("duration"),
-                    "thumbnail": v.get("thumbnailUrl") or f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
-                    "added_at": entry.get("t", 0),
-                })
-            q_items.sort(key=lambda x: x.get("added_at", 0), reverse=True)
-            out["queue"] = q_items[:limit]
-
+            out["queue"] = _extract_queue_items(fields, limit)
         if sec in ("all", "likes", "ratings"):
-            likes = []
-            for vid, entry in (fields.get("ratings") or {}).items():
-                if not isinstance(entry, dict) or (entry.get("r") or 0) < 5:
-                    continue
-                v = entry.get("v") or {}
-                likes.append({
-                    "video_id": vid,
-                    "title": v.get("title") or vid,
-                    "channel": v.get("channelName") or "",
-                    "duration": v.get("duration"),
-                    "thumbnail": v.get("thumbnailUrl") or f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
-                    "rated_at": entry.get("t", 0),
-                })
-            likes.sort(key=lambda x: x.get("rated_at", 0), reverse=True)
-            out["likes"] = likes[:limit]
-
+            out["likes"] = _extract_liked_items(fields, limit)
         if sec in ("all", "playlists"):
-            pls = []
-            for pl_id, pl in (fields.get("playlists") or {}).items():
-                if not isinstance(pl, dict) or pl.get("deleted"):
-                    continue
-                vids = []
-                for vid, ve in (pl.get("videos") or {}).items():
-                    if isinstance(ve, dict) and ve.get("p") == 1:
-                        v = ve.get("v") or {}
-                        vids.append({
-                            "video_id": vid,
-                            "title": v.get("title") or vid,
-                            "channel": v.get("channelName") or "",
-                            "added_at": ve.get("t", 0),
-                        })
-                vids.sort(key=lambda x: x.get("added_at", 0), reverse=True)
-                pls.append({
-                    "id": pl_id,
-                    "name": pl.get("name") or pl_id,
-                    "count": len(vids),
-                    "videos": vids[:limit],
-                })
-            out["playlists"] = pls
-
+            out["playlists"] = _extract_playlists(fields, limit)
         if sec in ("all", "profile", "taste"):
-            prof = fields.get("profile") or {}
-            out["taste_profile"] = {
-                "text": str(prof.get("text") or "")[:1200],
-                "like_count": prof.get("likeCount", 0),
-                "clusters": (prof.get("clusters") or [])[:10],
-            }
-            brain = await self.get_brain_recommendations(n=12)
-            out["brain_recommendations"] = [
-                {"topic": r.get("topic"), "score": r.get("score"), "role": r.get("role")}
-                for r in (brain.get("recommendations") or [])[:12]
-                if isinstance(r, dict)
-            ]
-
+            await self._attach_profile_section(fields, out)
         if sec == "watched":
-            watched = sorted(
-                ((vid, ts) for vid, ts in (fields.get("watched") or {}).items()),
-                key=lambda kv: kv[1] or 0,
-                reverse=True,
-            )
+            watched = sorted(((vid, ts) for vid, ts in (fields.get("watched") or {}).items()), key=lambda kv: kv[1] or 0, reverse=True)
             out["watched"] = [{"video_id": vid, "watched_at": ts} for vid, ts in watched[:limit]]
-
         return out
+
+    async def _resolve_discovery_topics(self, q: str) -> List[str]:
+        if q:
+            try:
+                async with httpx.AsyncClient(timeout=httpx.Timeout(25.0, connect=3.0)) as client:
+                    resp = await client.post(f"{self.base_url}/api/wallgarden/similar", json={"query": q})
+                    if resp.status_code == 200:
+                        topics = [str(t) for t in ((resp.json() or {}).get("topics") or []) if t][:3]
+                        if topics:
+                            return topics
+            except Exception as e:
+                logger.debug("Wallgarden /api/wallgarden/similar unavailable: %s", e)
+            return [q]
+        brain = await self.get_brain_recommendations(n=10)
+        return [str(r["topic"]) for r in (brain.get("recommendations") or []) if isinstance(r, dict) and r.get("topic")][:3]
 
     async def discover_videos(self, *, query: str = "", limit: int = 6) -> Dict[str, Any]:
         """Personalized video discovery grounded in Wallgarden taste, brain topics, and queue."""
         import app.main as main
 
         q = (query or "").strip()
-        topics_used: List[str] = []
-
-        # 1. If user gave a mood/subject, ask Wallgarden's similar-topic engine; else read brain recommendations
-        if q:
-            try:
-                async with httpx.AsyncClient(timeout=httpx.Timeout(25.0, connect=3.0)) as client:
-                    resp = await client.post(
-                        f"{self.base_url}/api/wallgarden/similar",
-                        json={"query": q},
-                    )
-                    if resp.status_code == 200:
-                        data = resp.json() or {}
-                        topics_used = [str(t) for t in (data.get("topics") or []) if t][:3]
-            except Exception as e:
-                logger.debug("Wallgarden /api/wallgarden/similar unavailable: %s", e)
-            if not topics_used:
-                topics_used = [q]
-        else:
-            brain = await self.get_brain_recommendations(n=10)
-            topics_used = [
-                str(r.get("topic"))
-                for r in (brain.get("recommendations") or [])
-                if isinstance(r, dict) and r.get("topic")
-            ][:3]
-
-        # Also check unplayed Wallgarden queue items as instant high-confidence picks
+        topics_used = await self._resolve_discovery_topics(q)
         lib = await self.get_library(section="queue", limit=limit)
         queue_picks = await self.filter_videos(lib.get("queue") or [], exclude_watched=True)
 
         discovered: List[Dict[str, Any]] = []
         seen_ids: Set[str] = set()
         for t in topics_used[:2]:
-            hits = await main.search_youtube_videos(t, limit=max(limit, 6))
-            filtered = await self.filter_videos(hits or [], exclude_watched=True)
+            filtered = await self.filter_videos(await main.search_youtube_videos(t, limit=max(limit, 6)) or [], exclude_watched=True)
             for h in filtered:
                 vid = str(h.get("video_id") or h.get("id") or "")
                 if vid and vid not in seen_ids:
@@ -313,7 +320,6 @@ class WallgardenHub:
         act = (action or "").strip().lower()
         vid = (video_id or "").strip()
         now_ms = int(time.time() * 1000)
-
         meta = {
             "id": vid,
             "title": title or vid,
@@ -322,37 +328,9 @@ class WallgardenHub:
             "duration": duration or 0,
             "thumbnailUrl": thumbnail_url or (f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg" if vid else ""),
         }
-
-        fields_patch: Dict[str, Any] = {}
-        if act == "like":
-            if not vid:
-                return {"is_error": True, "error": "video_id required for like"}
-            fields_patch["ratings"] = {vid: {"r": 5, "t": now_ms, "v": meta}}
-        elif act == "dislike":
-            if not vid:
-                return {"is_error": True, "error": "video_id required for dislike"}
-            fields_patch["ratings"] = {vid: {"r": -5, "t": now_ms, "v": meta}}
-        elif act == "watched":
-            if not vid:
-                return {"is_error": True, "error": "video_id required for watched"}
-            fields_patch["watched"] = {vid: now_ms}
-        elif act == "queue_add":
-            if not vid:
-                return {"is_error": True, "error": "video_id required for queue_add"}
-            fields_patch["queue"] = {vid: {"p": 1, "t": now_ms, "v": meta}}
-        elif act == "queue_remove":
-            if not vid:
-                return {"is_error": True, "error": "video_id required for queue_remove"}
-            fields_patch["queue"] = {vid: {"p": 0, "t": now_ms, "v": meta}}
-        elif act == "block_channel":
-            key = channel_id or (channel_name or "").strip().lower()
-            if not key:
-                return {"is_error": True, "error": "channel_id or channel_name required for block_channel"}
-            fields_patch["blocked_channels"] = {
-                key: {"id": channel_id, "name": channel_name or key, "t": now_ms, "blocked": True}
-            }
-        else:
-            return {"is_error": True, "error": f"Unsupported Wallgarden action: {action}"}
+        fields_patch, err = _build_feedback_patch(act, vid, now_ms, meta, channel_id, channel_name)
+        if err or not fields_patch:
+            return {"is_error": True, "error": err or "Invalid Wallgarden feedback"}
 
         try:
             async with httpx.AsyncClient(timeout=httpx.Timeout(8.0, connect=3.0)) as client:

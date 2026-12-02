@@ -29,48 +29,108 @@ VALID_SMART_MIXES = (
 _CATALOG_TTL_S = 60.0
 
 
-def normalize_track(raw: Dict[str, Any], *, default_source: str = "local") -> Optional[Dict[str, Any]]:
-    """Convert any music-player track/favorite/smart-mix row into Walkman queue shape."""
-    if not isinstance(raw, dict):
-        return None
+def _first_str(raw: Dict[str, Any], *keys: str, default: str = "") -> str:
+    for k in keys:
+        val = raw.get(k)
+        if val:
+            return str(val).strip()
+    return default
 
-    path = str(raw.get("path") or raw.get("track_id") or "").strip()
-    yt_id = str(raw.get("youtube_id") or raw.get("video_id") or "").strip()
-    source = str(raw.get("source") or default_source).strip().lower()
 
-    if not yt_id and path.startswith("youtube://"):
-        yt_id = path[len("youtube://"):]
+def _build_youtube_track(raw: Dict[str, Any], tid: str) -> Dict[str, Any]:
+    return {
+        "id": tid,
+        "path": tid,
+        "title": _first_str(raw, "title", default=tid),
+        "artist": _first_str(raw, "artist", "uploader", default="Unknown Artist"),
+        "album": _first_str(raw, "album", default="YouTube"),
+        "duration": float(raw.get("duration") or 0),
+        "isYoutube": True,
+        "source": "youtube",
+    }
 
-    is_youtube = bool(yt_id) or source == "youtube"
-    if is_youtube:
-        tid = yt_id or str(raw.get("id") or path)
-        if not tid:
-            return None
-        return {
-            "id": tid,
-            "path": tid,
-            "title": str(raw.get("title") or tid).strip(),
-            "artist": str(raw.get("artist") or raw.get("uploader") or "Unknown Artist").strip(),
-            "album": str(raw.get("album") or "YouTube").strip(),
-            "duration": float(raw.get("duration") or 0),
-            "isYoutube": True,
-            "source": "youtube",
-        }
 
-    if not path:
-        return None
+def _build_local_track(raw: Dict[str, Any], path: str) -> Dict[str, Any]:
     return {
         "id": path,
         "path": path,
-        "title": str(raw.get("title") or raw.get("filename") or os.path.basename(path)).strip(),
-        "artist": str(raw.get("artist") or "Unknown Artist").strip(),
-        "album": str(raw.get("album") or "").strip(),
-        "genre": str(raw.get("genre") or "").strip(),
+        "title": _first_str(raw, "title", "filename", default=os.path.basename(path)),
+        "artist": _first_str(raw, "artist", default="Unknown Artist"),
+        "album": _first_str(raw, "album"),
+        "genre": _first_str(raw, "genre"),
         "duration": float(raw.get("duration") or 0),
         "rating": raw.get("rating"),
         "isYoutube": False,
         "source": "local",
     }
+
+
+def normalize_track(raw: Dict[str, Any], *, default_source: str = "local") -> Optional[Dict[str, Any]]:
+    """Convert any music-player track/favorite/smart-mix row into Walkman queue shape."""
+    if not isinstance(raw, dict):
+        return None
+    path = _first_str(raw, "path", "track_id")
+    yt_id = _first_str(raw, "youtube_id", "video_id")
+    source = _first_str(raw, "source", default=default_source).lower()
+    if not yt_id and path.startswith("youtube://"):
+        yt_id = path[len("youtube://"):]
+
+    if yt_id or source == "youtube":
+        tid = yt_id or _first_str(raw, "id", default=path)
+        return _build_youtube_track(raw, tid) if tid else None
+    return _build_local_track(raw, path) if path else None
+
+
+def _unwrap_list(data: Any, *keys: str) -> list:
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict):
+        for k in keys:
+            val = data.get(k)
+            if isinstance(val, list):
+                return val
+    return []
+
+
+def _find_playlist(playlists: List[Dict[str, Any]], query: str) -> Optional[Dict[str, Any]]:
+    q = (query or "").strip().lower()
+    if not q:
+        return None
+    for pl in playlists:
+        if str(pl.get("id")) == q or str(pl.get("name") or "").strip().lower() == q:
+            return pl
+    for pl in playlists:
+        if q in str(pl.get("name") or "").strip().lower():
+            return pl
+    return None
+
+
+def _score_tracks(tracks: List[Dict[str, Any]], q: str, tokens: List[str]) -> List[Tuple[int, Dict[str, Any]]]:
+    scored: List[Tuple[int, Dict[str, Any]]] = []
+    for t in tracks:
+        hay = f"{t.get('artist', '')} {t.get('title', '')} {t.get('album', '')} {t.get('genre', '')}".lower()
+        if q in hay:
+            scored.append((100, t))
+        else:
+            matched = sum(1 for tok in tokens if tok in hay)
+            if matched == len(tokens):
+                scored.append((int((matched / len(tokens)) * 80), t))
+    scored.sort(key=lambda x: x[0], reverse=True)
+    return scored
+
+
+def _merge_scored_tracks(
+    primary: List[Tuple[int, Dict[str, Any]]],
+    secondary: List[Tuple[int, Dict[str, Any]]],
+    limit: int,
+) -> List[Dict[str, Any]]:
+    merged: List[Dict[str, Any]] = []
+    seen: set[str] = set()
+    for _, t in [*primary[:limit], *secondary[:limit]]:
+        if t["id"] not in seen:
+            seen.add(t["id"])
+            merged.append(t)
+    return merged[:limit]
 
 
 class MusicHub:
@@ -94,39 +154,45 @@ class MusicHub:
         self._tracks_cache = None
         self._favorites_cache = None
 
-    async def _auth_headers(self) -> Dict[str, str]:
-        """Return Bearer headers if `music-player` has `auth_enabled=true`."""
+    async def _probe_auth_enabled(self) -> bool:
+        now = time.time()
+        if self._auth_enabled is not None and (now - self._auth_checked_at) <= 300:
+            return self._auth_enabled
+        try:
+            async with httpx.AsyncClient(timeout=3.0) as client:
+                r = await client.get(f"{self.base_url}/api/auth/status")
+                if r.status_code == 200:
+                    self._auth_enabled = bool((r.json() or {}).get("auth_enabled"))
+                    self._auth_checked_at = now
+                    return self._auth_enabled
+        except Exception:
+            self._auth_enabled = False
+        return bool(self._auth_enabled)
+
+    async def _acquire_bearer_token(self) -> str:
         from app import config as _cfg
 
-        now = time.time()
-        if self._auth_enabled is None or (now - self._auth_checked_at) > 300:
-            try:
-                async with httpx.AsyncClient(timeout=3.0) as client:
-                    r = await client.get(f"{self.base_url}/api/auth/status")
-                    if r.status_code == 200:
-                        self._auth_enabled = bool((r.json() or {}).get("auth_enabled"))
-                        self._auth_checked_at = now
-            except Exception:
-                self._auth_enabled = False
+        tok = (getattr(_cfg, "MUSIC_PLAYER_API_TOKEN", "") or os.getenv("MUSIC_PLAYER_API_TOKEN", "")).strip()
+        if tok:
+            return tok
+        pw = (getattr(_cfg, "MUSIC_PLAYER_PASSWORD", "") or os.getenv("MUSIC_PLAYER_PASSWORD", "")).strip()
+        if not pw:
+            return ""
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                r = await client.post(f"{self.base_url}/api/auth/login", json={"password": pw})
+                if r.status_code == 200:
+                    return str((r.json() or {}).get("access_token") or "")
+        except Exception as e:
+            logger.warning("music-player login failed: %s", e)
+        return ""
 
-        if not self._auth_enabled:
+    async def _auth_headers(self) -> Dict[str, str]:
+        """Return Bearer headers if `music-player` has `auth_enabled=true`."""
+        if not await self._probe_auth_enabled():
             return {}
-
         if not self._bearer_token:
-            tok = (getattr(_cfg, "MUSIC_PLAYER_API_TOKEN", "") or os.getenv("MUSIC_PLAYER_API_TOKEN", "")).strip()
-            if tok:
-                self._bearer_token = tok
-            else:
-                pw = (getattr(_cfg, "MUSIC_PLAYER_PASSWORD", "") or os.getenv("MUSIC_PLAYER_PASSWORD", "")).strip()
-                if pw:
-                    try:
-                        async with httpx.AsyncClient(timeout=5.0) as client:
-                            r = await client.post(f"{self.base_url}/api/auth/login", json={"password": pw})
-                            if r.status_code == 200:
-                                self._bearer_token = str((r.json() or {}).get("access_token") or "")
-                    except Exception as e:
-                        logger.warning("music-player login failed: %s", e)
-
+            self._bearer_token = await self._acquire_bearer_token()
         return {"Authorization": f"Bearer {self._bearer_token}"} if self._bearer_token else {}
 
     async def mint_stream_ticket(self, resource: str) -> Dict[str, Any]:
@@ -142,8 +208,7 @@ class MusicHub:
                     headers=headers,
                 )
                 if r.status_code == 200:
-                    data = r.json() or {}
-                    return {"auth_enabled": True, "ticket": str(data.get("ticket") or "")}
+                    return {"auth_enabled": True, "ticket": str((r.json() or {}).get("ticket") or "")}
         except Exception as e:
             logger.warning("music-player stream-ticket mint failed: %s", e)
         return {"auth_enabled": bool(self._auth_enabled), "ticket": ""}
@@ -164,8 +229,7 @@ class MusicHub:
         now = time.time()
         if not force and self._tracks_cache and (now - self._tracks_cache[0]) < _CATALOG_TTL_S:
             return self._tracks_cache[1]
-        data = await self._get_json("/api/tracks", timeout=12.0)
-        raw_list = data.get("tracks", []) if isinstance(data, dict) else (data if isinstance(data, list) else [])
+        raw_list = _unwrap_list(await self._get_json("/api/tracks", timeout=12.0), "tracks")
         tracks = [t for t in (normalize_track(r, default_source="local") for r in raw_list) if t]
         self._tracks_cache = (now, tracks)
         return tracks
@@ -174,34 +238,25 @@ class MusicHub:
         now = time.time()
         if not force and self._favorites_cache and (now - self._favorites_cache[0]) < _CATALOG_TTL_S:
             return self._favorites_cache[1][:limit]
-        data = await self._get_json("/api/favorites", timeout=8.0)
-        raw_list = data if isinstance(data, list) else (data.get("favorites", []) if isinstance(data, dict) else [])
+        raw_list = _unwrap_list(await self._get_json("/api/favorites", timeout=8.0), "favorites")
         favs = [t for t in (normalize_track(r, default_source="local") for r in raw_list) if t]
         self._favorites_cache = (now, favs)
         return favs[:limit]
 
     async def list_playlists(self) -> List[Dict[str, Any]]:
-        data = await self._get_json("/api/playlists", timeout=6.0)
-        return data if isinstance(data, list) else (data.get("playlists", []) if isinstance(data, dict) else [])
+        return _unwrap_list(await self._get_json("/api/playlists", timeout=6.0), "playlists")
 
     async def get_playlist_tracks(self, playlist_id_or_name: str) -> Dict[str, Any]:
         playlists = await self.list_playlists()
-        q = (playlist_id_or_name or "").strip().lower()
-        match = None
-        for pl in playlists:
-            if str(pl.get("id")) == q or str(pl.get("name") or "").strip().lower() == q:
-                match = pl
-                break
+        match = _find_playlist(playlists, playlist_id_or_name)
         if match is None:
-            for pl in playlists:
-                if q and q in str(pl.get("name") or "").strip().lower():
-                    match = pl
-                    break
-        if match is None:
-            return {"is_error": True, "error": f"Playlist '{playlist_id_or_name}' not found.", "available": [p.get("name") for p in playlists]}
+            return {
+                "is_error": True,
+                "error": f"Playlist '{playlist_id_or_name}' not found.",
+                "available": [p.get("name") for p in playlists],
+            }
         pid = match["id"]
-        data = await self._get_json(f"/api/playlists/{pid}/tracks", timeout=8.0)
-        raw_list = data if isinstance(data, list) else (data.get("tracks", []) if isinstance(data, dict) else [])
+        raw_list = _unwrap_list(await self._get_json(f"/api/playlists/{pid}/tracks", timeout=8.0), "tracks")
         tracks = [t for t in (normalize_track(r, default_source="local") for r in raw_list) if t]
         return {"id": pid, "name": match.get("name"), "tracks": tracks, "count": len(tracks)}
 
@@ -209,15 +264,13 @@ class MusicHub:
         key = (mix_type or "").strip().lower().replace("_", "-").replace(" ", "-")
         if key not in VALID_SMART_MIXES:
             return {"is_error": True, "error": f"Unknown smart mix '{mix_type}'. Valid: {', '.join(VALID_SMART_MIXES)}"}
-        data = await self._get_json(f"/api/music/history/smart/{key}", timeout=12.0)
-        raw_list = data if isinstance(data, list) else (data.get("tracks", []) if isinstance(data, dict) else [])
+        raw_list = _unwrap_list(await self._get_json(f"/api/music/history/smart/{key}", timeout=12.0), "tracks")
         tracks = [t for t in (normalize_track(r, default_source="local") for r in raw_list) if t][:limit]
         return {"mix_type": key, "tracks": tracks, "count": len(tracks)}
 
     async def get_history(self, *, kind: str = "recent", limit: int = 20) -> Dict[str, Any]:
         endpoint = "/api/music/history/popular" if kind == "popular" else "/api/music/history/recent"
-        data = await self._get_json(endpoint, params={"limit": limit}, timeout=6.0)
-        items = data if isinstance(data, list) else (data.get("items") or data.get("tracks") or [] if isinstance(data, dict) else [])
+        items = _unwrap_list(await self._get_json(endpoint, params={"limit": limit}, timeout=6.0), "items", "tracks")
         return {"kind": kind, "items": items[:limit], "count": len(items[:limit])}
 
     async def browse_library(self, *, section: str = "summary", limit: int = 25) -> Dict[str, Any]:
@@ -230,15 +283,9 @@ class MusicHub:
             out["favorites_sample"] = favs[:limit]
             out["favorites_count"] = len(self._favorites_cache[1]) if self._favorites_cache else len(favs)
         if sec in ("summary", "artists"):
-            artists = await self._get_json("/api/artists", timeout=8.0)
-            if isinstance(artists, dict):
-                artists = artists.get("artists", [])
-            out["artists"] = (artists or [])[:limit]
+            out["artists"] = _unwrap_list(await self._get_json("/api/artists", timeout=8.0), "artists")[:limit]
         if sec in ("summary", "genres"):
-            genres = await self._get_json("/api/genres", timeout=6.0)
-            if isinstance(genres, dict):
-                genres = genres.get("genres", [])
-            out["genres"] = (genres or [])[:limit]
+            out["genres"] = _unwrap_list(await self._get_json("/api/genres", timeout=6.0), "genres")[:limit]
         if sec in ("summary", "history"):
             out["recent_history"] = (await self.get_history(kind="recent", limit=min(limit, 15))).get("items", [])
         if sec == "smart_mixes":
@@ -252,43 +299,16 @@ class MusicHub:
             return {"query": "", "local_matches": [], "favorite_matches": [], "playlist_matches": [], "total_matches": 0}
 
         tokens = [tok for tok in q.split() if len(tok) >= 2] or [q]
-        local_tracks = await self.get_local_tracks()
-        favorites = await self.get_favorites(limit=500)
+        local_scored = _score_tracks(await self.get_local_tracks(), q, tokens)
+        fav_scored = _score_tracks(await self.get_favorites(limit=500), q, tokens)
         playlists = await self.list_playlists()
-
-        def _score(t: Dict[str, Any]) -> int:
-            hay = f"{t.get('artist', '')} {t.get('title', '')} {t.get('album', '')} {t.get('genre', '')}".lower()
-            if q in hay:
-                return 100
-            matched = sum(1 for tok in tokens if tok in hay)
-            return int((matched / len(tokens)) * 80) if matched == len(tokens) else 0
-
-        fav_scored = [(s, t) for t in favorites if (s := _score(t)) > 0]
-        fav_scored.sort(key=lambda x: x[0], reverse=True)
-        local_scored = [(s, t) for t in local_tracks if (s := _score(t)) > 0]
-        local_scored.sort(key=lambda x: x[0], reverse=True)
-
-        # Merge favorites + local tracks deduped by id, preferring local files when same title+artist
-        merged: List[Dict[str, Any]] = []
-        seen_ids = set()
-        for _, t in local_scored[:limit]:
-            if t["id"] not in seen_ids:
-                seen_ids.add(t["id"])
-                merged.append(t)
-        for _, t in fav_scored[:limit]:
-            if t["id"] not in seen_ids:
-                seen_ids.add(t["id"])
-                merged.append(t)
-
-        pl_matches = [
-            p for p in playlists
-            if q in str(p.get("name") or "").lower()
-        ]
+        merged = _merge_scored_tracks(local_scored, fav_scored, limit)
+        pl_matches = [p for p in playlists if q in str(p.get("name") or "").lower()]
 
         return {
             "source": "music_player",
             "query": query,
-            "tracks": merged[:limit],
+            "tracks": merged,
             "local_count": len(local_scored),
             "favorite_count": len(fav_scored),
             "playlist_matches": pl_matches[:5],

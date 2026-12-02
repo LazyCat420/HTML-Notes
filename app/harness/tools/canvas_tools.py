@@ -1,0 +1,247 @@
+"""Canvas DOM & widget management tools for html-notes's in-repo harness."""
+from __future__ import annotations
+
+import uuid
+from typing import Any, Dict, Literal, Optional, Tuple
+
+from bs4 import BeautifulSoup
+from pydantic import BaseModel, Field
+
+from app.canvas_dismiss import sanitize_widget_id
+from app.harness.hooks import CommittedWidget, HarnessTurnContext
+from app.harness.hydration import WIDGET_CATALOG, commit_widget_to_canvas
+from app.harness.registry import ToolRegistry, ToolSpec, tool_registry
+
+
+class CanvasUpsertWidgetArgs(BaseModel):
+    widget_type: Literal[
+        "data_card", "stock_card", "crypto_card", "checklist", "table", "kpi_row",
+        "chart", "multi_chart", "youtube_player", "mini_music_player", "weather",
+        "map", "scoreboard", "image", "timeline", "versus_card", "profile_card",
+        "progress", "notes", "clock", "converter", "reminder", "app_grid", "watch",
+        "settings", "action_confirm", "products", "wallet_graph", "iframe_app",
+        "quality_profile", "custom",
+    ] = Field(..., description="Registered canvas widget type from WIDGET_CATALOG.")
+    config: Dict[str, Any] = Field(
+        default_factory=dict,
+        description="Structured widget configuration payload (hydrated automatically server-side).",
+    )
+    widget_id: Optional[str] = Field(
+        default=None,
+        description="Optional existing widget ID to update in place instead of creating a new card.",
+    )
+
+
+class CanvasRemoveWidgetArgs(BaseModel):
+    widget_id: str = Field(..., description="Exact widget ID on the canvas (e.g., 'stock-nvda' or 'news-12ab34cd').")
+
+
+class CanvasModifyDomArgs(BaseModel):
+    css_selector: str = Field(..., description="Exact CSS selector (prefer '#widget-id').")
+    action: Literal["append", "prepend", "insert_before", "insert_after", "replace", "remove"] = Field(...)
+    html_snippet: str = Field(default="", description="Safe HTML snippet (no <script> or on*= handlers).")
+
+
+class CanvasReadArgs(BaseModel):
+    selector: Optional[str] = Field(default=None, description="Optional CSS selector to inspect a single widget.")
+
+
+class EmptyCanvasArgs(BaseModel):
+    pass
+
+
+async def _canvas_upsert_widget(args: CanvasUpsertWidgetArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
+    rid, evt, wtype, cfg = await commit_widget_to_canvas(
+        ctx.session_id,
+        args.widget_type,
+        args.config,
+        widget_id=args.widget_id,
+        req_seq=ctx.req_seq,
+        user_message=ctx.user_message,
+    )
+    if not evt:
+        return {"is_error": True, "error": f"Failed to commit widget '{wtype}' to canvas."}
+    ctx.canvas_mutated = True
+    ctx.committed_widgets.append(
+        CommittedWidget(
+            widget_id=rid,
+            widget_type=wtype,
+            title=str(cfg.get("title") or cfg.get("symbol") or wtype),
+            config=cfg,
+        )
+    )
+    ctx.emit_raw_sse(evt)
+    return {"success": True, "widget_id": rid, "widget_type": wtype, "title": str(cfg.get("title") or "")}
+
+
+async def _canvas_remove_widget(args: CanvasRemoveWidgetArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
+    from app.canvas_manager import commit_canvas
+
+    wid = sanitize_widget_id(args.widget_id.lstrip("#"))
+    found = {"removed": False}
+
+    def _rm(soup: BeautifulSoup) -> bool:
+        node = soup.find(id=wid)
+        if node is None:
+            return False
+        node.decompose()
+        found["removed"] = True
+        return True
+
+    evt = await commit_canvas(ctx.session_id, _rm)
+    if not found["removed"] or not evt:
+        return {"is_error": True, "error": f"Widget #{wid} was not found on the current canvas."}
+    ctx.canvas_mutated = True
+    ctx.emit_raw_sse(evt)
+    return {"success": True, "removed_widget_id": wid}
+
+
+def _describe_widget_node(node: Any, main: Any) -> Dict[str, str]:
+    return {
+        "id": str(node.get("id") or ""),
+        "type": main._classify_canvas_widget(node),
+        "title": str(node.get("data-widget-title") or node.get("data-title") or ""),
+    }
+
+
+def _select_remove_target(targets: list, selector: str, main: Any) -> Tuple[Optional[Any], str, list]:
+    widget_hits = [
+        t for t in targets
+        if "widget-container" in (t.get("class") or [])
+        or "glass-card" in (t.get("class") or [])
+        or t.get("data-widget-type")
+    ]
+    check_set = widget_hits or targets
+    if len(check_set) > 1:
+        candidates = [_describe_widget_node(w, main) for w in check_set]
+        err = f"Selector '{selector}' matched {len(check_set)} widgets; refusing to guess — supply an exact #id selector."
+        return None, err, candidates
+    return check_set[0], "", []
+
+
+def _invalidate_widget_sig(target: Any) -> None:
+    classes = target.get("class") or []
+    is_root = "widget-container" in classes or "glass-card" in classes
+    root = target if is_root else (target.find_parent(class_="widget-container") or target.find_parent(class_="glass-card"))
+    if root is not None and root.get("data-sig"):
+        root["data-sig"] = f"mod-{uuid.uuid4().hex[:12]}"
+
+
+def _apply_dom_action(target: Any, action: str, html_snippet: str) -> None:
+    if action == "remove":
+        target.decompose()
+        return
+    frag = BeautifulSoup(html_snippet or "", "html.parser")
+    ops = {
+        "append": lambda: target.append(frag),
+        "prepend": lambda: target.insert(0, frag),
+        "insert_before": lambda: target.insert_before(frag),
+        "insert_after": lambda: target.insert_after(frag),
+        "replace": lambda: target.replace_with(frag),
+    }
+    ops[action]()
+
+
+async def _canvas_modify_dom(args: CanvasModifyDomArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
+    import app.main as main
+    from app.canvas_manager import commit_canvas
+
+    outcome: Dict[str, Any] = {"ok": False, "error": "", "candidates": [], "affected": None}
+
+    def _mod(soup: BeautifulSoup) -> bool:
+        targets = soup.select(args.css_selector)
+        if not targets:
+            outcome["error"] = f"Selector '{args.css_selector}' not found on canvas."
+            return False
+        if args.action == "remove":
+            target, err, cands = _select_remove_target(targets, args.css_selector, main)
+            if err:
+                outcome["error"], outcome["candidates"] = err, cands
+                return False
+            outcome["affected"] = _describe_widget_node(target, main)
+        else:
+            target = targets[0]
+        _invalidate_widget_sig(target)
+        _apply_dom_action(target, args.action, args.html_snippet)
+        outcome["ok"] = True
+        return True
+
+    evt = await commit_canvas(ctx.session_id, _mod)
+    if not outcome["ok"] or not evt:
+        err_res: Dict[str, Any] = {"is_error": True, "error": outcome["error"] or "Canvas DOM modification failed."}
+        if outcome["candidates"]:
+            err_res["candidates"] = outcome["candidates"]
+        return err_res
+    ctx.canvas_mutated = True
+    ctx.emit_raw_sse(evt)
+    res: Dict[str, Any] = {"success": True, "action": args.action, "selector": args.css_selector}
+    if outcome["affected"]:
+        res["affected"] = outcome["affected"]
+    return res
+
+
+async def _canvas_read(args: CanvasReadArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
+    from app.canvas_manager import get_session_canvas
+    from app.domain.canvas.service import canvas_service
+
+    html = get_session_canvas(ctx.session_id) or ctx.current_canvas or ""
+    return canvas_service.read_dom(current_canvas_html=html, selector=args.selector)
+
+
+async def _list_widget_types(args: EmptyCanvasArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
+    return {"widgets": list(WIDGET_CATALOG), "count": len(WIDGET_CATALOG)}
+
+
+_CANVAS_SPECS = (
+    ToolSpec(
+        name="canvas_upsert_widget",
+        description=(
+            "Place a new widget on the canvas or update an existing widget in place (when widget_id is supplied). "
+            "Hydrates configs automatically and commits immediately to the live canvas."
+        ),
+        args_model=CanvasUpsertWidgetArgs,
+        handler=_canvas_upsert_widget,
+        category="canvas",
+        side_effect="ui_mutate",
+        max_repeats=3,
+    ),
+    ToolSpec(
+        name="canvas_remove_widget",
+        description="Remove one widget from the canvas by its exact widget_id.",
+        args_model=CanvasRemoveWidgetArgs,
+        handler=_canvas_remove_widget,
+        category="canvas",
+        side_effect="ui_mutate",
+    ),
+    ToolSpec(
+        name="canvas_modify_dom",
+        description="Apply a surgical DOM update (append, prepend, insert_before, insert_after, replace, remove) to a canvas node.",
+        args_model=CanvasModifyDomArgs,
+        handler=_canvas_modify_dom,
+        category="canvas",
+        side_effect="ui_mutate",
+    ),
+    ToolSpec(
+        name="canvas_read",
+        description="Inspect the widgets currently rendered on the user's canvas.",
+        args_model=CanvasReadArgs,
+        handler=_canvas_read,
+        category="canvas",
+        side_effect="read",
+    ),
+    ToolSpec(
+        name="list_widget_types",
+        description="List supported canvas widget types and their descriptions.",
+        args_model=EmptyCanvasArgs,
+        handler=_list_widget_types,
+        category="canvas",
+        side_effect="read",
+    ),
+)
+
+
+def register_canvas_tools(registry: ToolRegistry = tool_registry) -> None:
+    if registry.get("canvas_upsert_widget") is not None:
+        return
+    for spec in _CANVAS_SPECS:
+        registry.register_spec(spec)
