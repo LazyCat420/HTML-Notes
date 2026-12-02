@@ -96,8 +96,8 @@ def test_chat_pool_excludes_the_embedding_port(monkeypatch):
     assert resolved, "configured vLLM pool must not be empty"
     assert not any("8001" in u for u in resolved), (
         f"_configured_vllm_urls still includes embeddings port: {resolved}")
-    assert not any("10.0.0.30" in u for u in resolved), (
-        f"_configured_vllm_urls must not include legacy 10.0.0.30: {resolved}")
+    assert any("10.0.0.30" in u for u in resolved), (
+        f"the healthy Jetson chat box must be in the pool: {resolved}")
 
     monkeypatch.setattr(m, "VLLM_URL", "http://10.0.0.37:8000")
     overridden = m._configured_vllm_urls()
@@ -112,11 +112,12 @@ def test_chat_pool_excludes_the_embedding_port(monkeypatch):
 
 
 def test_vllm_endpoints_default_to_internal_cluster_boxes():
-    """VLLM_URL and VLLM_ENDPOINTS default to internal local instances without .30."""
+    """VLLM_URL and VLLM_ENDPOINTS default to internal local instances, including
+    the Jetson .30 chat box (nemotron35) as a fallback when the cluster boxes time out."""
     assert "10.0.0.30" not in cfg.VLLM_URL, cfg.VLLM_URL
     assert cfg.VLLM_ENDPOINTS, "VLLM_ENDPOINTS must not be empty"
     assert cfg.VLLM_ENDPOINTS[0] == cfg.VLLM_URL
-    assert all("10.0.0.30" not in u for u in cfg.VLLM_ENDPOINTS), cfg.VLLM_ENDPOINTS
+    assert any("10.0.0.30" in u for u in cfg.VLLM_ENDPOINTS), cfg.VLLM_ENDPOINTS
     assert any("10.0.0.141" in u for u in cfg.VLLM_ENDPOINTS)
 
 

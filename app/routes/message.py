@@ -21,6 +21,35 @@ async def build_actions_prompt_block(*args, **kwargs):
 
 router = APIRouter()
 
+
+async def _resolve_fast_path_config(widget_type, base_config, config_builder):
+    """Merge a fast-path builder's output into the base config.
+
+    Returns (config, error_sse). A builder that cannot write its content
+    (ListBuildUnavailable) yields the SSE text to stream instead of committing a
+    blank widget; error_sse == "" means the config is usable.
+    """
+    cfg = dict(base_config or {})
+    if not config_builder:
+        return cfg, ""
+    # Imported lazily: config_builders imports app.main at module load, so a
+    # top-level import here would re-enter a partially initialized main.
+    from app.config_builders import ListBuildUnavailable
+    try:
+        built = await config_builder()
+    except ListBuildUnavailable:
+        logger.warning("[FAST-PATH] %s builder unavailable — "
+                       "not committing a blank widget", widget_type)
+        return cfg, ('data: ' + json.dumps({
+            "type": "error", "code": "LIST_BUILD_UNAVAILABLE",
+            "message": "Couldn't write this list right now — "
+                       "try again in a moment."}) + '\n\n'
+                     + 'data: {"type": "done"}\n\n')
+    if built:
+        cfg.update(built)
+    return cfg, ""
+
+
 @router.get("/models")
 async def get_models():
     try:
@@ -156,25 +185,11 @@ async def send_message(req: MessageRequest):
                     **(debug_extra or {})}) + '\n\n')
                 yield f'data: {json.dumps({"type": "status", "message": message})}\n\n'
 
-                widget_config = dict(config or {})
-                if config_builder:
-                    # Imported lazily: config_builders imports app.main at module
-                    # load, so a top-level import here would re-enter a partially
-                    # initialized main during app startup.
-                    from app.config_builders import ListBuildUnavailable
-                    try:
-                        built = await config_builder()
-                    except ListBuildUnavailable:
-                        logger.warning("[FAST-PATH] %s builder unavailable — "
-                                       "not committing a blank widget", widget_type)
-                        yield ('data: ' + json.dumps({
-                            "type": "error", "code": "LIST_BUILD_UNAVAILABLE",
-                            "message": "Couldn't reach a local model to write this "
-                                       "list — try again in a moment."}) + '\n\n')
-                        yield 'data: {"type": "done"}\n\n'
-                        return
-                    if built:
-                        widget_config.update(built)
+                widget_config, _cfg_error = await _resolve_fast_path_config(
+                    widget_type, config, config_builder)
+                if _cfg_error:
+                    yield _cfg_error
+                    return
 
                 # QUALITY FLOOR (fast-path mirror of the agent injector): never let
                 # a data_card render as a wall of bare links or a sourceless answer —
@@ -775,6 +790,15 @@ async def send_message(req: MessageRequest):
         is_list_ask = bool(re.search(r'\b(list|checklist|to-?dos?)\b', text_clean)
                            or LIST_EDIT_RE.search(text_clean)
                            or LIST_ITEM_REMOVE_RE.search(text_clean))
+        # An explicit list signal (watchlist, grocery list, to-do list) must beat
+        # the bare "movies" noun that VIDEO_ASK_RE now matches: "make a watchlist
+        # of horror movies" is a checklist, "watch a jackie chan movie" is video.
+        _explicit_list_signal = bool(LIST_INTENT_RE.search(text_clean)
+                                     or LIST_EDIT_RE.search(text_clean)
+                                     or LIST_RESTORE_RE.search(text_clean))
+        _play_watch_verb = bool(re.search(
+            r'\b(play|watch|show|pull up|put on|find)\b', text_clean))
+        _list_overrides_video = _explicit_list_signal and not _play_watch_verb
 
         is_stock_ask = bool(STOCK_REPORT_RE.search(text_clean) or STOCK_WORD_RE.search(text_clean) or re.search(r'\b(chart|charts|stock|stocks|ticker|share|shares|price|nvda|tsla|aapl|msft|googl|amzn)\b', text_clean))
         has_conjunction = bool(re.search(r'\b(and|also|plus|along with|both|as well as|with)\b', text_clean))
@@ -972,7 +996,8 @@ async def send_message(req: MessageRequest):
         if (LIST_RESTORE_RE.search(text_clean)
                 and not LIST_EDIT_RE.search(text_clean)
                 and not LIST_ITEM_REMOVE_RE.search(text_clean)
-                and not is_video_ask and not is_data_ask):
+                and (not is_video_ask or _list_overrides_video)
+                and not is_data_ask):
             restored = _resolve_restorable_list(req.message)
             if restored and restored.get("items"):
                 return spawn_widget_stream(
@@ -1242,6 +1267,7 @@ async def send_message(req: MessageRequest):
         #     video. Fast-path it AND vary among the top handful so it stays
         #     interesting. Music videos keep going to the player, not here.
         if (is_video_ask and not is_compound_ask and not wants_removal and not wants_music
+                and not _list_overrides_video
                 # "watch the weather in Seattle" wants a forecast: "watch" alone
                 # is a weak video signal, so a weather ask needs an explicit
                 # video noun to land here.
@@ -1398,7 +1424,7 @@ async def send_message(req: MessageRequest):
         #     spawning a second list. Only fires when a checklist is actually on
         #     the canvas; otherwise falls through to the normal create path.
         if (LIST_EDIT_RE.search(text_clean)
-                and not wants_removal and not is_video_ask):
+                and not wants_removal and (not is_video_ask or _list_overrides_video)):
             existing_list = _extract_existing_checklist(req.session_id)
             if existing_list:
                 ex_id, ex_title, ex_items = existing_list
@@ -1413,7 +1439,8 @@ async def send_message(req: MessageRequest):
         # for understanding; this spec is only the router-down fallback.
         music_fallback: Optional[dict] = None
         music_router_task = None
-        if not wants_removal and not is_video_ask and not is_data_ask:
+        if (not wants_removal and (not is_video_ask or _list_overrides_video)
+                and not is_data_ask):
             is_searching = bool(re.search(r'\b(search|find|look for)\b', text_clean))
             topic = extract_topic(req.message)
 

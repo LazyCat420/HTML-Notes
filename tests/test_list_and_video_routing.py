@@ -82,6 +82,10 @@ def test_list_intent_does_not_match_bare_list_of():
     "make a shopping list for tacos",
     "add a checklist",
     "to-do list",
+    "to do list for moving",
+    "make me a list of chores",
+    "the guest list",
+    "gift list ideas",
     "watchlist",
 ])
 def test_real_list_asks_still_match(text):
@@ -140,4 +144,78 @@ def test_unavailable_list_builder_never_commits_a_blank_widget(monkeypatch):
 # ── Jetson endpoint is in the default pool ──────────────────────────────────
 
 def test_jetson_endpoint_in_default_cluster():
-    assert "http://10.0.0.30:8000" in config._DEFAULT_CLUSTER_ENDPOINTS
+    assert "http://10.0.0.30:8000" in config.VLLM_ENDPOINTS, config.VLLM_ENDPOINTS
+    assert any("10.0.0.30" in u for u in m._configured_vllm_urls()), \
+        m._configured_vllm_urls()
+
+
+# ── route: the headline ask reaches the video lane, never a checklist ───────
+
+def test_movies_list_ask_goes_to_video_lane(patch_server):
+    session = "test-session-movies-video"
+    _seed(session)
+
+    async def search(query, limit=10, order="relevance", **kw):
+        return [{"video_id": "abc123", "title": "Jackie Chan",
+                 "channel": "Movies", "duration": "10:00"}]
+    patch_server("search_youtube_videos", search)
+    patch_server("filter_blocked_videos", lambda hits: hits)
+
+    res = client.post("/session/message", json={
+        "session_id": session,
+        "message": "list of jackie chan movies worth watching",
+        "provider": "vllm", "model": "nemotron35", "current_canvas": EMPTY})
+
+    debug = _events(res.text, "debug")
+    assert any(d.get("widget_type") == "youtube_player" for d in debug), res.text
+    components = _events(res.text, "component")
+    assert not any("checklistWidget" in (c.get("content") or "")
+                   or 'data-widget-type="checklist"' in (c.get("content") or "")
+                   for c in components), res.text
+
+
+def test_movies_list_ask_with_no_hits_never_commits_checklist(patch_server):
+    session = "test-session-movies-empty"
+    _seed(session)
+
+    async def empty(query, limit=10, order="relevance", **kw):
+        return []
+
+    async def reply(*a, **k):
+        return {"reply": "Here are some picks."}
+
+    patch_server("search_youtube_videos", empty)
+    patch_server("filter_blocked_videos", lambda hits: hits)
+    patch_server("route_with_llm", reply)
+
+    res = client.post("/session/message", json={
+        "session_id": session,
+        "message": "list of jackie chan movies worth watching",
+        "provider": "vllm", "model": "nemotron35", "current_canvas": EMPTY})
+
+    # An empty search may fall through to the router and render an "answer"
+    # card, but it must never become a blank checklist.
+    components = _events(res.text, "component")
+    assert not any("checklistWidget" in (c.get("content") or "")
+                   or 'data-widget-type="checklist"' in (c.get("content") or "")
+                   for c in components), res.text
+
+
+# ── route: an explicit list signal beats the bare "movies" noun ─────────────
+
+def test_watchlist_of_movies_is_a_checklist(patch_server):
+    session = "test-session-movies-watchlist"
+    _seed(session)
+
+    async def fake_items(_prompt):
+        return {"title": "Horror Watchlist", "items": ["The Thing", "Alien"]}
+    patch_server("fast_llm_json", fake_items)
+
+    res = client.post("/session/message", json={
+        "session_id": session, "message": "make a watchlist of horror movies",
+        "provider": "vllm", "model": "nemotron35", "current_canvas": EMPTY})
+
+    debug = _events(res.text, "debug")
+    assert any(d.get("widget_type") == "checklist" for d in debug), res.text
+    assert any('data-widget-type="checklist"' in (c.get("content") or "")
+               for c in _events(res.text, "component")), res.text

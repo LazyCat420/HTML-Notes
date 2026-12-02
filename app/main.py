@@ -1724,8 +1724,9 @@ CHANNEL_DISLIKE_RE = re.compile(
 # intent ("notes for a grocery list" is a list, not a notepad). Content the model
 # can simply write is filled by ONE direct completion (~2s) instead of the agent.
 LIST_INTENT_RE = re.compile(
-    r'\b(grocery|groceries|shopping|packing|checklist|to-?dos?|task list|'
-    r'bucket list|reading list|watch ?list|wish ?list|ingredients?)\b')
+    r'\b(grocery|groceries|shopping|packing|chores?|checklist|to[- ]?dos?|task list|'
+    r'bucket list|reading list|watch ?list|wish ?list|guest list|gift list|'
+    r'ingredients?)\b')
 # "add greek salad TO THE grocery list", "also add milk", "put eggs on the list".
 # An EDIT of an existing checklist, not a request for a new one — distinguished
 # from "add a grocery list" (create) by the "to/onto/on the ... list" / "also"
@@ -2044,7 +2045,7 @@ def _is_chat_capable_model(model_id: str) -> bool:
 
 # Which gateway provider to hand an agent turn to, in order. High-capacity
 # cluster vLLM boxes lead (vllm-2 goldspark .141, vllm-4 dellbox2 .131,
-# vllm-5 dellbox1 .37) ahead of legacy fallback vllm. This is a PREFERENCE
+# vllm-5 dellbox1 .37) ahead of the Jetson box (vllm, .30). This is a PREFERENCE
 # with fallback — an unavailable box is skipped dynamically via /config-local.
 PREFERRED_AGENT_PROVIDERS = ("vllm-2", "vllm-4", "vllm-5", "vllm")
 
