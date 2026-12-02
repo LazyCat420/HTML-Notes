@@ -248,6 +248,7 @@ def test_watchlist_of_movies_is_a_checklist(patch_server):
     ("list of jackie chan movies worth watching", False),
     ("watch a jackie chan movie", False),
     ("make a list of movies to watch", True),
+    ("list of movies to watch", True),
     ("add the truman show to my movies list", True),
     ("add child's play to my movies list", True),
     ("remove alien from my movies list", True),
@@ -352,3 +353,24 @@ def test_item_removal_on_a_movies_list_edits_in_place(patch_server):
     content = next((c.get("content") for c in _events(second.text, "component")), None)
     assert content and 'data-widget-type="checklist"' in content, second.text
     assert "Rush Hour" in content and "Alien" not in content, second.text
+
+
+def test_list_of_movies_to_watch_is_a_checklist(patch_server):
+    session = "test-session-movies-to-watch"
+    _seed(session)
+
+    async def fake_items(_prompt):
+        return {"title": "Movies To Watch", "items": ["Heat", "Alien"]}
+    patch_server("fast_llm_json", fake_items)
+
+    res = client.post("/session/message", json={
+        "session_id": session, "message": "list of movies to watch",
+        "provider": "vllm", "model": "nemotron35", "current_canvas": EMPTY})
+
+    assert any(d.get("widget_type") == "checklist"
+               for d in _events(res.text, "debug")), res.text
+    assert not any(d.get("widget_type") == "youtube_player"
+                   for d in _events(res.text, "debug")), res.text
+    assert any('data-widget-type="checklist"' in (c.get("content") or "")
+               and "Heat" in (c.get("content") or "")
+               for c in _events(res.text, "component")), res.text

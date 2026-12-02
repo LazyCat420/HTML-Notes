@@ -17,6 +17,10 @@ _LIST_NOUN_RE = re.compile(
     r'\b(lists?|checklist|watch ?list|to[- ]?do list|to-?dos?)\b')
 _PLAY_VERB_RE = re.compile(r'\b(play|watch|show|pull up|put on|find)\b')
 # "make a movies list" names a list through the verb, not a list kind.
+# "list of movies to watch" is a list ask; "list of jackie chan movies worth
+# watching" is a video ask. A purpose clause is what separates them.
+_LIST_PURPOSE_RE = re.compile(
+    r'\blist of\b[^.]*\bto (watch|see|read|try|do|buy|visit|binge|play)\b')
 _CREATE_LIST_RE = re.compile(
     r'\b(make|create|write|start|give me|new|need|add|build|draft|put together|'
     r'generate|want)\b[^.]*\blists?\b')
@@ -42,7 +46,8 @@ def list_overrides_video(text_clean):
     # list" are lists, not video asks.
     if (main.LIST_EDIT_RE.search(text_clean)
             or main.LIST_ITEM_REMOVE_RE.search(text_clean)
-            or _CREATE_LIST_RE.search(text_clean)):
+            or _CREATE_LIST_RE.search(text_clean)
+            or _LIST_PURPOSE_RE.search(text_clean)):
         return True
     # "make a watch list" is a list, not the verb "watch": strip the list noun
     # before looking for a play verb.
@@ -62,7 +67,7 @@ async def resolve_fast_path_config(widget_type, base_config, config_builder):
     cfg = dict(base_config or {})
     if not config_builder:
         return cfg, ""
-    # Imported lazily: config_builders imports app.main at module load, so a
+    # Imported lazily: list_config imports app.main at module load, so a
     # top-level import would re-enter a partially initialized main.
     from app.list_config import ListBuildUnavailable
     try:
