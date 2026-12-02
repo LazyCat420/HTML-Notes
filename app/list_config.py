@@ -141,16 +141,22 @@ async def _build_factual_list(message: str, c: ListConstraints) -> dict:
         kept, _ = await verify_items(items, c)
         suffix = (f"model draft verified against wikidata: "
                   f"kept {len(kept)}/{len(items)}")
+        unverified = False
     except GroundingUnavailable:
         kept = await _llm_verify(message, c, items)
         suffix = "model-verified (wikidata unavailable)"
+        unverified = True
     if not kept:
         raise ListBuildUnavailable("no item satisfied the requested year/genre")
 
     # The model's own title ("Action Movies") can contradict a verified
     # year/genre list, so the factual path always uses the deterministic title.
+    # When Wikidata itself was down, the title says so: the model-side verifier
+    # is not independent, so the list must never look source-verified.
     shipped = kept[:14]
     title = _factual_title(c, len(shipped))
+    if unverified:
+        title = (title[:60 - len(" (unverified)")] + " (unverified)")[:60]
     result = {
         "title": title,
         "items": shipped,
