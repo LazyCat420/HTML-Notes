@@ -128,6 +128,26 @@ def test_verification_drops_wrong_year_items(monkeypatch):
     assert "kept 1/2" in cfg["provenance"]
 
 
+def test_model_draft_items_are_stripped_and_deduped(monkeypatch):
+    _patch_llm(monkeypatch, {"title": "Action Movies",
+                             "items": ["  Spider-Man: Brand New Day ",
+                                       "Spider-Man: Brand New Day",
+                                       "", "   "]})
+
+    async def verify(items, c, transport=None):
+        return (items, [])
+
+    async def fetch(c, limit=12, transport=None):
+        raise GroundingUnavailable("down")
+
+    _patch_grounding(monkeypatch, fetch=fetch, verify=verify)
+
+    cfg = _run(build_list_config(FACTUAL))
+
+    assert cfg["items"] == ["Spider-Man: Brand New Day"]
+    assert "kept 1/1" in cfg["provenance"]
+
+
 # ── 3. nothing survives verification → no commit ───────────────────────────
 
 def test_nothing_surviving_verification_raises(monkeypatch):

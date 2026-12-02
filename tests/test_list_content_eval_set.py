@@ -31,3 +31,21 @@ def test_every_row_agrees_with_deterministic_layer():
             bad = ",".join(k for k, v in parts.items() if not v)
             failures.append(f"{row['m']!r} [{bad}]")
     assert not failures, "offline mismatch:\n" + "\n".join(failures)
+
+
+def test_importing_the_harness_does_not_chdir(tmp_path):
+    """Importing the eval module must not move the process cwd: pytest and
+    other tests share it."""
+    import os
+    import subprocess
+    import sys
+    import scripts.list_eval as list_eval
+
+    proc = subprocess.run(
+        [sys.executable, "-c",
+         "import scripts.list_eval, os; print(os.getcwd())"],
+        cwd=str(tmp_path), env={**os.environ, "PYTHONPATH": str(list_eval.ROOT)},
+        capture_output=True, text=True, timeout=60,
+    )
+    assert proc.returncode == 0, proc.stderr[-500:]
+    assert proc.stdout.strip() == str(tmp_path)

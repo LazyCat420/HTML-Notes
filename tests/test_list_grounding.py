@@ -231,6 +231,39 @@ def test_tv_genre_clause_matches_label_not_film_qid():
     assert "wd:Q188473" in lg._sparql_fetch_query(film, limit=10)
 
 
+def test_tv_date_uses_start_time_property():
+    """TV series record their start in P580, often without P577."""
+    tv = lg.ListConstraints(year=2025, kind="tv")
+    query = lg._sparql_fetch_query(tv, limit=10)
+    assert "wdt:P580" in query and "wdt:P577" in query
+    assert "wdt:P580" in lg._date_pattern(tv)
+    film = lg.ListConstraints(year=2025, kind="film")
+    assert "wdt:P580" not in lg._sparql_fetch_query(film, limit=10)
+    assert "wdt:P580" not in lg._date_pattern(film)
+
+
+def test_extract_tv_show_compounds_not_factual():
+    for message in ("top tv show actors of 2026 list",
+                    "best tv show soundtracks of 2025",
+                    "top tv series soundtracks of 2024 give me a list"):
+        c = lg.extract_list_constraints(message)
+        assert c.kind is None, message
+        assert c.factual is False, message
+
+
+def test_verify_items_dedupes_kept_items():
+    def handler(request):
+        return _sparql_response([
+            {"name": _literal("Good"), "item": _uri("http://www.wikidata.org/entity/Q2"),
+             "first": _literal("2026-06-01T00:00:00Z")},
+        ])
+
+    kept, dropped = _run(verify_items(["Good", "Good"], ListConstraints(year=2026, kind="film"),
+                                      transport=httpx.MockTransport(handler)))
+    assert kept == ["Good"]
+    assert dropped == []
+
+
 # --- verify_items -------------------------------------------------------
 
 def test_verify_items_keeps_matching_year_only():

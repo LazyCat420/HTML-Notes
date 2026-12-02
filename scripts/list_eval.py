@@ -38,8 +38,14 @@ import uuid
 ROOT = pathlib.Path(os.environ.get("HN_ROOT") or pathlib.Path(__file__).resolve().parent.parent)
 EVAL_FILE = pathlib.Path(__file__).resolve().parent.parent / "tests" / "list_content_eval.jsonl"
 sys.path.insert(0, str(ROOT))
-os.chdir(ROOT)
-os.environ.setdefault("DATABASE_URL", str(pathlib.Path(tempfile.gettempdir()) / "list_eval.db"))
+
+
+def _prepare_env():
+    """Process setup the app needs (cwd + temp DB). Importing this module for
+    `load_rows`/`score_offline` must not chdir, so tests never inherit it."""
+    os.chdir(ROOT)
+    os.environ.setdefault("DATABASE_URL",
+                          str(pathlib.Path(tempfile.gettempdir()) / "list_eval.db"))
 
 VIDEO_PREFIXES = {"video", "youtube", "live"}
 
@@ -70,6 +76,15 @@ def score_offline(row):
     list-vs-video arbitration (list_overrides_video); a factual constraint alone
     is NOT a list signal — "top 10 horror movies of 2025" stays a video ask.
     """
+    prev = os.getcwd()
+    _prepare_env()
+    try:
+        return _score_offline(row)
+    finally:
+        os.chdir(prev)
+
+
+def _score_offline(row):
     # app.main must be imported before app.routes.fast_path (which reads it at
     # call time); see the import-order comment in scripts/routing_eval.py.
     import app.main as main
@@ -160,6 +175,7 @@ async def score_live(row, lane, got, secs):
 
 
 def run_live(rows):
+    _prepare_env()
     import app.main as main_module
     from fastapi.testclient import TestClient
     from app.main import app

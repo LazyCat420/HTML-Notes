@@ -63,6 +63,12 @@ _FILM_COMPOUND_RE = re.compile(
     r"soundtracks?|scores?|songs?|quotes?|scenes?|characters?|actors?|"
     r"directors?|cameos?)\b",
     re.IGNORECASE)
+# Same idea for TV: "tv show actors", "tv series soundtracks".
+_TV_COMPOUND_RE = re.compile(
+    r"\b(?:tv|television)\s+(?:shows?|series)\s+(actors?|actresses?|awards?|"
+    r"soundtracks?|characters?|quotes?|reviews?|ratings?|themes?|posters?|"
+    r"episodes?|seasons?)\b",
+    re.IGNORECASE)
 
 
 def _genre_pattern(key: str) -> re.Pattern[str]:
@@ -95,6 +101,8 @@ def extract_list_constraints(message: str) -> ListConstraints:
     # qualifier on some other list entity, so Wikidata films would be wrong.
     if kind == "film" and _FILM_COMPOUND_RE.search(text):
         kind = None
+    if kind == "tv" and _TV_COMPOUND_RE.search(text):
+        kind = None
 
     genre = None
     for key in GENRE_QIDS:
@@ -121,16 +129,33 @@ def _genre_clause(constraints: ListConstraints, indent: str = "") -> str:
             f'FILTER(LANG(?gl) = "en" && CONTAINS(LCASE(?gl), "{term}"))')
 
 
+def _date_pattern(constraints: ListConstraints, var: str = "?date",
+                  indent: str = "  ") -> str:
+    """Release/start date pattern: films use P577, TV series start on P580."""
+    if constraints.kind != "tv":
+        return f"{indent}?item wdt:P577 {var} ."
+    return (f"{indent}{{ ?item wdt:P577 {var} }} UNION "
+            f"{{ ?item wdt:P580 {var} }}")
+
+
 def _sparql_fetch_query(constraints: ListConstraints, limit: int) -> str:
     type_qid = TV_QID if constraints.kind == "tv" else FILM_QID
     genre_clause = _genre_clause(constraints)
+    date_clause = _date_pattern(constraints)
+    if constraints.kind == "tv":
+        earlier = ("  FILTER NOT EXISTS { { ?item wdt:P577 ?d2 } UNION "
+                   f"{{ ?item wdt:P580 ?d2 }} FILTER(YEAR(?d2) < "
+                   f"{constraints.year}) }}\n")
+    else:
+        earlier = ("  FILTER NOT EXISTS { ?item wdt:P577 ?d2 . "
+                   f"FILTER(YEAR(?d2) < {constraints.year}) }}\n")
     return (
         "SELECT ?item ?itemLabel (MIN(?date) AS ?first) ?sl WHERE {\n"
         f"  ?item wdt:P31 wd:{type_qid} .\n"
-        "  ?item wdt:P577 ?date .\n"
+        f"{date_clause}\n"
         "  ?item wikibase:sitelinks ?sl .\n"
         f"  FILTER(YEAR(?date) = {constraints.year})\n"
-        f"  FILTER NOT EXISTS {{ ?item wdt:P577 ?d2 . FILTER(YEAR(?d2) < {constraints.year}) }}\n"
+        f"{earlier}"
         f"  {genre_clause}\n"
         '  SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }\n'
         "}\n"
@@ -242,7 +267,7 @@ async def verify_items(items: list[str], constraints: ListConstraints, transport
         f"  VALUES ?name {{ {values} }}\n"
         "  ?item rdfs:label ?name .\n"
         f"  ?item wdt:P31 wd:{type_qid} .\n"
-        "  ?item wdt:P577 ?date .\n"
+        f"{_date_pattern(constraints)}\n"
         f"{genre_clause}"
         "}\n"
         "GROUP BY ?name ?item"
@@ -259,6 +284,11 @@ async def verify_items(items: list[str], constraints: ListConstraints, transport
         if int(first[:4]) == constraints.year:
             matched.add(name)
 
-    kept = [n for n in items if n in matched]
+    kept = []
+    seen = set()
+    for n in items:
+        if n in matched and n not in seen:
+            seen.add(n)
+            kept.append(n)
     dropped = [n for n in items if n not in matched]
     return kept, dropped

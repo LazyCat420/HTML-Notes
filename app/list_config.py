@@ -138,7 +138,14 @@ async def _build_factual_list(message: str, c: ListConstraints) -> dict:
     data = await main.fast_llm_json(_hardened_prompt(message, c))
     items = []
     if isinstance(data, dict) and isinstance(data.get("items"), list):
-        items = [str(i)[:120] for i in data["items"] if str(i).strip()][:14]
+        seen = set()
+        for raw in data["items"]:
+            name = str(raw).strip()[:120]
+            key = name.casefold()
+            if name and key not in seen:
+                seen.add(key)
+                items.append(name)
+        items = items[:14]
     if not items:
         raise ListBuildUnavailable("no items returned by the local model")
 
