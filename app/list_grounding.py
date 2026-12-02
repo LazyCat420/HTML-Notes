@@ -128,6 +128,8 @@ async def fetch_list(constraints: ListConstraints, limit: int = 12, transport=No
         if not label or re.fullmatch(r"Q\d+", label):
             continue
         first = (row.get("first") or {}).get("value", "")
+        if len(first) < 4 or not first[:4].isdigit():
+            continue
         item_uri = (row.get("item") or {}).get("value", "")
         sl = (row.get("sl") or {}).get("value", "0")
         items.append({
