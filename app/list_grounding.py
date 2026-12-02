@@ -52,6 +52,12 @@ _FILM_RE = re.compile(r"\b(movies?|films?)\b", re.IGNORECASE)
 # "show" is usually the verb ("show me a list of chores"), so TV shows need the
 # "tv" qualifier; bare "series" still means TV series.
 _TV_RE = re.compile(r"\b(tv|television|series|tv\s+shows?)\b", re.IGNORECASE)
+# The film word is only a qualifier in these compounds, so they must not be
+# treated as a request for films.
+_FILM_COMPOUND_RE = re.compile(
+    r"\b(movies?|films?)\s+(festivals?|awards?|schools?|studios?|posters?|"
+    r"reviews?|ratings?|collections?|trivia|history|industry|budgets?)\b",
+    re.IGNORECASE)
 
 
 def _genre_pattern(key: str) -> re.Pattern[str]:
@@ -80,6 +86,10 @@ def extract_list_constraints(message: str) -> ListConstraints:
         kind = "film"
     elif _TV_RE.search(text):
         kind = "tv"
+    # "film festivals", "movie awards", "movie posters": the film word is a
+    # qualifier on some other list entity, so Wikidata films would be wrong.
+    if kind == "film" and _FILM_COMPOUND_RE.search(text):
+        kind = None
 
     genre = None
     for key in GENRE_QIDS:
@@ -174,7 +184,7 @@ async def fetch_list(constraints: ListConstraints, limit: int = 12, transport=No
     if cached and time.time() - cached[0] < _CACHE_TTL:
         return list(cached[1])
     doc = await _sparql_post(_sparql_fetch_query(constraints, limit), transport)
-    items = _parse_fetch_bindings(doc.get("results", {}).get("bindings", []), limit)
+    items = _parse_fetch_bindings(_bindings(doc), limit)
     if items:
         _FETCH_CACHE[cache_key] = (time.time(), list(items))
     return items
@@ -183,6 +193,18 @@ async def fetch_list(constraints: ListConstraints, limit: int = 12, transport=No
 def _escape_value(name: str) -> str:
     return (name.replace("\\", "\\\\").replace('"', '\\"')
             .replace("\n", "\\n").replace("\r", "\\r"))
+
+
+def _bindings(doc: dict) -> list[dict]:
+    """The rows of a SPARQL result, or GroundingUnavailable when the body does
+    not have the expected shape (a proxy can return 200 with {"results": []})."""
+    results = doc.get("results")
+    if not isinstance(results, dict):
+        raise GroundingUnavailable("wikidata response missing results")
+    bindings = results.get("bindings")
+    if not isinstance(bindings, list):
+        raise GroundingUnavailable("wikidata response missing bindings")
+    return [row for row in bindings if isinstance(row, dict)]
 
 
 async def verify_items(items: list[str], constraints: ListConstraints, transport=None) -> tuple[list[str], list[str]]:
@@ -206,7 +228,7 @@ async def verify_items(items: list[str], constraints: ListConstraints, transport
     )
     doc = await _sparql_post(query, transport, timeout=8.0)
 
-    bindings = doc.get("results", {}).get("bindings", [])
+    bindings = _bindings(doc)
     matched: set[str] = set()
     for row in bindings:
         name = (row.get("name") or {}).get("value", "")

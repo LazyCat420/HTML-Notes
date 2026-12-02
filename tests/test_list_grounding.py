@@ -339,3 +339,32 @@ def test_fetch_list_non_factual_makes_no_request():
     items = _run(fetch_list(ListConstraints(year=2026), transport=httpx.MockTransport(handler)))
     assert items == []
     assert calls == []
+
+
+def test_extract_film_compounds_not_factual():
+    """The film word is a qualifier here, so Wikidata films would be wrong."""
+    for ask in ("make a list of film festivals in 2026",
+                "best movie awards of 2026 give me a list",
+                "top movie posters of 2025 list"):
+        c = extract_list_constraints(ask)
+        assert c.kind is None, ask
+        assert c.factual is False, ask
+    assert extract_list_constraints("top 10 action movies of 2026").factual is True
+
+
+def _empty_results_handler(request):
+    """A 200 whose results is not a mapping: must raise, not AttributeError."""
+    return httpx.Response(
+        200,
+        json={"results": []},
+        headers={"content-type": "application/sparql-results+json"},
+    )
+
+
+def test_malformed_results_shape_raises():
+    constraints = ListConstraints(year=2026, kind="film")
+    with pytest.raises(GroundingUnavailable):
+        _run(fetch_list(constraints, transport=httpx.MockTransport(_empty_results_handler)))
+    with pytest.raises(GroundingUnavailable):
+        _run(verify_items(["Spider-Man: Brand New Day"], constraints,
+                          transport=httpx.MockTransport(_empty_results_handler)))

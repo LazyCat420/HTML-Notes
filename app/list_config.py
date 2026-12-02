@@ -100,10 +100,13 @@ async def _llm_verify(message: str, c: ListConstraints,
     # (a hallucinated film) must never reach the committed list.
     by_lower = {i.lower(): i for i in items}
     kept = []
+    seen: set[str] = set()
     for raw in data["items"]:
-        hit = by_lower.get(str(raw).strip().lower())
-        if hit:
+        key = str(raw).strip().lower()
+        hit = by_lower.get(key)
+        if hit and key not in seen:
             kept.append(hit[:120])
+            seen.add(key)
         if len(kept) >= 20:
             break
     return kept
