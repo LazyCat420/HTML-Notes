@@ -56,10 +56,11 @@ def _constraint_desc(c: ListConstraints) -> str:
 
 
 def _factual_title(c: ListConstraints, n: int) -> str:
-    """Deterministic title: "Top 10 Action Movies of 2026"."""
+    """Deterministic, truthful title: "Top 10 Action Movies of 2026" (n is what
+    actually shipped, so a short list never claims "Top 10")."""
     parts = ["Top"]
-    if c.count:
-        parts.append(str(c.count))
+    if n:
+        parts.append(str(n))
     if c.genre:
         parts.append(c.genre.title())
     parts.append("TV Series" if c.kind == "tv" else "Movies")
@@ -134,9 +135,9 @@ async def _build_factual_list(message: str, c: ListConstraints) -> dict:
     if not kept:
         raise ListBuildUnavailable("no item satisfied the requested year/genre")
 
-    title = str(data.get("title") or "")[:60] if isinstance(data, dict) else ""
-    if len(title) < 3:
-        title = _factual_title(c, len(kept))
+    # The model's own title ("Action Movies") can contradict a verified
+    # year/genre list, so the factual path always uses the deterministic title.
+    title = _factual_title(c, len(kept))
     result = {
         "title": title,
         "items": kept[:14],
