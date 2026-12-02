@@ -128,6 +128,25 @@ def test_verification_drops_wrong_year_items(monkeypatch):
     assert "kept 1/2" in cfg["provenance"]
 
 
+def test_requested_count_is_honored_on_the_fallback_path(monkeypatch):
+    _patch_llm(monkeypatch, {"title": "Action Movies",
+                             "items": ["Die Hard", "Predator", "Commando",
+                                       "Rambo", "Cobra", "Tango & Cash"]})
+
+    async def verify(items, c, transport=None):
+        return (items, [])
+
+    async def fetch(c, limit=12, transport=None):
+        raise GroundingUnavailable("down")
+
+    _patch_grounding(monkeypatch, fetch=fetch, verify=verify)
+
+    cfg = _run(build_list_config("top 5 action movies of 2026 give me a list"))
+
+    assert len(cfg["items"]) == 5
+    assert cfg["items"] == ["Die Hard", "Predator", "Commando", "Rambo", "Cobra"]
+
+
 def test_model_draft_items_are_stripped_and_deduped(monkeypatch):
     _patch_llm(monkeypatch, {"title": "Action Movies",
                              "items": ["  Spider-Man: Brand New Day ",

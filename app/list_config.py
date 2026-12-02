@@ -139,7 +139,7 @@ async def _build_factual_list(message: str, c: ListConstraints) -> dict:
     except GroundingUnavailable:
         grounded = []
     if grounded:
-        shipped = _ship_grounded(grounded, c.year)
+        shipped = _ship_grounded(grounded, c.year, limit=limit)
         if shipped:
             result = {
                 "title": _factual_title(c, len(shipped)),
@@ -180,7 +180,7 @@ async def _build_factual_list(message: str, c: ListConstraints) -> dict:
     # year/genre list, so the factual path always uses the deterministic title.
     # When Wikidata itself was down, the title says so: the model-side verifier
     # is not independent, so the list must never look source-verified.
-    shipped = kept[:14]
+    shipped = kept[:limit]
     title = _factual_title(c, len(shipped))
     if unverified:
         title = (title[:60 - len(" (unverified)")] + " (unverified)")[:60]

@@ -12,7 +12,7 @@ import httpx
 WIKIDATA_SPARQL_URL = os.environ.get("WIKIDATA_SPARQL_URL", "https://query.wikidata.org/sparql")
 USER_AGENT = "html-notes/1.0 (checklist grounding)"
 
-# (year, genre, kind, limit) -> (fetched_at, items); a broad year-only
+# (url, year, genre, kind, limit) -> (fetched_at, items); a broad year-only
 # query takes ~9s on Wikidata, so repeats inside the TTL are free.
 _FETCH_CACHE: dict[tuple, tuple[float, list[dict]]] = {}
 _CACHE_TTL = 600.0
