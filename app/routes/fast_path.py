@@ -18,7 +18,8 @@ _LIST_NOUN_RE = re.compile(
 _PLAY_VERB_RE = re.compile(r'\b(play|watch|show|pull up|put on|find)\b')
 # "make a movies list" names a list through the verb, not a list kind.
 _CREATE_LIST_RE = re.compile(
-    r'\b(make|create|write|start|give me|new)\b[^.]*\blists?\b')
+    r'\b(make|create|write|start|give me|new|need|add|build|draft|put together|'
+    r'generate|want)\b[^.]*\blists?\b')
 
 
 def list_overrides_video(text_clean):
@@ -36,15 +37,19 @@ def list_overrides_video(text_clean):
     without_movies = re.sub(r'\bmovies?\b', ' ', text_clean)
     if main.EXPLICIT_VIDEO_RE.search(without_movies):
         return False
+    # An explicit list shape wins outright, even when it carries a play verb:
+    # "make a list of movies to watch" and "add the truman show to my movies
+    # list" are lists, not video asks.
+    if (main.LIST_EDIT_RE.search(text_clean)
+            or main.LIST_ITEM_REMOVE_RE.search(text_clean)
+            or _CREATE_LIST_RE.search(text_clean)):
+        return True
     # "make a watch list" is a list, not the verb "watch": strip the list noun
     # before looking for a play verb.
     if _PLAY_VERB_RE.search(_LIST_NOUN_RE.sub(' ', text_clean)):
         return False
     return bool(main.LIST_NAMED_RE.search(text_clean)
-                or main.LIST_EDIT_RE.search(text_clean)
-                or main.LIST_RESTORE_RE.search(text_clean)
-                or main.LIST_ITEM_REMOVE_RE.search(text_clean)
-                or _CREATE_LIST_RE.search(text_clean))
+                or main.LIST_RESTORE_RE.search(text_clean))
 
 
 async def resolve_fast_path_config(widget_type, base_config, config_builder):

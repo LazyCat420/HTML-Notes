@@ -3,7 +3,8 @@
 Measured live on 2026-12-01: "list of jackie chan movies worth watching" hit the
 deterministic list lane and committed a blank checklist. Three causes:
   * VIDEO_ASK_RE lacked plural "movies", so the ask never read as a video ask;
-  * LIST_INTENT_RE's bare `\\blists?\\b` matched any "list of X";
+  * the list lane was reachable for a media ask, because nothing kept a bare
+    "list of X movies" out of it;
   * build_list_config failed open to {"title": "Checklist", "items": []} when
     fast_llm_json could not reach a model.
 
@@ -73,9 +74,9 @@ def test_video_ask_ignores_plain_clock():
 
 # ── LIST_INTENT_RE: no bare "list of X" ─────────────────────────────────────
 
-def test_bare_list_of_movies_is_not_a_list_lane_ask():
-    # LIST_INTENT_RE accepts the generic "list of X" for non-media asks; the
-    # media case is kept out by the lane gate and by the override, not the regex.
+def test_override_does_not_fire_for_a_bare_list_of_movies():
+    # LIST_INTENT_RE accepts the generic "list of X"; the override does not, so a
+    # media "list of X movies" ask stays in the video lane.
     from app.routes.fast_path import list_overrides_video
     assert not list_overrides_video("list of jackie chan movies worth watching")
 
@@ -94,6 +95,11 @@ def test_bare_list_of_movies_is_not_a_list_lane_ask():
     "start a new list",
     "christmas list",
     "list of baby names",
+    "i need a list for my camping trip",
+    "add a list",
+    "build me a list for costco",
+    "camping list",
+    "draft a list for the party",
 ])
 def test_real_list_asks_still_match(text):
     assert m.LIST_INTENT_RE.search(text), text
@@ -176,6 +182,7 @@ def test_movies_list_ask_goes_to_video_lane(patch_server):
     debug = _events(res.text, "debug")
     assert any(d.get("widget_type") == "youtube_player" for d in debug), res.text
     components = _events(res.text, "component")
+    assert components, res.text
     assert not any("checklistWidget" in (c.get("content") or "")
                    or 'data-widget-type="checklist"' in (c.get("content") or "")
                    for c in components), res.text
@@ -203,6 +210,7 @@ def test_movies_list_ask_with_no_hits_never_commits_checklist(patch_server):
     # An empty search may fall through to the router and render an "answer"
     # card, but it must never become a blank checklist.
     components = _events(res.text, "component")
+    assert components, res.text
     assert not any("checklistWidget" in (c.get("content") or "")
                    or 'data-widget-type="checklist"' in (c.get("content") or "")
                    for c in components), res.text
@@ -240,6 +248,9 @@ def test_watchlist_of_movies_is_a_checklist(patch_server):
     ("add a youtube video of cats to my dashboard", False),
     ("list of jackie chan movies worth watching", False),
     ("watch a jackie chan movie", False),
+    ("make a list of movies to watch", True),
+    ("add the truman show to my movies list", True),
+    ("add child's play to my movies list", True),
     ("remove alien from my movies list", True),
     ("cross the marvel movies off my watchlist", True),
 ])
@@ -310,6 +321,9 @@ def test_add_to_movies_list_with_no_checklist_creates_a_list(patch_server):
                for d in _events(res.text, "debug")), res.text
     assert not any(d.get("widget_type") == "youtube_player"
                    for d in _events(res.text, "debug")), res.text
+    assert any('data-widget-type="checklist"' in (c.get("content") or "")
+               and "Rush Hour" in (c.get("content") or "")
+               for c in _events(res.text, "component")), res.text
 
 
 def test_item_removal_on_a_movies_list_edits_in_place(patch_server):
@@ -336,4 +350,6 @@ def test_item_removal_on_a_movies_list_edits_in_place(patch_server):
         "provider": "vllm", "model": "nemotron35", "current_canvas": canvas})
     assert any(d.get("widget_type") == "checklist"
                for d in _events(second.text, "debug")), second.text
-    assert "Alien" not in (next((c.get("content") for c in _events(second.text, "component")), "") or "")
+    content = next((c.get("content") for c in _events(second.text, "component")), None)
+    assert content and 'data-widget-type="checklist"' in content, second.text
+    assert "Rush Hour" in content and "Alien" not in content, second.text
