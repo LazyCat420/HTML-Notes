@@ -225,13 +225,14 @@ async def fetch_list(constraints: ListConstraints, limit: int = 12, transport=No
         return []
     # Broad asks ("top movies of 2026", no genre) make Wikidata scan every film
     # of that year and can take ~9s; a 10-minute cache keeps repeat asks fast.
-    cache_key = (constraints.year, constraints.genre, constraints.kind, limit)
+    cache_key = (WIKIDATA_SPARQL_URL, constraints.year, constraints.genre,
+                 constraints.kind, limit)
     cached = _FETCH_CACHE.get(cache_key)
-    if cached and time.time() - cached[0] < _CACHE_TTL:
+    if transport is None and cached and time.time() - cached[0] < _CACHE_TTL:
         return list(cached[1])
     doc = await _sparql_post(_sparql_fetch_query(constraints, limit), transport)
     items = _parse_fetch_bindings(_bindings(doc), limit)
-    if items:
+    if items and transport is None:
         _FETCH_CACHE[cache_key] = (time.time(), list(items))
     return items
 
@@ -253,16 +254,13 @@ def _bindings(doc: dict) -> list[dict]:
     return [row for row in bindings if isinstance(row, dict)]
 
 
-async def verify_items(items: list[str], constraints: ListConstraints, transport=None) -> tuple[list[str], list[str]]:
-    names = [n for n in items if n]
-    if not names:
-        return [], []
+def _sparql_verify_query(names: list[str], constraints: ListConstraints) -> str:
     type_qid = TV_QID if constraints.kind == "tv" else FILM_QID
     genre_clause = _genre_clause(constraints, indent="  ")
     if genre_clause:
         genre_clause += "\n"
     values = " ".join(f'"{_escape_value(n)}"@en' for n in names)
-    query = (
+    return (
         "SELECT ?name ?item (MIN(?date) AS ?first) WHERE {\n"
         f"  VALUES ?name {{ {values} }}\n"
         "  ?item rdfs:label ?name .\n"
@@ -272,17 +270,27 @@ async def verify_items(items: list[str], constraints: ListConstraints, transport
         "}\n"
         "GROUP BY ?name ?item"
     )
-    doc = await _sparql_post(query, transport, timeout=8.0)
 
-    bindings = _bindings(doc)
+
+def _parse_verify_bindings(bindings: list[dict], year: int) -> set[str]:
     matched: set[str] = set()
     for row in bindings:
         name = (row.get("name") or {}).get("value", "")
         first = (row.get("first") or {}).get("value", "")
         if not name or len(first) < 4 or not first[:4].isdigit():
             continue
-        if int(first[:4]) == constraints.year:
+        if int(first[:4]) == year:
             matched.add(name)
+    return matched
+
+
+async def verify_items(items: list[str], constraints: ListConstraints, transport=None) -> tuple[list[str], list[str]]:
+    names = [n for n in items if n]
+    if not names:
+        return [], []
+    doc = await _sparql_post(_sparql_verify_query(names, constraints),
+                             transport, timeout=8.0)
+    matched = _parse_verify_bindings(_bindings(doc), constraints.year)
 
     kept = []
     seen = set()

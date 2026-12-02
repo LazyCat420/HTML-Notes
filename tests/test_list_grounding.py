@@ -24,9 +24,9 @@ def _clear_fetch_cache():
     """fetch_list memoizes real results for 10 minutes; tests must not inherit
     a cached list from a previous test (that would skip the transport handler)."""
     from app import list_grounding
-    list_grounding._FETCH_CACHE.clear()
+    lg._FETCH_CACHE.clear()
     yield
-    list_grounding._FETCH_CACHE.clear()
+    lg._FETCH_CACHE.clear()
 
 
 def _sparql_response(bindings):
@@ -240,6 +240,48 @@ def test_tv_date_uses_start_time_property():
     film = lg.ListConstraints(year=2025, kind="film")
     assert "wdt:P580" not in lg._sparql_fetch_query(film, limit=10)
     assert "wdt:P580" not in lg._date_pattern(film)
+
+
+def test_custom_transport_bypasses_the_fetch_cache():
+    """A mocked transport must always run: a cache hit would hide the request."""
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        return _sparql_response([
+            {"item": _uri("http://www.wikidata.org/entity/Q1"),
+             "itemLabel": _literal("Cached Film"), "first": _literal("2026-01-01T00:00:00Z"),
+             "sl": _literal("5")},
+        ])
+
+    c = ListConstraints(year=2026, kind="film")
+    for _ in range(2):
+        _run(fetch_list(c, transport=httpx.MockTransport(handler)))
+    assert len(calls) == 2
+    assert not lg._FETCH_CACHE
+
+
+def test_cache_key_includes_the_endpoint(monkeypatch):
+    """A cached list from one endpoint must not be served after the URL changes."""
+    calls = []
+
+    async def fake_post(query, transport=None, timeout=None):
+        calls.append(1)
+        return {"results": {"bindings": [
+            {"item": _uri("http://www.wikidata.org/entity/Q1"),
+             "itemLabel": _literal("Film"), "first": _literal("2026-01-01T00:00:00Z"),
+             "sl": _literal("5")},
+        ]}}
+
+    monkeypatch.setattr(lg, "_sparql_post", fake_post)
+    monkeypatch.setattr(lg, "WIKIDATA_SPARQL_URL", "https://a.example/sparql")
+    c = ListConstraints(year=2026, kind="film")
+    _run(fetch_list(c))
+    _run(fetch_list(c))  # cached
+    assert len(calls) == 1
+    monkeypatch.setattr(lg, "WIKIDATA_SPARQL_URL", "https://b.example/sparql")
+    _run(fetch_list(c))  # different endpoint -> miss
+    assert len(calls) == 2
 
 
 def test_extract_tv_show_compounds_not_factual():

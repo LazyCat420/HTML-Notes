@@ -123,8 +123,14 @@ async def _build_factual_list(message: str, c: ListConstraints) -> dict:
     if grounded:
         # Never trust the row blindly: keep only items whose recorded release
         # year is the requested year (a re-release can otherwise slip through).
-        shipped = [g["text"] for g in grounded
-                   if g.get("year") == c.year][:14]
+        shipped = []
+        seen = set()
+        for g in grounded:
+            key = g["text"].strip().casefold()
+            if g.get("year") == c.year and key not in seen:
+                seen.add(key)
+                shipped.append(g["text"])
+        shipped = shipped[:14]
         if shipped:
             result = {
                 "title": _factual_title(c, len(shipped)),
