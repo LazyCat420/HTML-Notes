@@ -1,0 +1,205 @@
+"""Tests for Wikidata grounding of constrained checklist asks (no network)."""
+import asyncio
+import json
+from urllib.parse import parse_qs
+
+import httpx
+import pytest
+
+from app.list_grounding import (
+    FILM_QID,
+    GENRE_QIDS,
+    TV_QID,
+    GroundingUnavailable,
+    ListConstraints,
+    extract_list_constraints,
+    fetch_list,
+    verify_items,
+)
+
+
+def _sparql_response(bindings):
+    return httpx.Response(
+        200,
+        json={"results": {"bindings": bindings}},
+        headers={"content-type": "application/sparql-results+json"},
+    )
+
+
+def _uri(value):
+    return {"type": "uri", "value": value}
+
+
+def _literal(value):
+    return {"type": "literal", "value": value}
+
+
+def _query_from_request(request):
+    body = parse_qs(request.content.decode())
+    return body["query"][0]
+
+
+def _run(coro):
+    return asyncio.run(coro)
+
+
+# --- extraction ---------------------------------------------------------
+
+def test_extract_action_movies_2026():
+    c = extract_list_constraints("top action movies of 2026 give me a list")
+    assert c.year == 2026
+    assert c.genre == "action"
+    assert c.kind == "film"
+    assert c.factual is True
+
+
+def test_extract_count_horror_2025():
+    c = extract_list_constraints("top 10 horror movies of 2025")
+    assert c.count == 10
+    assert c.genre == "horror"
+    assert c.year == 2025
+    assert c.factual is True
+
+
+def test_extract_movies_2026_without_genre():
+    c = extract_list_constraints("give me a list of the top movies of 2026")
+    assert c.year == 2026
+    assert c.genre is None
+    assert c.kind == "film"
+    assert c.factual is True
+
+
+def test_extract_grocery_list_not_factual():
+    c = extract_list_constraints("give me a grocery list for tacos")
+    assert c.factual is False
+
+
+def test_extract_linux_listing_not_factual():
+    c = extract_list_constraints("how to list files in linux")
+    assert c.factual is False
+
+
+# --- fetch_list ---------------------------------------------------------
+
+def test_fetch_list_parses_bindings_and_drops_unlabeled():
+    seen = {}
+
+    def handler(request):
+        seen["query"] = _query_from_request(request)
+        return _sparql_response([
+            {
+                "item": _uri("http://www.wikidata.org/entity/Q1234567"),
+                "itemLabel": _literal("Spider-Man: Brand New Day"),
+                "first": _literal("2026-07-29T00:00:00Z"),
+                "sl": _literal("56"),
+            },
+            {
+                "item": _uri("http://www.wikidata.org/entity/Q131547207"),
+                "itemLabel": _literal("Q131547207"),
+                "first": _literal("2026-01-01T00:00:00Z"),
+                "sl": _literal("3"),
+            },
+        ])
+
+    constraints = ListConstraints(year=2026, genre="action", kind="film")
+    items = _run(fetch_list(constraints, transport=httpx.MockTransport(handler)))
+    assert items == [{
+        "text": "Spider-Man: Brand New Day",
+        "year": 2026,
+        "qid": "Q1234567",
+        "sitelinks": 56,
+    }]
+    assert GENRE_QIDS["action"] in seen["query"]
+    assert "2026" in seen["query"]
+    assert FILM_QID in seen["query"]
+
+
+def test_fetch_list_kind_none_uses_film_qid():
+    seen = {}
+
+    def handler(request):
+        seen["query"] = _query_from_request(request)
+        return _sparql_response([])
+
+    _run(fetch_list(ListConstraints(year=2026, genre="action", kind=None), transport=httpx.MockTransport(handler)))
+    assert FILM_QID in seen["query"]
+    assert TV_QID not in seen["query"]
+
+
+def test_fetch_list_kind_tv_uses_tv_qid():
+    seen = {}
+
+    def handler(request):
+        seen["query"] = _query_from_request(request)
+        return _sparql_response([])
+
+    _run(fetch_list(ListConstraints(year=2026, kind="tv"), transport=httpx.MockTransport(handler)))
+    assert TV_QID in seen["query"]
+    assert FILM_QID not in seen["query"]
+
+
+# --- verify_items -------------------------------------------------------
+
+def test_verify_items_keeps_matching_year_only():
+    def handler(request):
+        return _sparql_response([
+            {
+                "name": _literal("Midnight Run"),
+                "item": _uri("http://www.wikidata.org/entity/Q111"),
+                "first": _literal("1988-07-20T00:00:00Z"),
+            },
+            {
+                "name": _literal("Spider-Man: Brand New Day"),
+                "item": _uri("http://www.wikidata.org/entity/Q222"),
+                "first": _literal("2026-07-29T00:00:00Z"),
+            },
+        ])
+
+    constraints = ListConstraints(year=2026, kind="film")
+    kept, dropped = _run(verify_items(
+        ["Midnight Run", "Spider-Man: Brand New Day", "Totally Unknown Film"],
+        constraints,
+        transport=httpx.MockTransport(handler),
+    ))
+    assert kept == ["Spider-Man: Brand New Day"]
+    assert dropped == ["Midnight Run", "Totally Unknown Film"]
+
+
+# --- failures -----------------------------------------------------------
+
+def _raising_handler(request):
+    raise httpx.ConnectError("connection refused")
+
+
+def test_fetch_list_raises_on_connect_error():
+    constraints = ListConstraints(year=2026, genre="action", kind="film")
+    with pytest.raises(GroundingUnavailable):
+        _run(fetch_list(constraints, transport=httpx.MockTransport(_raising_handler)))
+
+
+def test_verify_items_raises_on_connect_error():
+    constraints = ListConstraints(year=2026, kind="film")
+    with pytest.raises(GroundingUnavailable):
+        _run(verify_items(
+            ["Spider-Man: Brand New Day"],
+            constraints,
+            transport=httpx.MockTransport(_raising_handler),
+        ))
+
+
+# --- non-factual short circuit -----------------------------------------
+
+def test_fetch_list_non_factual_makes_no_request():
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return _sparql_response([])
+
+    items = _run(fetch_list(ListConstraints(year=None), transport=httpx.MockTransport(handler)))
+    assert items == []
+    assert calls == []
+
+    items = _run(fetch_list(ListConstraints(year=2026), transport=httpx.MockTransport(handler)))
+    assert items == []
+    assert calls == []

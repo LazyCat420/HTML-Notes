@@ -1,0 +1,196 @@
+"""Wikidata grounding for checklist asks carrying a factual constraint.
+
+Keyless SPARQL (no API key). Films and TV series only for now.
+"""
+import os
+import re
+from dataclasses import dataclass
+
+import httpx
+
+WIKIDATA_SPARQL_URL = os.environ.get("WIKIDATA_SPARQL_URL", "https://query.wikidata.org/sparql")
+USER_AGENT = "html-notes/1.0 (checklist grounding)"
+
+GENRE_QIDS = {
+    "action": "Q188473", "horror": "Q200092", "comedy": "Q157443",
+    "drama": "Q130232", "sci-fi": "Q471839", "science fiction": "Q471839",
+    "thriller": "Q2484376", "romance": "Q1054574",
+    "animated": "Q202866", "animation": "Q202866", "documentary": "Q93204",
+}
+FILM_QID = "Q11424"
+TV_QID = "Q5398426"
+
+
+class GroundingUnavailable(RuntimeError):
+    """Raised when Wikidata cannot answer (network error or non-200)."""
+
+
+@dataclass(frozen=True)
+class ListConstraints:
+    year: int | None = None
+    genre: str | None = None
+    kind: str | None = None  # "film" | "tv"
+    count: int | None = None
+
+    @property
+    def factual(self) -> bool:
+        return self.year is not None and (self.genre is not None or self.kind is not None)
+
+
+_YEAR_RE = re.compile(r"\b(19\d{2}|20\d{2})\b")
+_COUNT_RE = re.compile(r"\b(?:top|best)\s+(\d{1,2})\b")
+_COUNT_RE_ALT = re.compile(r"\b(\d{1,2})\s+(?:best|top)\b")
+_FILM_RE = re.compile(r"\b(movies?|films?)\b", re.IGNORECASE)
+_TV_RE = re.compile(r"\b(tv|series|shows?)\b", re.IGNORECASE)
+
+
+def _genre_pattern(key: str) -> re.Pattern[str]:
+    return re.compile(rf"\b{re.escape(key)}\b", re.IGNORECASE)
+
+
+def extract_list_constraints(message: str) -> ListConstraints:
+    text = message or ""
+
+    year = None
+    m = _YEAR_RE.search(text)
+    if m:
+        year = int(m.group(1))
+
+    count = None
+    m = _COUNT_RE.search(text)
+    if m:
+        count = int(m.group(1))
+    else:
+        m = _COUNT_RE_ALT.search(text)
+        if m:
+            count = int(m.group(1))
+
+    kind = None
+    if _FILM_RE.search(text):
+        kind = "film"
+    elif _TV_RE.search(text):
+        kind = "tv"
+
+    genre = None
+    for key in GENRE_QIDS:
+        if _genre_pattern(key).search(text):
+            genre = key
+            break
+
+    return ListConstraints(year=year, genre=genre, kind=kind, count=count)
+
+
+def _sparql_fetch_query(constraints: ListConstraints, limit: int) -> str:
+    type_qid = TV_QID if constraints.kind == "tv" else FILM_QID
+    genre_clause = ""
+    if constraints.genre and constraints.genre in GENRE_QIDS:
+        genre_clause = f"?item wdt:P136 wd:{GENRE_QIDS[constraints.genre]} ."
+    return (
+        "SELECT ?item ?itemLabel (MIN(?date) AS ?first) ?sl WHERE {{\n"
+        f"  ?item wdt:P31 wd:{type_qid} .\n"
+        "  ?item wdt:P577 ?date .\n"
+        "  ?item wikibase:sitelinks ?sl .\n"
+        f"  FILTER(YEAR(?date) = {constraints.year})\n"
+        f"  FILTER NOT EXISTS {{ ?item wdt:P577 ?d2 . FILTER(YEAR(?d2) < {constraints.year}) }}\n"
+        f"  {genre_clause}\n"
+        '  SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }\n'
+        "}\n"
+        "GROUP BY ?item ?itemLabel ?sl\n"
+        "ORDER BY DESC(?sl)\n"
+        f"LIMIT {limit}"
+    )
+
+
+async def fetch_list(constraints: ListConstraints, limit: int = 12, transport=None) -> list[dict]:
+    if not constraints.factual:
+        return []
+    query = _sparql_fetch_query(constraints, limit)
+    headers = {
+        "Accept": "application/sparql-results+json",
+        "User-Agent": USER_AGENT,
+    }
+    try:
+        async with httpx.AsyncClient(timeout=8.0, transport=transport) as client:
+            resp = await client.post(
+                WIKIDATA_SPARQL_URL,
+                data={"query": query, "format": "json"},
+                headers=headers,
+            )
+    except httpx.RequestError as exc:
+        raise GroundingUnavailable(str(exc)) from exc
+    if resp.status_code != 200:
+        raise GroundingUnavailable(f"wikidata {resp.status_code}")
+
+    bindings = resp.json().get("results", {}).get("bindings", [])
+    items: list[dict] = []
+    for row in bindings:
+        label = (row.get("itemLabel") or {}).get("value", "")
+        if not label or re.fullmatch(r"Q\d+", label):
+            continue
+        first = (row.get("first") or {}).get("value", "")
+        item_uri = (row.get("item") or {}).get("value", "")
+        sl = (row.get("sl") or {}).get("value", "0")
+        items.append({
+            "text": label,
+            "year": int(first[:4]),
+            "qid": item_uri.split("/")[-1],
+            "sitelinks": int(sl),
+        })
+        if len(items) >= limit:
+            break
+    return items
+
+
+def _escape_value(name: str) -> str:
+    return name.replace("\\", "\\\\").replace('"', '\\"')
+
+
+async def verify_items(items: list[str], constraints: ListConstraints, transport=None) -> tuple[list[str], list[str]]:
+    names = [n for n in items if n]
+    if not names:
+        return [], []
+    type_qid = TV_QID if constraints.kind == "tv" else FILM_QID
+    values = " ".join(f'"{_escape_value(n)}"@en' for n in names)
+    query = (
+        "SELECT ?name ?item (MIN(?date) AS ?first) WHERE {\n"
+        f"  VALUES ?name {{ {values} }}\n"
+        "  ?item rdfs:label ?name .\n"
+        f"  ?item wdt:P31 wd:{type_qid} .\n"
+        "  ?item wdt:P577 ?date .\n"
+        '  SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }\n'
+        "}\n"
+        "GROUP BY ?name ?item"
+    )
+    headers = {
+        "Accept": "application/sparql-results+json",
+        "User-Agent": USER_AGENT,
+    }
+    try:
+        async with httpx.AsyncClient(timeout=8.0, transport=transport) as client:
+            resp = await client.post(
+                WIKIDATA_SPARQL_URL,
+                data={"query": query, "format": "json"},
+                headers=headers,
+            )
+    except httpx.RequestError as exc:
+        raise GroundingUnavailable(str(exc)) from exc
+    if resp.status_code != 200:
+        raise GroundingUnavailable(f"wikidata {resp.status_code}")
+
+    bindings = resp.json().get("results", {}).get("bindings", [])
+    matched: set[str] = set()
+    for row in bindings:
+        name = (row.get("name") or {}).get("value", "")
+        first = (row.get("first") or {}).get("value", "")
+        if not name or len(first) < 4:
+            continue
+        try:
+            year = int(first[:4])
+        except ValueError:
+            continue
+        if year == constraints.year:
+            matched.add(name)
+
+    kept = [n for n in items if n in matched]
+    dropped = [n for n in items if n not in matched]
+    return kept, dropped
