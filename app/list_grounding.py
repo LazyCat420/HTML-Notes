@@ -86,7 +86,7 @@ def _sparql_fetch_query(constraints: ListConstraints, limit: int) -> str:
     if constraints.genre and constraints.genre in GENRE_QIDS:
         genre_clause = f"?item wdt:P136 wd:{GENRE_QIDS[constraints.genre]} ."
     return (
-        "SELECT ?item ?itemLabel (MIN(?date) AS ?first) ?sl WHERE {{\n"
+        "SELECT ?item ?itemLabel (MIN(?date) AS ?first) ?sl WHERE {\n"
         f"  ?item wdt:P31 wd:{type_qid} .\n"
         "  ?item wdt:P577 ?date .\n"
         "  ?item wikibase:sitelinks ?sl .\n"

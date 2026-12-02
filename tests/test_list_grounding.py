@@ -112,6 +112,9 @@ def test_fetch_list_parses_bindings_and_drops_unlabeled():
     assert GENRE_QIDS["action"] in seen["query"]
     assert "2026" in seen["query"]
     assert FILM_QID in seen["query"]
+    # A doubled brace made Wikidata answer 400 (caught live, not by this test
+    # until this line existed): the generated query must be well-formed SPARQL.
+    assert "WHERE {" in seen["query"] and "WHERE {{" not in seen["query"]
 
 
 def test_fetch_list_kind_none_uses_film_qid():
