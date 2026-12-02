@@ -3801,6 +3801,7 @@ document.addEventListener("DOMContentLoaded", () => {
             hideLogWhenIdle();
         } finally {
             turnTtsCounts.delete(turnTtsId);
+            turnSentenceBuffers.delete(turnTtsId);
             if (elements.liveCanvas) {
                 elements.liveCanvas.querySelectorAll('[data-provisional]')
                     .forEach(el => el.removeAttribute('data-provisional'));
@@ -4646,7 +4647,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     // ─── TTS & CHAT HISTORY UTILS ─────────────────────────────
-    let sentenceBuffer = "";
+    const turnSentenceBuffers = new Map();
     const ttsQueue = [];
     const MAX_TTS_SENTENCES_PER_TURN = 3;
     const turnTtsCounts = new Map();
@@ -4830,26 +4831,32 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     function handleIncomingChunk(textToken, turnId = "default") {
-        sentenceBuffer += textToken;
+        let buf = (turnSentenceBuffers.get(turnId) || "") + textToken;
         let match;
         const sentenceRegex = /[^.!?]+[.!?]+(?=\s|$)/g;
         
-        while ((match = sentenceRegex.exec(sentenceBuffer)) !== null) {
+        while ((match = sentenceRegex.exec(buf)) !== null) {
             const sentence = match[0].trim();
             if (sentence) {
                 enqueueTTS(sentence, turnId);
             }
-            sentenceBuffer = sentenceBuffer.substring(match.index + match[0].length);
+            buf = buf.substring(match.index + match[0].length);
             sentenceRegex.lastIndex = 0;
+        }
+        if (buf) {
+            if (turnSentenceBuffers.size > 32) turnSentenceBuffers.clear();
+            turnSentenceBuffers.set(turnId, buf);
+        } else {
+            turnSentenceBuffers.delete(turnId);
         }
     }
 
     function flushSentenceBuffer(turnId = "default") {
-        const remaining = sentenceBuffer.trim();
+        const remaining = (turnSentenceBuffers.get(turnId) || "").trim();
+        turnSentenceBuffers.delete(turnId);
         if (remaining) {
             enqueueTTS(remaining, turnId);
         }
-        sentenceBuffer = "";
     }
 
     function enqueueTTS(sentence, turnId = "default") {
@@ -4969,7 +4976,7 @@ document.addEventListener("DOMContentLoaded", () => {
             overlay.classList.remove("sentence-fade-out");
         }
         isProcessingQueue = false;
-        sentenceBuffer = "";
+        turnSentenceBuffers.clear();
         turnTtsCounts.clear();
     }
 

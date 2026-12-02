@@ -56,7 +56,7 @@ function buildTtsHarness({ isMuted = false, ttsOk = true, fetchOk = true } = {})
     revealNextWidget() {},
     revealAllPending() { revealedAll++; },
     hideSpeechOverlay() { overlay.style.display = 'none'; overlay.innerHTML = ''; },
-    sentenceBuffer: '',
+    turnSentenceBuffers: new Map(),
     ttsQueue: [],
     MAX_TTS_SENTENCES_PER_TURN: 3,
     turnTtsCounts: new Map(),
@@ -70,11 +70,22 @@ function buildTtsHarness({ isMuted = false, ttsOk = true, fetchOk = true } = {})
   };
   vm.createContext(ctx);
   vm.runInContext(
-    `${fnBlock}\nthis.api = { handleIncomingChunk, flushSentenceBuffer, enqueueTTS, clearSpeechQueue, playSentenceTTS, ttsQueue, turnTtsCounts };`,
+    `${fnBlock}\nthis.api = { handleIncomingChunk, flushSentenceBuffer, enqueueTTS, clearSpeechQueue, playSentenceTTS, ttsQueue, turnTtsCounts, turnSentenceBuffers };`,
     ctx
   );
   return { api: ctx.api, overlay, revealed, getRevealedAll: () => revealedAll, state: ctx.state };
 }
+
+test('concurrent turns keep isolated sentence buffers and flush only their own text', () => {
+  const h = buildTtsHarness({ isMuted: false, ttsOk: true, fetchOk: false });
+  h.api.handleIncomingChunk('Alpha starts here', 'turn-1');
+  h.api.handleIncomingChunk('Beta starts here', 'turn-2');
+  assert.equal(h.api.turnSentenceBuffers.get('turn-1'), 'Alpha starts here');
+  assert.equal(h.api.turnSentenceBuffers.get('turn-2'), 'Beta starts here');
+  h.api.flushSentenceBuffer('turn-1');
+  assert.equal(h.api.turnSentenceBuffers.has('turn-1'), false);
+  assert.equal(h.api.turnSentenceBuffers.get('turn-2'), 'Beta starts here');
+});
 
 test('muted or offline TTS skips speech queue completely and reveals widgets immediately', () => {
   const muted = buildTtsHarness({ isMuted: true, ttsOk: true });

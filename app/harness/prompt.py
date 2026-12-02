@@ -37,8 +37,8 @@ def build_system_prompt(ctx: "HarnessTurnContext", *, history_summary: str = "")
             "grounded strictly in the tool results. NEVER answer an informational question with ONLY an `image` widget, and NEVER route movie lists to YouTube unless asked to watch a video.\n"
             "   - Keep your final chat reply to 1-2 short spoken sentences (MAX 30 words) summarizing the takeaway — chat text is read aloud by TTS, "
             "so NEVER repeat the full card or write long essays in chat. Always give a real grounded summary (never empty or a bare title echo).\n"
-            "4. STOP FAST: Follow `1 research step -> 1 canvas_upsert_widget call -> 1 short chat reply`. "
-            "Do NOT keep searching or stacking extra widgets after placing your card.\n"
+            "4. STOP FAST: Follow `1 research step -> 1 canvas_upsert_widget call (or up to 2 ONLY if the user explicitly asked for two distinct items) -> 1 short chat reply`. "
+            "Do NOT keep re-searching or stacking extra cards once the ask is covered.\n"
             "5. FOLLOW-UPS & SAFETY: For refinements to an existing widget, pass its `widget_id` to `canvas_upsert_widget` to update IN PLACE. "
             "For destructive container actions returning `confirmation_required: true`, briefly tell the user to click Run."
         ),

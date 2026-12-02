@@ -652,7 +652,7 @@ async def test_loop_allows_two_widgets_then_stops_offering_tools():
     ctx = HarnessTurnContext(session_id=sid, user_message="show card one and card two")
     _ = [f async for f in harness.run_turn(ctx)]
     assert len(ctx.committed_widgets) == 2
-    assert calls_seen[1]["has_tools"] is True
+    assert calls_seen[1]["has_tools"] is True and calls_seen[1]["max_tokens"] == 1536
     assert calls_seen[2]["has_tools"] is False and calls_seen[2]["max_tokens"] == 180
 
 

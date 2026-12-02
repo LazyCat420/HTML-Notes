@@ -83,12 +83,9 @@ def _is_nemotron_target(ctx: HarnessTurnContext) -> bool:
 
 
 def _iteration_llm_params(ctx: HarnessTurnContext, iter_tools: Optional[List[Dict[str, Any]]]) -> Tuple[int, bool]:
-    """Choose `(max_tokens, thinking)` for this pass: brief post-widget chat, hybrid thinking on nemotron."""
+    """Choose `(max_tokens, thinking)` for this pass: brief final chat, full budget while tools are offered."""
     if iter_tools is None:
         return (180 if ctx.committed_widgets else 600), False
-    # After a widget is committed, keep any follow-up reply/card bounded rather than essay-length.
-    if ctx.canvas_mutated and ctx.committed_widgets:
-        return 512, False
     # Hybrid Nemotron mode: fast thinking=False for tool selection (1-2s),
     # thinking=True ONLY when synthesizing a canvas widget card from fetched evidence.
     if _is_nemotron_target(ctx) and ctx.has_information_evidence() and not ctx.canvas_mutated:

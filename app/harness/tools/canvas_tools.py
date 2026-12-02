@@ -104,7 +104,7 @@ async def _canvas_upsert_widget(args: CanvasUpsertWidgetArgs, ctx: HarnessTurnCo
         "widget_id": rid,
         "widget_type": wtype,
         "title": str(cfg.get("title") or ""),
-        "note": "Widget is live on the canvas. End now with 1-2 short spoken sentences (<=25 words) summarizing the key takeaway; do not repeat the card.",
+        "note": "Widget is live on the canvas. If no second widget was explicitly requested, end now with 1-2 short spoken sentences (<=25 words) summarizing the takeaway; do not repeat the card.",
     }
 
 
