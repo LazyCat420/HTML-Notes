@@ -64,12 +64,16 @@ def _summarize_history_for_system(raw_history: List[Dict[str, Any]], user_messag
     return "\n".join(lines)
 
 
-def _build_initial_messages(ctx: HarnessTurnContext, history: Optional[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
+_RESEARCH_LOOP_TOOLS = frozenset({"web_search", "get_news", "read_web_page"})
+
+
+def _build_initial_messages(ctx: HarnessTurnContext, history: Optional[List[Dict[str, Any]]]) -> Tuple[List[Dict[str, Any]], str]:
     history_summary = _summarize_history_for_system(history or [], ctx.user_message)
-    return [
+    msgs = [
         {"role": "system", "content": build_system_prompt(ctx, history_summary=history_summary)},
         {"role": "user", "content": ctx.user_message},
     ]
+    return msgs, history_summary
 
 
 def _is_nemotron_target(ctx: HarnessTurnContext) -> bool:
@@ -82,6 +86,9 @@ def _iteration_llm_params(ctx: HarnessTurnContext, iter_tools: Optional[List[Dic
     """Choose `(max_tokens, thinking)` for this pass: brief post-widget chat, hybrid thinking on nemotron."""
     if iter_tools is None:
         return (180 if ctx.committed_widgets else 600), False
+    # After a widget is committed, keep any follow-up reply/card bounded rather than essay-length.
+    if ctx.canvas_mutated and ctx.committed_widgets:
+        return 512, False
     # Hybrid Nemotron mode: fast thinking=False for tool selection (1-2s),
     # thinking=True ONLY when synthesizing a canvas widget card from fetched evidence.
     if _is_nemotron_target(ctx) and ctx.has_information_evidence() and not ctx.canvas_mutated:
@@ -259,12 +266,16 @@ class AgentHarness:
     ) -> Optional[List[Dict[str, Any]]]:
         if iteration >= (ctx.max_iterations - 1):
             return None
-        # Stop-fast once a canvas widget is cleanly committed on this turn so we never loop endlessly.
-        if ctx.canvas_mutated and ctx.committed_widgets:
-            last_err = bool(ctx.tool_history and ctx.tool_history[-1].is_error)
-            if not last_err:
-                return None
-        return openai_tools
+        if not (ctx.canvas_mutated and ctx.committed_widgets):
+            return openai_tools
+        if ctx.tool_history and ctx.tool_history[-1].is_error:
+            return openai_tools
+        # Cap multi-widget turns at 2 committed widgets; after the first widget, drop
+        # open-ended web-research tools so single-card turns finish fast while 2-card asks still work.
+        if len(ctx.committed_widgets) >= 2:
+            return None
+        filtered = [t for t in openai_tools if t.get("function", {}).get("name") not in _RESEARCH_LOOP_TOOLS]
+        return filtered or None
 
     async def run_turn(
         self,
@@ -284,8 +295,8 @@ class AgentHarness:
         yield _sse({"type": "status", "message": "thinking…", "phase": "routing"})
 
         await self.hooks.pre_turn(ctx)
-        messages = _build_initial_messages(ctx, history)
-        openai_tools = select_openai_tools(self.registry, ctx)
+        messages, history_summary = _build_initial_messages(ctx, history)
+        openai_tools = select_openai_tools(self.registry, ctx, history_summary=history_summary)
         final_text = ""
         final_streamed_live = False
 

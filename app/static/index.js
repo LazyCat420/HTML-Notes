@@ -3428,10 +3428,11 @@ document.addEventListener("DOMContentLoaded", () => {
     async function runChatTurn(text, controller, turnOpts) {
         turnOpts = turnOpts || {};
         const turnStartedAt = Date.now();
+        const turnTtsId = generateUUID();
         let sawDoneEvent = false;
         let sawErrorEvent = false;
-        // Always clear stale speech/overlay backlog when the user sends a new prompt
-        // so previous spoken sentences never hold the new turn hostage.
+        // Clear stale speech/overlay backlog on new user submission so old audio
+        // never keeps the user hostage behind a newly submitted prompt.
         clearSpeechQueue();
 
         // Leave provider empty unless the user/dropdown picked an entry so the
@@ -3632,7 +3633,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     // Deliberately does NOT repaint the canvas: this
                     // turn's snapshot may already be older than what a
                     // sibling turn committed. Only `component` paints.
-                    handleIncomingChunk(token);
+                    handleIncomingChunk(token, turnTtsId);
                     liveBubble.append(fullText);
                 } else if (data.type === "status") {
                     HN.log("status", data.message);
@@ -3667,7 +3668,8 @@ document.addEventListener("DOMContentLoaded", () => {
                     addLogStep("Finished generation.", "✨");
                     statusBar.finish("done");
                     envelope.finish("done");
-                    flushSentenceBuffer();
+                    flushSentenceBuffer(turnTtsId);
+                    turnTtsCounts.delete(turnTtsId);
                     // Finalize the bubble already on screen; only append a fresh
                     // one when nothing ever streamed (so an empty turn still
                     // records its "canvas updated" marker, as it always did).
@@ -3798,6 +3800,7 @@ document.addEventListener("DOMContentLoaded", () => {
             }
             hideLogWhenIdle();
         } finally {
+            turnTtsCounts.delete(turnTtsId);
             if (elements.liveCanvas) {
                 elements.liveCanvas.querySelectorAll('[data-provisional]')
                     .forEach(el => el.removeAttribute('data-provisional'));
@@ -4646,7 +4649,7 @@ document.addEventListener("DOMContentLoaded", () => {
     let sentenceBuffer = "";
     const ttsQueue = [];
     const MAX_TTS_SENTENCES_PER_TURN = 3;
-    let turnTtsCount = 0;
+    const turnTtsCounts = new Map();
     let isProcessingQueue = false;
     let currentAudio = null;
     const ttsAudioCache = new Map();
@@ -4826,7 +4829,7 @@ document.addEventListener("DOMContentLoaded", () => {
         return htmlText || `<div class="chat-message-empty text-white/30 text-xs italic">No text response</div>`;
     }
 
-    function handleIncomingChunk(textToken) {
+    function handleIncomingChunk(textToken, turnId = "default") {
         sentenceBuffer += textToken;
         let match;
         const sentenceRegex = /[^.!?]+[.!?]+(?=\s|$)/g;
@@ -4834,22 +4837,22 @@ document.addEventListener("DOMContentLoaded", () => {
         while ((match = sentenceRegex.exec(sentenceBuffer)) !== null) {
             const sentence = match[0].trim();
             if (sentence) {
-                enqueueTTS(sentence);
+                enqueueTTS(sentence, turnId);
             }
             sentenceBuffer = sentenceBuffer.substring(match.index + match[0].length);
             sentenceRegex.lastIndex = 0;
         }
     }
 
-    function flushSentenceBuffer() {
+    function flushSentenceBuffer(turnId = "default") {
         const remaining = sentenceBuffer.trim();
         if (remaining) {
-            enqueueTTS(remaining);
+            enqueueTTS(remaining, turnId);
         }
         sentenceBuffer = "";
     }
 
-    function enqueueTTS(sentence) {
+    function enqueueTTS(sentence, turnId = "default") {
         const cleanText = cleanTextForTTS(sentence);
         if (!cleanText) return;
         // Claim the pending association: this sentence owns it, and later
@@ -4865,13 +4868,15 @@ document.addEventListener("DOMContentLoaded", () => {
             return;
         }
 
+        const spokenCount = turnTtsCounts.get(turnId) || 0;
         // Never queue silent/hostage speech overlays when muted, TTS is offline,
-        // or the turn already spoke its concise summary cap. Reveal any held widget right away.
-        if (state.isMuted || !ttsAvailable() || turnTtsCount >= MAX_TTS_SENTENCES_PER_TURN) {
+        // or this turn already spoke its concise summary cap. Reveal any held widget right away.
+        if (state.isMuted || !ttsAvailable() || spokenCount >= MAX_TTS_SENTENCES_PER_TURN) {
             if (widgetId) revealWidget(widgetId); else revealAllPending();
             return;
         }
-        turnTtsCount++;
+        if (turnTtsCounts.size > 32) turnTtsCounts.clear();
+        turnTtsCounts.set(turnId, spokenCount + 1);
 
         if (ttsAudioCache.has(cleanText)) {
             const cached = ttsAudioCache.get(cleanText);
@@ -4965,7 +4970,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
         isProcessingQueue = false;
         sentenceBuffer = "";
-        turnTtsCount = 0;
+        turnTtsCounts.clear();
     }
 
     // The model's PROCESS commentary, which must never be read aloud. Observed

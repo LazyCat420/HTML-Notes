@@ -501,15 +501,15 @@ def test_history_folded_into_system_summary_without_toolless_assistant_turns():
         {"role": "assistant", "content": "SPY flat. [Canvas updated: data_card 'Market'] <!--CANVAS_HTML_START--><div>raw</div><!--CANVAS_HTML_END-->"},
         {"role": "user", "content": "what is the movie Werwulf about?"},
     ]
-    msgs = _build_initial_messages(ctx, history)
+    msgs, summary = _build_initial_messages(ctx, history)
     assert [m["role"] for m in msgs] == ["system", "user"]
     assert "PRIOR SESSION SUMMARY" in msgs[0]["content"]
-    assert "SPY flat." in msgs[0]["content"]
+    assert "SPY flat." in summary
     assert "[Canvas updated" not in msgs[0]["content"]
     assert "CANVAS_HTML_START" not in msgs[0]["content"]
 
 
-def test_tool_scope_trims_menu_and_adds_domain_tools():
+def test_tool_scope_trims_menu_and_adds_domain_and_followup_tools():
     from app.harness.hooks import HarnessTurnContext
     from app.harness.tool_scope import select_openai_tools
     from app.harness.tools import register_all_tools
@@ -525,6 +525,19 @@ def test_tool_scope_trims_menu_and_adds_domain_tools():
 
     music_tools = {t["function"]["name"] for t in select_openai_tools(reg, HarnessTurnContext(session_id="s", user_message="play my favorites"))}
     assert "music_play" in music_tools and "music_search" in music_tools
+
+    # App open regex handles 'open wallgarden' and follow-ups inherit prior history domain
+    app_tools = {t["function"]["name"] for t in select_openai_tools(reg, HarnessTurnContext(session_id="s", user_message="open wallgarden"))}
+    assert "apps_open" in app_tools
+    followup_tools = {
+        t["function"]["name"]
+        for t in select_openai_tools(
+            reg,
+            HarnessTurnContext(session_id="s", user_message="do that again"),
+            history_summary="- User: play my favorites\n- Assistant: Loaded your favorites playlist.",
+        )
+    }
+    assert "music_play" in followup_tools
 
 
 def test_canvas_upsert_coerces_stringified_json_config():
@@ -559,10 +572,12 @@ async def test_nemotron_hybrid_thinking_and_stop_fast_after_widget_commit(monkey
 
     class _HybridGateway:
         async def stream_chat(self, messages, **kwargs):
+            tool_names = [t["function"]["name"] for t in (kwargs.get("tools") or [])]
             calls_seen.append({
                 "thinking": kwargs.get("thinking"),
                 "max_tokens": kwargs.get("max_tokens"),
-                "has_tools": bool(kwargs.get("tools")),
+                "has_tools": bool(tool_names),
+                "tool_names": tool_names,
             })
             step = len(calls_seen)
             if step == 1:
@@ -591,9 +606,54 @@ async def test_nemotron_hybrid_thinking_and_stop_fast_after_widget_commit(monkey
     assert calls_seen[0]["thinking"] is False and calls_seen[0]["has_tools"] is True
     # Step 2: widget synthesis after search evidence (thinking=True on nemotron)
     assert calls_seen[1]["thinking"] is True and calls_seen[1]["has_tools"] is True
-    # Step 3: stop-fast brief reply after widget committed (tools=None, max_tokens=180, thinking=False)
-    assert calls_seen[2]["thinking"] is False and calls_seen[2]["has_tools"] is False and calls_seen[2]["max_tokens"] == 180
+    # Step 3: post-widget pass strips open-ended research tools to prevent search spirals while allowing a 2nd widget
+    assert calls_seen[2]["thinking"] is False
+    assert "web_search" not in calls_seen[2]["tool_names"]
+    assert "canvas_upsert_widget" in calls_seen[2]["tool_names"]
     assert any('"status": "in-repo (nemotron35)"' in f for f in frames)
+
+
+@pytest.mark.asyncio
+async def test_loop_allows_two_widgets_then_stops_offering_tools():
+    from app import database
+    from app.harness.hooks import HarnessTurnContext
+    from app.harness.llm_gateway import LLMStreamEvent
+    from app.harness.loop import AgentHarness
+    from app.harness.tools import register_all_tools
+
+    sid = "sess-two-widgets"
+    database.create_chat_session(sid, "Two Widgets")
+    reg = register_all_tools()
+    calls_seen = []
+
+    class _TwoWidgetGateway:
+        async def stream_chat(self, messages, **kwargs):
+            calls_seen.append({"has_tools": bool(kwargs.get("tools")), "max_tokens": kwargs.get("max_tokens")})
+            step = len(calls_seen)
+            if step == 1:
+                yield LLMStreamEvent(
+                    kind="tool_call",
+                    tool_calls=[{"id": "w1", "type": "function", "function": {"name": "canvas_upsert_widget", "arguments": json.dumps({"widget_type": "data_card", "config": {"title": "Card One", "overview": "First."}})}}],
+                    finish_reason="tool_calls",
+                )
+                yield LLMStreamEvent(kind="finish", finish_reason="tool_calls")
+            elif step == 2:
+                yield LLMStreamEvent(
+                    kind="tool_call",
+                    tool_calls=[{"id": "w2", "type": "function", "function": {"name": "canvas_upsert_widget", "arguments": json.dumps({"widget_type": "checklist", "config": {"title": "Card Two", "items": ["A", "B"]}})}}],
+                    finish_reason="tool_calls",
+                )
+                yield LLMStreamEvent(kind="finish", finish_reason="tool_calls")
+            else:
+                yield LLMStreamEvent(kind="text_delta", text="Added both cards to your canvas.")
+                yield LLMStreamEvent(kind="finish", finish_reason="stop")
+
+    harness = AgentHarness(registry=reg, gateway=_TwoWidgetGateway())
+    ctx = HarnessTurnContext(session_id=sid, user_message="show card one and card two")
+    _ = [f async for f in harness.run_turn(ctx)]
+    assert len(ctx.committed_widgets) == 2
+    assert calls_seen[1]["has_tools"] is True
+    assert calls_seen[2]["has_tools"] is False and calls_seen[2]["max_tokens"] == 180
 
 
 def test_llm_gateway_skips_404_nemotron_shim_and_prioritizes_cached_model():

@@ -67,7 +67,7 @@ _DOMAIN_RULES: Tuple[Tuple[re.Pattern[str], Tuple[str, ...]], ...] = (
     (
         re.compile(
             r"\b(app|apps|portal|docker|container|containers|service|services|start\s+cycle|stop\s+cycle|"
-            r"restart|open\s+|launch\s+|dashboard|hub)\b",
+            r"restart|dashboard|hub)\b|\b(?:open|launch)\s+\w+",
             re.I,
         ),
         ("apps_list", "apps_open", "apps_execute_action"),
@@ -83,10 +83,11 @@ _DOMAIN_RULES: Tuple[Tuple[re.Pattern[str], Tuple[str, ...]], ...] = (
 )
 
 
-def select_tool_names_for_turn(ctx: HarnessTurnContext) -> Set[str]:
-    """Return the relevant subset of registered tool names for this turn."""
+def select_tool_names_for_turn(ctx: HarnessTurnContext, *, history_summary: str = "") -> Set[str]:
+    """Return the relevant subset of registered tool names for this turn (including recent context)."""
     selected: Set[str] = set(_ALWAYS_CORE)
-    text = f"{ctx.user_message or ''} {ctx.focus_widget_id or ''}"
+    recent_hist = "\n".join((history_summary or "").splitlines()[-4:])
+    text = f"{ctx.user_message or ''} {ctx.focus_widget_id or ''} {recent_hist} {ctx.canvas_context_block[:400]}"
     for pattern, names in _DOMAIN_RULES:
         if pattern.search(text):
             selected.update(names)
@@ -95,7 +96,12 @@ def select_tool_names_for_turn(ctx: HarnessTurnContext) -> Set[str]:
     return selected
 
 
-def select_openai_tools(registry: ToolRegistry, ctx: HarnessTurnContext) -> List[Dict[str, Any]]:
+def select_openai_tools(
+    registry: ToolRegistry,
+    ctx: HarnessTurnContext,
+    *,
+    history_summary: str = "",
+) -> List[Dict[str, Any]]:
     """Return OpenAI tool schemas scoped to this turn while preserving registry order."""
-    wanted = select_tool_names_for_turn(ctx)
+    wanted = select_tool_names_for_turn(ctx, history_summary=history_summary)
     return [t for t in registry.openai_tools() if t.get("function", {}).get("name") in wanted]

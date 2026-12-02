@@ -33,7 +33,7 @@ def build_system_prompt(ctx: "HarnessTurnContext", *, history_summary: str = "")
             "   - Music: call `music_play` / `music_search` / `music_browse` (local NAS tracks, favorites, playlists, smart mixes, radio).\n"
             "3. CANVAS-BOX FIRST, BRIEF CHAT REPLY (TTS):\n"
             "   - Put the FULL structured answer (explanations, movie details, filmographies, news digests, casts, lists, briefings) "
-            "INSIDE a canvas box using `canvas_upsert_widget` (`data_card` with `title`, `overview`, and `items`/`answer`; `checklist` for lists; `stock_card` for tickers) "
+            "INSIDE a canvas box using `canvas_upsert_widget` (`data_card` with `title`, `overview`, and `items`/`answer`; `checklist` for lists; `stock_card` for tickers; `settings` for appearance/themes) "
             "grounded strictly in the tool results. NEVER answer an informational question with ONLY an `image` widget, and NEVER route movie lists to YouTube unless asked to watch a video.\n"
             "   - Keep your final chat reply to 1-2 short spoken sentences (MAX 30 words) summarizing the takeaway — chat text is read aloud by TTS, "
             "so NEVER repeat the full card or write long essays in chat. Always give a real grounded summary (never empty or a bare title echo).\n"
