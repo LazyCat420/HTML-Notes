@@ -77,12 +77,15 @@ def score_offline(row):
     from app.list_grounding import extract_list_constraints
 
     text = row["m"]
+    clean = text.lower()  # message.py routes on the lowercased text
     expect = row["expect"]
     parts = {}
     if expect["widget"] == "checklist":
         constraints = extract_list_constraints(text)
+        overrides = list_overrides_video(clean)
+        video_wins = bool(main.VIDEO_ASK_RE.search(clean)) and not overrides
         parts["lane"] = bool(
-            main.LIST_INTENT_RE.search(text) or list_overrides_video(text)
+            (main.LIST_INTENT_RE.search(clean) or overrides) and not video_wins
         )
         if expect.get("year") is not None:
             parts["year"] = constraints.year == expect["year"]
@@ -92,15 +95,15 @@ def score_offline(row):
         else:
             parts["factual"] = not constraints.factual
     elif expect["widget"] == "video":
-        parts["video"] = bool(main.VIDEO_ASK_RE.search(text))
-        parts["not_overridden"] = not list_overrides_video(text)
+        parts["video"] = bool(main.VIDEO_ASK_RE.search(clean))
+        parts["not_overridden"] = not list_overrides_video(clean)
     else:
         # No widget-specific deterministic lane: the ask must not be claimed by
         # the list or video lane.
         parts["lane"] = not (
-            main.LIST_INTENT_RE.search(text)
-            or list_overrides_video(text)
-            or main.VIDEO_ASK_RE.search(text)
+            main.LIST_INTENT_RE.search(clean)
+            or list_overrides_video(clean)
+            or main.VIDEO_ASK_RE.search(clean)
         )
     return all(parts.values()), parts
 

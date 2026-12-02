@@ -29,9 +29,10 @@ def _generic_prompt(message: str) -> str:
 async def build_list_config(message: str) -> dict:
     """Checklist config with real items, written by one direct completion.
 
-    Factual asks (a year plus a genre or film/TV kind) are grounded in Wikidata
-    and every draft item is verified before commit, so "top action movies of
-    2026" cannot ship pre-2026 films. Everything else keeps the plain path.
+    Factual asks (a year plus a film/TV kind, with an optional genre) are
+    grounded in Wikidata and every draft item is verified before commit, so
+    "top action movies of 2026" cannot ship pre-2026 films. Everything else
+    keeps the plain path.
     """
     constraints = extract_list_constraints(message)
     if constraints.factual:
@@ -120,15 +121,19 @@ async def _build_factual_list(message: str, c: ListConstraints) -> dict:
     except GroundingUnavailable:
         grounded = []
     if grounded:
-        shipped = [g["text"] for g in grounded][:14]
-        result = {
-            "title": _factual_title(c, len(shipped)),
-            "items": shipped,
-            "provenance": f"wikidata: {_constraint_desc(c)} "
-                          f"(n={len(shipped)}, grounded)",
-        }
-        main._persist_list_state(result)
-        return result
+        # Never trust the row blindly: keep only items whose recorded release
+        # year is the requested year (a re-release can otherwise slip through).
+        shipped = [g["text"] for g in grounded
+                   if g.get("year") == c.year][:14]
+        if shipped:
+            result = {
+                "title": _factual_title(c, len(shipped)),
+                "items": shipped,
+                "provenance": f"wikidata: {_constraint_desc(c)} "
+                              f"(n={len(shipped)}, grounded)",
+            }
+            main._persist_list_state(result)
+            return result
 
     data = await main.fast_llm_json(_hardened_prompt(message, c))
     items = []

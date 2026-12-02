@@ -25,6 +25,9 @@ GENRE_QIDS = {
 }
 FILM_QID = "Q11424"
 TV_QID = "Q5398426"
+# TV genre classes are named "<genre> television series" (e.g. Q343782 action
+# television series), so TV genre matching uses the class label, not a film QID.
+_TV_GENRE_TERM = {"sci-fi": "science fiction", "animation": "animated"}
 
 
 class GroundingUnavailable(RuntimeError):
@@ -49,9 +52,9 @@ _YEAR_RE = re.compile(r"\b(19\d{2}|20\d{2})\b")
 _COUNT_RE = re.compile(r"\b(?:top|best)\s+(\d{1,2})\b", re.IGNORECASE)
 _COUNT_RE_ALT = re.compile(r"\b(\d{1,2})\s+(?:best|top)\b", re.IGNORECASE)
 _FILM_RE = re.compile(r"\b(movies?|films?)\b", re.IGNORECASE)
-# "show" is usually the verb ("show me a list of chores"), so TV shows need the
-# "tv" qualifier; bare "series" still means TV series.
-_TV_RE = re.compile(r"\b(tv|television|series|tv\s+shows?)\b", re.IGNORECASE)
+# Bare "series" is ambiguous (book/podcast/world series), so TV needs an
+# explicit "tv"/"television" qualifier; "show" alone is usually the verb.
+_TV_RE = re.compile(r"\b(tv|television)(\s+(shows?|series))?\b", re.IGNORECASE)
 # The film word is only a qualifier in these compounds, so they must not be
 # treated as a request for films.
 _FILM_COMPOUND_RE = re.compile(
@@ -102,11 +105,25 @@ def extract_list_constraints(message: str) -> ListConstraints:
     return ListConstraints(year=year, genre=genre, kind=kind, count=count)
 
 
+def _genre_clause(constraints: ListConstraints, indent: str = "") -> str:
+    """SPARQL clause matching the requested genre for the requested kind.
+
+    Film genres have exact QIDs (action film = Q188473). TV genres use their own
+    classes ("action television series", "science fiction television series"),
+    so TV matches on the genre class label instead of a film QID.
+    """
+    if not constraints.genre or constraints.genre not in GENRE_QIDS:
+        return ""
+    if constraints.kind != "tv":
+        return f"{indent}?item wdt:P136 wd:{GENRE_QIDS[constraints.genre]} ."
+    term = _TV_GENRE_TERM.get(constraints.genre, constraints.genre)
+    return (f'{indent}?item wdt:P136 ?g . ?g rdfs:label ?gl . '
+            f'FILTER(LANG(?gl) = "en" && CONTAINS(LCASE(?gl), "{term}"))')
+
+
 def _sparql_fetch_query(constraints: ListConstraints, limit: int) -> str:
     type_qid = TV_QID if constraints.kind == "tv" else FILM_QID
-    genre_clause = ""
-    if constraints.genre and constraints.genre in GENRE_QIDS:
-        genre_clause = f"?item wdt:P136 wd:{GENRE_QIDS[constraints.genre]} ."
+    genre_clause = _genre_clause(constraints)
     return (
         "SELECT ?item ?itemLabel (MIN(?date) AS ?first) ?sl WHERE {\n"
         f"  ?item wdt:P31 wd:{type_qid} .\n"
@@ -214,9 +231,9 @@ async def verify_items(items: list[str], constraints: ListConstraints, transport
     if not names:
         return [], []
     type_qid = TV_QID if constraints.kind == "tv" else FILM_QID
-    genre_clause = ""
-    if constraints.genre and constraints.genre in GENRE_QIDS:
-        genre_clause = f"  ?item wdt:P136 wd:{GENRE_QIDS[constraints.genre]} .\n"
+    genre_clause = _genre_clause(constraints, indent="  ")
+    if genre_clause:
+        genre_clause += "\n"
     values = " ".join(f'"{_escape_value(n)}"@en' for n in names)
     query = (
         "SELECT ?name ?item (MIN(?date) AS ?first) WHERE {\n"
