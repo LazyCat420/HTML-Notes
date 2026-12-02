@@ -102,17 +102,18 @@ async def _llm_verify(message: str, c: ListConstraints,
 
 async def _build_factual_list(message: str, c: ListConstraints) -> dict:
     """Grounded path: Wikidata first, model draft verified before commit."""
-    limit = c.count or 10
+    limit = min(c.count or 10, 14)
     try:
         grounded = await fetch_list(c, limit=limit)
     except GroundingUnavailable:
         grounded = []
     if grounded:
+        shipped = [g["text"] for g in grounded][:14]
         result = {
-            "title": _factual_title(c, len(grounded)),
-            "items": [g["text"] for g in grounded][:14],
+            "title": _factual_title(c, len(shipped)),
+            "items": shipped,
             "provenance": f"wikidata: {_constraint_desc(c)} "
-                          f"(n={len(grounded)}, grounded)",
+                          f"(n={len(shipped)}, grounded)",
         }
         main._persist_list_state(result)
         return result
@@ -137,10 +138,11 @@ async def _build_factual_list(message: str, c: ListConstraints) -> dict:
 
     # The model's own title ("Action Movies") can contradict a verified
     # year/genre list, so the factual path always uses the deterministic title.
-    title = _factual_title(c, len(kept))
+    shipped = kept[:14]
+    title = _factual_title(c, len(shipped))
     result = {
         "title": title,
-        "items": kept[:14],
+        "items": shipped,
         "provenance": f"model draft verified: {_constraint_desc(c)} ({suffix})",
     }
     main._persist_list_state(result)

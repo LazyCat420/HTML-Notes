@@ -157,10 +157,9 @@ async def score_live(row, lane, got, secs):
 
 
 def run_live(rows):
-    import app.main  # noqa: F401  (import order: main before the rest)
+    import app.main as main_module
     from fastapi.testclient import TestClient
     from app.main import app
-    import app.main as main_module
 
     client = TestClient(app)
     canvas = '<div id="dashboard-grid" class="dashboard-grid"></div>'
@@ -170,6 +169,7 @@ def run_live(rows):
         t0 = time.perf_counter()
         debug = None
         done_at = None
+        parse_error = None
         with client.stream("POST", "/session/message", json={
                 "session_id": sid, "message": row["m"],
                 "current_canvas": canvas}) as r:
@@ -178,7 +178,10 @@ def run_live(rows):
                     continue
                 try:
                     ev = json.loads(line[6:])
-                except Exception:
+                except json.JSONDecodeError:
+                    continue
+                except Exception as exc:  # never silently drop a real failure
+                    parse_error = f"parse: {exc}"
                     continue
                 if ev.get("type") == "debug" and debug is None:
                     debug = ev
@@ -188,7 +191,11 @@ def run_live(rows):
         secs = (done_at or time.perf_counter()) - t0
         lane = lane_of(debug)
         got = main_module._extract_existing_checklist(sid)
-        results.append(asyncio.run(score_live(row, lane, got, secs)))
+        scored = asyncio.run(score_live(row, lane, got, secs))
+        if parse_error:
+            scored["error"] = (f"{scored['error']}; {parse_error}"
+                               if scored["error"] else parse_error)
+        results.append(scored)
     return results
 
 

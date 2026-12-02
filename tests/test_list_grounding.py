@@ -71,6 +71,14 @@ def test_extract_count_horror_2025():
     assert c.factual is True
 
 
+def test_extract_count_is_case_insensitive():
+    c = extract_list_constraints("Top 5 action movies of 2026 give me a list")
+    assert c.count == 5
+    assert c.genre == "action"
+    assert c.year == 2026
+    assert c.factual is True
+
+
 def test_extract_movies_2026_without_genre():
     c = extract_list_constraints("give me a list of the top movies of 2026")
     assert c.year == 2026
@@ -178,6 +186,34 @@ def test_verify_items_keeps_matching_year_only():
     assert dropped == ["Midnight Run", "Totally Unknown Film"]
 
 
+def test_verify_items_carries_genre_and_drops_wrong_genre():
+    seen = {}
+
+    def handler(request):
+        seen["query"] = _query_from_request(request)
+        # Wikidata itself applies the P136 filter: a romance film is only
+        # returned when the genre clause is missing from the query.
+        if GENRE_QIDS["action"] in seen["query"]:
+            return _sparql_response([])
+        return _sparql_response([
+            {
+                "name": _literal("A Romance of 2026"),
+                "item": _uri("http://www.wikidata.org/entity/Q333"),
+                "first": _literal("2026-02-14T00:00:00Z"),
+            },
+        ])
+
+    constraints = ListConstraints(year=2026, genre="action", kind="film")
+    kept, dropped = _run(verify_items(
+        ["A Romance of 2026"], constraints,
+        transport=httpx.MockTransport(handler),
+    ))
+    assert GENRE_QIDS["action"] in seen["query"]
+    assert "wikibase:label" not in seen["query"]
+    assert kept == []
+    assert dropped == ["A Romance of 2026"]
+
+
 # --- failures -----------------------------------------------------------
 
 def _raising_handler(request):
@@ -197,6 +233,31 @@ def test_verify_items_raises_on_connect_error():
             ["Spider-Man: Brand New Day"],
             constraints,
             transport=httpx.MockTransport(_raising_handler),
+        ))
+
+
+def _invalid_json_handler(request):
+    """A 200 whose body is not JSON at all (an error page from a proxy, say)."""
+    return httpx.Response(
+        200,
+        content=b"not json",
+        headers={"content-type": "application/sparql-results+json"},
+    )
+
+
+def test_fetch_list_raises_on_invalid_json():
+    constraints = ListConstraints(year=2026, genre="action", kind="film")
+    with pytest.raises(GroundingUnavailable):
+        _run(fetch_list(constraints, transport=httpx.MockTransport(_invalid_json_handler)))
+
+
+def test_verify_items_raises_on_invalid_json():
+    constraints = ListConstraints(year=2026, kind="film")
+    with pytest.raises(GroundingUnavailable):
+        _run(verify_items(
+            ["Spider-Man: Brand New Day"],
+            constraints,
+            transport=httpx.MockTransport(_invalid_json_handler),
         ))
 
 

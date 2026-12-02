@@ -44,8 +44,8 @@ class ListConstraints:
 
 
 _YEAR_RE = re.compile(r"\b(19\d{2}|20\d{2})\b")
-_COUNT_RE = re.compile(r"\b(?:top|best)\s+(\d{1,2})\b")
-_COUNT_RE_ALT = re.compile(r"\b(\d{1,2})\s+(?:best|top)\b")
+_COUNT_RE = re.compile(r"\b(?:top|best)\s+(\d{1,2})\b", re.IGNORECASE)
+_COUNT_RE_ALT = re.compile(r"\b(\d{1,2})\s+(?:best|top)\b", re.IGNORECASE)
 _FILM_RE = re.compile(r"\b(movies?|films?)\b", re.IGNORECASE)
 _TV_RE = re.compile(r"\b(tv|series|shows?)\b", re.IGNORECASE)
 
@@ -107,22 +107,18 @@ def _sparql_fetch_query(constraints: ListConstraints, limit: int) -> str:
     )
 
 
-async def fetch_list(constraints: ListConstraints, limit: int = 12, transport=None) -> list[dict]:
-    if not constraints.factual:
-        return []
-    # Broad asks ("top movies of 2026", no genre) make Wikidata scan every film
-    # of that year and can take ~9s; a 10-minute cache keeps repeat asks fast.
-    cache_key = (constraints.year, constraints.genre, constraints.kind, limit)
-    cached = _FETCH_CACHE.get(cache_key)
-    if cached and time.time() - cached[0] < _CACHE_TTL:
-        return list(cached[1])
-    query = _sparql_fetch_query(constraints, limit)
+async def _sparql_post(query: str, transport=None, timeout: float = 25.0) -> dict:
+    """POST one SPARQL query and return the parsed JSON document.
+
+    Every transport failure, non-200 and malformed body becomes
+    GroundingUnavailable so callers have a single fallback path.
+    """
     headers = {
         "Accept": "application/sparql-results+json",
         "User-Agent": USER_AGENT,
     }
     try:
-        async with httpx.AsyncClient(timeout=25.0, transport=transport) as client:
+        async with httpx.AsyncClient(timeout=timeout, transport=transport) as client:
             resp = await client.post(
                 WIKIDATA_SPARQL_URL,
                 data={"query": query, "format": "json"},
@@ -132,8 +128,14 @@ async def fetch_list(constraints: ListConstraints, limit: int = 12, transport=No
         raise GroundingUnavailable(str(exc)) from exc
     if resp.status_code != 200:
         raise GroundingUnavailable(f"wikidata {resp.status_code}")
+    try:
+        return resp.json()
+    except ValueError as exc:
+        raise GroundingUnavailable("wikidata returned invalid JSON") from exc
 
-    bindings = resp.json().get("results", {}).get("bindings", [])
+
+def _parse_fetch_bindings(bindings: list[dict], limit: int) -> list[dict]:
+    """Turn SPARQL result rows into item dicts, dropping unlabeled QID rows."""
     items: list[dict] = []
     for row in bindings:
         label = (row.get("itemLabel") or {}).get("value", "")
@@ -152,6 +154,20 @@ async def fetch_list(constraints: ListConstraints, limit: int = 12, transport=No
         })
         if len(items) >= limit:
             break
+    return items
+
+
+async def fetch_list(constraints: ListConstraints, limit: int = 12, transport=None) -> list[dict]:
+    if not constraints.factual:
+        return []
+    # Broad asks ("top movies of 2026", no genre) make Wikidata scan every film
+    # of that year and can take ~9s; a 10-minute cache keeps repeat asks fast.
+    cache_key = (constraints.year, constraints.genre, constraints.kind, limit)
+    cached = _FETCH_CACHE.get(cache_key)
+    if cached and time.time() - cached[0] < _CACHE_TTL:
+        return list(cached[1])
+    doc = await _sparql_post(_sparql_fetch_query(constraints, limit), transport)
+    items = _parse_fetch_bindings(doc.get("results", {}).get("bindings", []), limit)
     if items:
         _FETCH_CACHE[cache_key] = (time.time(), list(items))
     return items
@@ -166,6 +182,9 @@ async def verify_items(items: list[str], constraints: ListConstraints, transport
     if not names:
         return [], []
     type_qid = TV_QID if constraints.kind == "tv" else FILM_QID
+    genre_clause = ""
+    if constraints.genre and constraints.genre in GENRE_QIDS:
+        genre_clause = f"  ?item wdt:P136 wd:{GENRE_QIDS[constraints.genre]} .\n"
     values = " ".join(f'"{_escape_value(n)}"@en' for n in names)
     query = (
         "SELECT ?name ?item (MIN(?date) AS ?first) WHERE {\n"
@@ -173,38 +192,20 @@ async def verify_items(items: list[str], constraints: ListConstraints, transport
         "  ?item rdfs:label ?name .\n"
         f"  ?item wdt:P31 wd:{type_qid} .\n"
         "  ?item wdt:P577 ?date .\n"
-        '  SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }\n'
+        f"{genre_clause}"
         "}\n"
         "GROUP BY ?name ?item"
     )
-    headers = {
-        "Accept": "application/sparql-results+json",
-        "User-Agent": USER_AGENT,
-    }
-    try:
-        async with httpx.AsyncClient(timeout=8.0, transport=transport) as client:
-            resp = await client.post(
-                WIKIDATA_SPARQL_URL,
-                data={"query": query, "format": "json"},
-                headers=headers,
-            )
-    except httpx.RequestError as exc:
-        raise GroundingUnavailable(str(exc)) from exc
-    if resp.status_code != 200:
-        raise GroundingUnavailable(f"wikidata {resp.status_code}")
+    doc = await _sparql_post(query, transport, timeout=8.0)
 
-    bindings = resp.json().get("results", {}).get("bindings", [])
+    bindings = doc.get("results", {}).get("bindings", [])
     matched: set[str] = set()
     for row in bindings:
         name = (row.get("name") or {}).get("value", "")
         first = (row.get("first") or {}).get("value", "")
-        if not name or len(first) < 4:
+        if not name or len(first) < 4 or not first[:4].isdigit():
             continue
-        try:
-            year = int(first[:4])
-        except ValueError:
-            continue
-        if year == constraints.year:
+        if int(first[:4]) == constraints.year:
             matched.add(name)
 
     kept = [n for n in items if n in matched]

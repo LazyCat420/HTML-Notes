@@ -216,3 +216,22 @@ def test_generic_path_persists_once(monkeypatch):
 
     assert len(persisted) == 1
     assert persisted[0] == cfg
+
+
+# ── 10. the title counts what ships, not what was requested ────────────────
+
+def test_grounded_truncation_drives_the_title(monkeypatch):
+    async def fetch(c, limit=12, transport=None):
+        return [{"text": f"Film {i}", "year": 2026, "qid": f"Q{i}",
+                 "sitelinks": 50} for i in range(20)]
+
+    _patch_grounding(monkeypatch, fetch=fetch)
+    _patch_llm(monkeypatch, {"title": "Action Movies",
+                             "items": ["Die Hard"]})
+
+    cfg = _run(build_list_config("top 20 action movies of 2026 give me a list"))
+
+    assert len(cfg["items"]) == 14
+    assert cfg["title"].startswith("Top 14")
+    assert "Top 20" not in cfg["title"]
+    assert "n=14" in cfg["provenance"]
