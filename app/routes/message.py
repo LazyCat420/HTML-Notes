@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Request, HTTPException, Response
+import functools
 import sys
 import app.main as main
 sys.modules[__name__].__dict__.update(main.__dict__)
@@ -48,6 +49,78 @@ async def _resolve_fast_path_config(widget_type, base_config, config_builder):
     if built:
         cfg.update(built)
     return cfg, ""
+
+
+def _list_overrides_video(text_clean):
+    """An explicit list signal must beat the bare "movies" noun that
+    VIDEO_ASK_RE now matches: "make a watchlist of horror movies" is a checklist,
+    "watch a jackie chan movie" is video."""
+    explicit = bool(LIST_INTENT_RE.search(text_clean)
+                    or LIST_EDIT_RE.search(text_clean)
+                    or LIST_RESTORE_RE.search(text_clean))
+    play_verb = re.search(r'\b(play|watch|show|pull up|put on|find)\b', text_clean)
+    return explicit and not play_verb
+
+
+def _fast_path_append(soup, widget_type, resolved_id, widget_config, req_seq):
+    """Place a fast-path widget: media widgets replace the open player, others
+    insert at the top of the grid; an explicit id that already exists is an EDIT
+    and replaces that node in place."""
+    if _place_media_widget(soup, widget_type, resolved_id, widget_config, req_seq):
+        return
+    target = soup.select_one('#dashboard-grid')
+    if target is None:
+        grid = BeautifulSoup(
+            '<div id="dashboard-grid" class="dashboard-grid"></div>', 'html.parser')
+        soup.append(grid)
+        target = soup.select_one('#dashboard-grid')
+    node = BeautifulSoup(
+        render_widget(widget_type, resolved_id, widget_config), 'html.parser')
+    _stamp_media_seq(node, widget_type, req_seq)
+    existing = soup.find(id=resolved_id)
+    if existing is not None:
+        existing.replace_with(node)
+    else:
+        target.insert(0, node)
+
+
+def _fast_path_replace(soup, widget_type, resolved_id, refined_cfg, req_seq):
+    """Swap a refined config into the widget this turn already placed."""
+    if _place_media_widget(soup, widget_type, resolved_id, refined_cfg, req_seq):
+        return
+    existing = soup.find(id=resolved_id)
+    if existing is not None:
+        node = BeautifulSoup(
+            render_widget(widget_type, resolved_id, refined_cfg), 'html.parser')
+        _stamp_media_seq(node, widget_type, req_seq)
+        existing.replace_with(node)
+
+
+def _fast_path_record_commit(req, resolved_id, widget_type, widget_config):
+    """Bookkeeping after a fast-path commit: recipe/subject memory, the turn log,
+    and the chat row that carries the canvas."""
+    remember_widget_recipe(req.session_id, resolved_id, widget_type, widget_config)
+    remember_widget_subject(req.session_id, resolved_id, widget_type, widget_config)
+    record_turn(req.session_id, req.message, f"fast-path:{widget_type}",
+                [(resolved_id, widget_type,
+                  widget_config.get("title", "") or req.message,
+                  _widget_detail(widget_config))])
+    database.save_chat_message(
+        message_id=f"msg_{uuid.uuid4().hex[:8]}",
+        session_id=req.session_id,
+        role="assistant",
+        content=f"\n\n<!--CANVAS_HTML_START-->\n{get_session_canvas(req.session_id)}\n<!--CANVAS_HTML_END-->"
+    )
+
+
+def _fast_path_spoken(widget_type, widget_config, message):
+    """The fast path never involves the model, so it has to say something itself
+    for audio users. Never fails a turn over TTS."""
+    try:
+        return _spoken_summary(widget_type, widget_config, message)
+    except Exception as e:
+        logger.warning(f"[TTS] fast-path spoken summary failed: {e}")
+        return None
 
 
 @router.get("/models")
@@ -216,63 +289,27 @@ async def send_message(req: MessageRequest):
                     },
                 )
 
-                def _append(soup):
-                    # Media widgets (video, music) are players: a new one replaces
-                    # whatever's already playing instead of stacking a second one —
-                    # but only if this request is newer than whatever placed it, so
-                    # a slower older request can't overwrite it.
-                    if _place_media_widget(soup, widget_type, resolved_id, widget_config, req_seq):
-                        return
-
-                    target = soup.select_one('#dashboard-grid')
-                    if target is None:
-                        grid = BeautifulSoup(
-                            '<div id="dashboard-grid" class="dashboard-grid"></div>', 'html.parser')
-                        soup.append(grid)
-                        target = soup.select_one('#dashboard-grid')
-                    node = BeautifulSoup(
-                        render_widget(widget_type, resolved_id, widget_config), 'html.parser')
-                    _stamp_media_seq(node, widget_type, req_seq)
-                    # An explicit widget_id that already exists is an EDIT (e.g.
-                    # merging into a checklist): replace it in place instead of
-                    # appending a duplicate.
-                    existing = soup.find(id=resolved_id)
-                    if existing is not None:
-                        existing.replace_with(node)
-                    else:
-                        target.insert(0, node)
-
-                event = await commit_canvas(req.session_id, _append)
+                event = await commit_canvas(
+                    req.session_id,
+                    functools.partial(_fast_path_append, widget_type=widget_type,
+                                      resolved_id=resolved_id,
+                                      widget_config=widget_config, req_seq=req_seq))
                 if event:
-                    remember_widget_recipe(req.session_id, resolved_id, widget_type, widget_config)
-                    remember_widget_subject(req.session_id, resolved_id, widget_type, widget_config)
-                    record_turn(req.session_id, req.message, f"fast-path:{widget_type}",
-                                [(resolved_id, widget_type,
-                                  widget_config.get("title", "") or req.message,
-                                  _widget_detail(widget_config))])
-                    database.save_chat_message(
-                        message_id=f"msg_{uuid.uuid4().hex[:8]}",
-                        session_id=req.session_id,
-                        role="assistant",
-                        content=f"\n\n<!--CANVAS_HTML_START-->\n{get_session_canvas(req.session_id)}\n<!--CANVAS_HTML_END-->"
-                    )
+                    _fast_path_record_commit(req, resolved_id, widget_type, widget_config)
                     yield event
                     # Say something useful. The fast path never involves the model,
                     # so it emitted no prose at all and these turns — traffic,
                     # weather, the most common asks — were completely SILENT to a
                     # user relying on audio.
-                    try:
-                        spoken = _spoken_summary(widget_type, widget_config, req.message)
-                        if spoken:
-                            # Carry the widget this sentence DESCRIBES. The client
-                            # reveals that specific widget when this sentence
-                            # plays, so the pairing is semantic rather than
-                            # positional — otherwise sentence 1 reveals widget 1
-                            # even when it is talking about widget 2.
-                            yield (f'data: {json.dumps({"type": "chunk", "content": spoken, "widget_id": resolved_id})}'
-                                   f'\n\n')
-                    except Exception as e:
-                        logger.warning(f"[TTS] fast-path spoken summary failed: {e}")
+                    spoken = _fast_path_spoken(widget_type, widget_config, req.message)
+                    if spoken:
+                        # Carry the widget this sentence DESCRIBES. The client
+                        # reveals that specific widget when this sentence plays, so
+                        # the pairing is semantic rather than positional — otherwise
+                        # sentence 1 reveals widget 1 even when it is talking about
+                        # widget 2.
+                        yield (f'data: {json.dumps({"type": "chunk", "content": spoken, "widget_id": resolved_id})}'
+                               f'\n\n')
                     if refine is not None:
                         try:
                             refined = await refine()
@@ -281,21 +318,13 @@ async def send_message(req: MessageRequest):
                             refined = None
                         if refined and refined != widget_config:
                             refined_cfg = dict(refined)
-
-                            def _replace(soup):
-                                # Same media-seq guard as the first commit: a newer
-                                # ask that placed its own player wins.
-                                if _place_media_widget(soup, widget_type, resolved_id,
-                                                       refined_cfg, req_seq):
-                                    return
-                                existing = soup.find(id=resolved_id)
-                                if existing is not None:
-                                    node = BeautifulSoup(render_widget(
-                                        widget_type, resolved_id, refined_cfg), 'html.parser')
-                                    _stamp_media_seq(node, widget_type, req_seq)
-                                    existing.replace_with(node)
-
-                            event2 = await commit_canvas(req.session_id, _replace)
+                            event2 = await commit_canvas(
+                                req.session_id,
+                                functools.partial(_fast_path_replace,
+                                                  widget_type=widget_type,
+                                                  resolved_id=resolved_id,
+                                                  refined_cfg=refined_cfg,
+                                                  req_seq=req_seq))
                             if event2:
                                 remember_widget_recipe(req.session_id, resolved_id,
                                                        widget_type, refined_cfg)
@@ -790,15 +819,9 @@ async def send_message(req: MessageRequest):
         is_list_ask = bool(re.search(r'\b(list|checklist|to-?dos?)\b', text_clean)
                            or LIST_EDIT_RE.search(text_clean)
                            or LIST_ITEM_REMOVE_RE.search(text_clean))
-        # An explicit list signal (watchlist, grocery list, to-do list) must beat
-        # the bare "movies" noun that VIDEO_ASK_RE now matches: "make a watchlist
-        # of horror movies" is a checklist, "watch a jackie chan movie" is video.
-        _explicit_list_signal = bool(LIST_INTENT_RE.search(text_clean)
-                                     or LIST_EDIT_RE.search(text_clean)
-                                     or LIST_RESTORE_RE.search(text_clean))
-        _play_watch_verb = bool(re.search(
-            r'\b(play|watch|show|pull up|put on|find)\b', text_clean))
-        _list_overrides_video = _explicit_list_signal and not _play_watch_verb
+        # The bare "movies" noun in VIDEO_ASK_RE must not swallow explicit list
+        # asks ("watchlist of horror movies", "add X to my movies list").
+        _video_ask_active = is_video_ask and not _list_overrides_video(text_clean)
 
         is_stock_ask = bool(STOCK_REPORT_RE.search(text_clean) or STOCK_WORD_RE.search(text_clean) or re.search(r'\b(chart|charts|stock|stocks|ticker|share|shares|price|nvda|tsla|aapl|msft|googl|amzn)\b', text_clean))
         has_conjunction = bool(re.search(r'\b(and|also|plus|along with|both|as well as|with)\b', text_clean))
@@ -996,7 +1019,7 @@ async def send_message(req: MessageRequest):
         if (LIST_RESTORE_RE.search(text_clean)
                 and not LIST_EDIT_RE.search(text_clean)
                 and not LIST_ITEM_REMOVE_RE.search(text_clean)
-                and (not is_video_ask or _list_overrides_video)
+                and not _video_ask_active
                 and not is_data_ask):
             restored = _resolve_restorable_list(req.message)
             if restored and restored.get("items"):
@@ -1266,8 +1289,8 @@ async def send_message(req: MessageRequest):
         #     picked the #1 hit every time, so a repeat ask replayed the identical
         #     video. Fast-path it AND vary among the top handful so it stays
         #     interesting. Music videos keep going to the player, not here.
-        if (is_video_ask and not is_compound_ask and not wants_removal and not wants_music
-                and not _list_overrides_video
+        if (_video_ask_active and not is_compound_ask and not wants_removal
+                and not wants_music
                 # "watch the weather in Seattle" wants a forecast: "watch" alone
                 # is a weak video signal, so a weather ask needs an explicit
                 # video noun to land here.
@@ -1424,7 +1447,7 @@ async def send_message(req: MessageRequest):
         #     spawning a second list. Only fires when a checklist is actually on
         #     the canvas; otherwise falls through to the normal create path.
         if (LIST_EDIT_RE.search(text_clean)
-                and not wants_removal and (not is_video_ask or _list_overrides_video)):
+                and not wants_removal and not _video_ask_active):
             existing_list = _extract_existing_checklist(req.session_id)
             if existing_list:
                 ex_id, ex_title, ex_items = existing_list
@@ -1439,7 +1462,7 @@ async def send_message(req: MessageRequest):
         # for understanding; this spec is only the router-down fallback.
         music_fallback: Optional[dict] = None
         music_router_task = None
-        if (not wants_removal and (not is_video_ask or _list_overrides_video)
+        if (not wants_removal and not _video_ask_active
                 and not is_data_ask):
             is_searching = bool(re.search(r'\b(search|find|look for)\b', text_clean))
             topic = extract_topic(req.message)
