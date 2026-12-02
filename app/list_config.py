@@ -135,12 +135,11 @@ async def _build_factual_list(message: str, c: ListConstraints) -> dict:
         raise ListBuildUnavailable("no items returned by the local model")
 
     try:
-        kept, dropped = await verify_items(items, c)
+        kept, _ = await verify_items(items, c)
         suffix = (f"model draft verified against wikidata: "
                   f"kept {len(kept)}/{len(items)}")
     except GroundingUnavailable:
         kept = await _llm_verify(message, c, items)
-        dropped = [i for i in items if i not in kept]
         suffix = "model-verified (wikidata unavailable)"
     if not kept:
         raise ListBuildUnavailable("no item satisfied the requested year/genre")

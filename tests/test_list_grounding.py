@@ -97,6 +97,18 @@ def test_extract_linux_listing_not_factual():
     assert c.factual is False
 
 
+def test_extract_show_verb_is_not_tv():
+    """"show" is the verb here, not TV shows: a chores list with a year must
+    stay on the model path instead of shipping Wikidata TV series."""
+    c = extract_list_constraints("show me a list of chores for 2026")
+    assert c.kind is None
+    assert c.factual is False
+    c2 = extract_list_constraints("list of goals for 2026 to show my boss")
+    assert c2.kind is None
+    assert c2.factual is False
+    assert extract_list_constraints("top 10 tv shows of 2025").kind == "tv"
+
+
 def test_extract_genre_books_with_year_not_factual():
     """A genre word plus a year is not a film/TV ask: no Wikidata grounding."""
     c = extract_list_constraints("best sci-fi books of 2026 list")
@@ -294,6 +306,21 @@ def test_verify_items_raises_on_invalid_json():
             constraints,
             transport=httpx.MockTransport(_invalid_json_handler),
         ))
+
+
+def _json_array_handler(request):
+    """A 200 whose body parses but is not an object (e.g. an array)."""
+    return httpx.Response(
+        200,
+        json=[],
+        headers={"content-type": "application/sparql-results+json"},
+    )
+
+
+def test_fetch_list_raises_on_non_object_json():
+    constraints = ListConstraints(year=2026, kind="film")
+    with pytest.raises(GroundingUnavailable):
+        _run(fetch_list(constraints, transport=httpx.MockTransport(_json_array_handler)))
 
 
 # --- non-factual short circuit -----------------------------------------

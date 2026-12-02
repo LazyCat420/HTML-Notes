@@ -49,7 +49,9 @@ _YEAR_RE = re.compile(r"\b(19\d{2}|20\d{2})\b")
 _COUNT_RE = re.compile(r"\b(?:top|best)\s+(\d{1,2})\b", re.IGNORECASE)
 _COUNT_RE_ALT = re.compile(r"\b(\d{1,2})\s+(?:best|top)\b", re.IGNORECASE)
 _FILM_RE = re.compile(r"\b(movies?|films?)\b", re.IGNORECASE)
-_TV_RE = re.compile(r"\b(tv|series|shows?)\b", re.IGNORECASE)
+# "show" is usually the verb ("show me a list of chores"), so TV shows need the
+# "tv" qualifier; bare "series" still means TV series.
+_TV_RE = re.compile(r"\b(tv|television|series|tv\s+shows?)\b", re.IGNORECASE)
 
 
 def _genre_pattern(key: str) -> re.Pattern[str]:
@@ -131,9 +133,12 @@ async def _sparql_post(query: str, transport=None, timeout: float = 25.0) -> dic
     if resp.status_code != 200:
         raise GroundingUnavailable(f"wikidata {resp.status_code}")
     try:
-        return resp.json()
+        data = resp.json()
     except ValueError as exc:
         raise GroundingUnavailable("wikidata returned invalid JSON") from exc
+    if not isinstance(data, dict):
+        raise GroundingUnavailable("wikidata returned a non-object body")
+    return data
 
 
 def _parse_fetch_bindings(bindings: list[dict], limit: int) -> list[dict]:
