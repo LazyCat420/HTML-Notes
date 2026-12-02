@@ -22,10 +22,9 @@ os.environ.setdefault("DATABASE_URL", "data/test_list_routing.db")
 
 from app import main as m
 from app import config
-from app import config_builders as cb
 from app import database
 from app.main import app
-from app.config_builders import ListBuildUnavailable, build_list_config
+from app.list_config import ListBuildUnavailable, build_list_config
 
 client = TestClient(app)
 EMPTY = '<div id="dashboard-grid" class="dashboard-grid"></div>'
@@ -111,7 +110,7 @@ def test_real_list_asks_still_match(text):
 async def test_build_list_raises_on_none(monkeypatch):
     async def fake(_prompt):
         return None
-    monkeypatch.setattr(cb, "fast_llm_json", fake)
+    monkeypatch.setattr(m, "fast_llm_json", fake)
     with pytest.raises(ListBuildUnavailable):
         await build_list_config("give me a grocery list")
 
@@ -120,7 +119,7 @@ async def test_build_list_raises_on_none(monkeypatch):
 async def test_build_list_raises_on_empty_items(monkeypatch):
     async def fake(_prompt):
         return {"title": "x", "items": []}
-    monkeypatch.setattr(cb, "fast_llm_json", fake)
+    monkeypatch.setattr(m, "fast_llm_json", fake)
     with pytest.raises(ListBuildUnavailable):
         await build_list_config("give me a grocery list")
 
@@ -129,7 +128,7 @@ async def test_build_list_raises_on_empty_items(monkeypatch):
 async def test_build_list_returns_title_and_items(monkeypatch):
     async def fake(_prompt):
         return {"title": "T", "items": ["a", "b"]}
-    monkeypatch.setattr(cb, "fast_llm_json", fake)
+    monkeypatch.setattr(m, "fast_llm_json", fake)
     result = await build_list_config("give me a grocery list")
     assert result["title"] == "T"
     assert result["items"] == ["a", "b"]
@@ -143,7 +142,7 @@ def test_unavailable_list_builder_never_commits_a_blank_widget(monkeypatch):
 
     async def fake(_prompt):
         return None
-    monkeypatch.setattr(cb, "fast_llm_json", fake)
+    monkeypatch.setattr(m, "fast_llm_json", fake)
 
     res = client.post("/session/message", json={
         "session_id": session, "message": "give me a grocery list for tacos",

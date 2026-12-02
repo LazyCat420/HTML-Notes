@@ -64,7 +64,7 @@ async def resolve_fast_path_config(widget_type, base_config, config_builder):
         return cfg, ""
     # Imported lazily: config_builders imports app.main at module load, so a
     # top-level import would re-enter a partially initialized main.
-    from app.config_builders import ListBuildUnavailable
+    from app.list_config import ListBuildUnavailable
     try:
         built = await config_builder()
     except ListBuildUnavailable:

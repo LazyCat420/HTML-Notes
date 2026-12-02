@@ -3732,6 +3732,7 @@ from app.services.app_actions import *
 from app.services.location import *
 from app.services.sports import *
 from app.services.youtube_helpers import *
+from app.list_config import *
 from app.config_builders import *
 from app.canvas_manager import *
 # Keep helpers defined before this late wildcard import bound in main's own
