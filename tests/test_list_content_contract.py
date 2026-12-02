@@ -151,7 +151,7 @@ def test_llm_verifier_fallback_commits_kept_item(monkeypatch):
     cfg = _run(build_list_config(FACTUAL))
 
     assert cfg["items"] == ["Spider-Man: Brand New Day"]
-    assert "model-verified" in cfg["provenance"]
+    assert "model verifier used" in cfg["provenance"]
     # Wikidata was down, so the model verifier is not independent: the title
     # must say so rather than look source-verified.
     assert cfg["title"].endswith("(unverified)")
@@ -266,4 +266,4 @@ def test_llm_verifier_keeps_only_draft_candidates(monkeypatch):
 
     assert cfg["items"] == ["B"]
     assert "Injected" not in cfg["items"]
-    assert "model-verified" in cfg["provenance"]
+    assert "model verifier used" in cfg["provenance"]

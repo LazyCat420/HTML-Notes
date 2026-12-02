@@ -144,7 +144,7 @@ async def _build_factual_list(message: str, c: ListConstraints) -> dict:
         unverified = False
     except GroundingUnavailable:
         kept = await _llm_verify(message, c, items)
-        suffix = "model-verified (wikidata unavailable)"
+        suffix = "wikidata unavailable — model verifier used"
         unverified = True
     if not kept:
         raise ListBuildUnavailable("no item satisfied the requested year/genre")
