@@ -4,6 +4,14 @@ import sys
 import app.main as main
 sys.modules[__name__].__dict__.update(main.__dict__)
 from app.canvas_manager import *
+from app.routes.fast_path import (
+    list_overrides_video as _list_overrides_video,
+    resolve_fast_path_config as _resolve_fast_path_config,
+    fast_path_append as _fast_path_append,
+    fast_path_replace as _fast_path_replace,
+    fast_path_record_commit as _fast_path_record_commit,
+    fast_path_spoken as _fast_path_spoken,
+)
 async def build_apps_prompt_block(*args, **kwargs):
     from app.services.portal import build_apps_prompt_block as _fn
     return await _fn(*args, **kwargs)
@@ -21,106 +29,6 @@ async def build_actions_prompt_block(*args, **kwargs):
     return await _fn(*args, **kwargs)
 
 router = APIRouter()
-
-
-async def _resolve_fast_path_config(widget_type, base_config, config_builder):
-    """Merge a fast-path builder's output into the base config.
-
-    Returns (config, error_sse). A builder that cannot write its content
-    (ListBuildUnavailable) yields the SSE text to stream instead of committing a
-    blank widget; error_sse == "" means the config is usable.
-    """
-    cfg = dict(base_config or {})
-    if not config_builder:
-        return cfg, ""
-    # Imported lazily: config_builders imports app.main at module load, so a
-    # top-level import here would re-enter a partially initialized main.
-    from app.config_builders import ListBuildUnavailable
-    try:
-        built = await config_builder()
-    except ListBuildUnavailable:
-        logger.warning("[FAST-PATH] %s builder unavailable — "
-                       "not committing a blank widget", widget_type)
-        return cfg, ('data: ' + json.dumps({
-            "type": "error", "code": "LIST_BUILD_UNAVAILABLE",
-            "message": "Couldn't write this list right now — "
-                       "try again in a moment."}) + '\n\n'
-                     + 'data: {"type": "done"}\n\n')
-    if built:
-        cfg.update(built)
-    return cfg, ""
-
-
-def _list_overrides_video(text_clean):
-    """An explicit list signal must beat the bare "movies" noun that
-    VIDEO_ASK_RE now matches: "make a watchlist of horror movies" is a checklist,
-    "watch a jackie chan movie" is video."""
-    explicit = bool(LIST_INTENT_RE.search(text_clean)
-                    or LIST_EDIT_RE.search(text_clean)
-                    or LIST_RESTORE_RE.search(text_clean))
-    play_verb = re.search(r'\b(play|watch|show|pull up|put on|find)\b', text_clean)
-    return explicit and not play_verb
-
-
-def _fast_path_append(soup, widget_type, resolved_id, widget_config, req_seq):
-    """Place a fast-path widget: media widgets replace the open player, others
-    insert at the top of the grid; an explicit id that already exists is an EDIT
-    and replaces that node in place."""
-    if _place_media_widget(soup, widget_type, resolved_id, widget_config, req_seq):
-        return
-    target = soup.select_one('#dashboard-grid')
-    if target is None:
-        grid = BeautifulSoup(
-            '<div id="dashboard-grid" class="dashboard-grid"></div>', 'html.parser')
-        soup.append(grid)
-        target = soup.select_one('#dashboard-grid')
-    node = BeautifulSoup(
-        render_widget(widget_type, resolved_id, widget_config), 'html.parser')
-    _stamp_media_seq(node, widget_type, req_seq)
-    existing = soup.find(id=resolved_id)
-    if existing is not None:
-        existing.replace_with(node)
-    else:
-        target.insert(0, node)
-
-
-def _fast_path_replace(soup, widget_type, resolved_id, refined_cfg, req_seq):
-    """Swap a refined config into the widget this turn already placed."""
-    if _place_media_widget(soup, widget_type, resolved_id, refined_cfg, req_seq):
-        return
-    existing = soup.find(id=resolved_id)
-    if existing is not None:
-        node = BeautifulSoup(
-            render_widget(widget_type, resolved_id, refined_cfg), 'html.parser')
-        _stamp_media_seq(node, widget_type, req_seq)
-        existing.replace_with(node)
-
-
-def _fast_path_record_commit(req, resolved_id, widget_type, widget_config):
-    """Bookkeeping after a fast-path commit: recipe/subject memory, the turn log,
-    and the chat row that carries the canvas."""
-    remember_widget_recipe(req.session_id, resolved_id, widget_type, widget_config)
-    remember_widget_subject(req.session_id, resolved_id, widget_type, widget_config)
-    record_turn(req.session_id, req.message, f"fast-path:{widget_type}",
-                [(resolved_id, widget_type,
-                  widget_config.get("title", "") or req.message,
-                  _widget_detail(widget_config))])
-    database.save_chat_message(
-        message_id=f"msg_{uuid.uuid4().hex[:8]}",
-        session_id=req.session_id,
-        role="assistant",
-        content=f"\n\n<!--CANVAS_HTML_START-->\n{get_session_canvas(req.session_id)}\n<!--CANVAS_HTML_END-->"
-    )
-
-
-def _fast_path_spoken(widget_type, widget_config, message):
-    """The fast path never involves the model, so it has to say something itself
-    for audio users. Never fails a turn over TTS."""
-    try:
-        return _spoken_summary(widget_type, widget_config, message)
-    except Exception as e:
-        logger.warning(f"[TTS] fast-path spoken summary failed: {e}")
-        return None
 
 
 @router.get("/models")

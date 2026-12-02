@@ -1724,7 +1724,7 @@ CHANNEL_DISLIKE_RE = re.compile(
 # intent ("notes for a grocery list" is a list, not a notepad). Content the model
 # can simply write is filled by ONE direct completion (~2s) instead of the agent.
 LIST_INTENT_RE = re.compile(
-    r'\b(grocery|groceries|shopping|packing|chores?|checklist|to[- ]?dos?|task list|'
+    r'\b(grocery|groceries|shopping|packing|chores?|checklist|to-?dos?|to[- ]do list|task list|'
     r'bucket list|reading list|watch ?list|wish ?list|guest list|gift list|'
     r'ingredients?)\b')
 # "add greek salad TO THE grocery list", "also add milk", "put eggs on the list".

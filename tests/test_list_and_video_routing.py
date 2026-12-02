@@ -219,3 +219,66 @@ def test_watchlist_of_movies_is_a_checklist(patch_server):
     assert any(d.get("widget_type") == "checklist" for d in debug), res.text
     assert any('data-widget-type="checklist"' in (c.get("content") or "")
                for c in _events(res.text, "component")), res.text
+
+
+# ── the override is narrow: only the bare "movies" noun loses to a list ─────
+
+@pytest.mark.parametrize("text,expected", [
+    ("make a watchlist of horror movies", True),
+    ("make a watch list of horror movies", True),
+    ("add rush hour to my movies list", True),
+    ("trailer for the bucket list", False),
+    ("youtube video about grocery shopping on a budget", False),
+    ("packing video for a europe trip", False),
+    ("add a youtube video of cats to my dashboard", False),
+    ("list of jackie chan movies worth watching", False),
+    ("watch a jackie chan movie", False),
+])
+def test_list_override_is_narrow(text, expected):
+    from app.routes.fast_path import list_overrides_video
+    assert list_overrides_video(text) is expected, text
+
+
+@pytest.mark.parametrize("text", [
+    "how to do a kickflip",
+    "things to do in tokyo",
+    "what is there to do tonight",
+])
+def test_to_do_without_list_noun_is_not_a_list(text):
+    assert not m.LIST_INTENT_RE.search(text), text
+
+
+def test_trailer_for_a_bucket_list_stays_video(patch_server):
+    session = "test-session-trailer"
+    _seed(session)
+
+    async def search(query, limit=10, order="relevance", **kw):
+        return [{"video_id": "tr1", "title": "The Bucket List Trailer",
+                 "channel": "Movies"}]
+    patch_server("search_youtube_videos", search)
+    patch_server("filter_blocked_videos", lambda hits: hits)
+
+    res = client.post("/session/message", json={
+        "session_id": session, "message": "trailer for the bucket list",
+        "provider": "vllm", "model": "nemotron35", "current_canvas": EMPTY})
+
+    assert any(d.get("widget_type") == "youtube_player"
+               for d in _events(res.text, "debug")), res.text
+    assert not any('data-widget-type="checklist"' in (c.get("content") or "")
+                   for c in _events(res.text, "component")), res.text
+
+
+def test_watch_list_two_words_is_a_checklist(patch_server):
+    session = "test-session-watch-list-spaced"
+    _seed(session)
+
+    async def fake_items(_prompt):
+        return {"title": "Horror Watch List", "items": ["The Thing"]}
+    patch_server("fast_llm_json", fake_items)
+
+    res = client.post("/session/message", json={
+        "session_id": session, "message": "make a watch list of horror movies",
+        "provider": "vllm", "model": "nemotron35", "current_canvas": EMPTY})
+
+    assert any(d.get("widget_type") == "checklist"
+               for d in _events(res.text, "debug")), res.text
