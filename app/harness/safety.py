@@ -148,7 +148,7 @@ def is_pr_spam_item(item: Dict[str, Any]) -> bool:
     if not isinstance(item, dict):
         return False
     title = str(item.get("title") or "")
-    source = str(item.get("publisher") or item.get("source") or item.get("domain") or "")
+    source = str(item.get("publisher") or item.get("source") or item.get("meta") or item.get("domain") or "")
     url = str(item.get("url") or "")
     blob = f"{title} {source} {url}".lower()
     if any(sig in blob for sig in _PR_SPAM_SIGNATURES):

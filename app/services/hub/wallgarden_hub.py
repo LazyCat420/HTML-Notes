@@ -253,7 +253,7 @@ class WallgardenHub:
             out["playlists"] = _extract_playlists(fields, limit)
         if sec in ("all", "profile", "taste"):
             await self._attach_profile_section(fields, out)
-        if sec == "watched":
+        if sec in ("all", "watched"):
             watched = sorted(((vid, ts) for vid, ts in (fields.get("watched") or {}).items()), key=lambda kv: kv[1] or 0, reverse=True)
             out["watched"] = [{"video_id": vid, "watched_at": ts} for vid, ts in watched[:limit]]
         return out

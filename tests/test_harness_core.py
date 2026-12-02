@@ -452,3 +452,24 @@ async def test_loop_does_not_duplicate_title_echo_before_fallback_reply():
     frames = [json.loads(f[6:]) for f in [x async for x in harness.run_turn(ctx)] if f.startswith("data: ")]
     chunks = [f["content"] for f in frames if f.get("type") == "chunk"]
     assert chunks == ["Mortal Kombat 2 is the 2026 theatrical sequel featuring Karl Urban as Johnny Cage."], chunks
+
+
+def test_filter_and_rank_news_logs_and_applies_fallback_dedupe_on_ranker_error(caplog, monkeypatch):
+    import logging
+    from app import content_quality
+    from app.harness.safety import filter_and_rank_news_items
+
+    def _boom(_items):
+        raise RuntimeError("ranker exploded")
+
+    monkeypatch.setattr(content_quality, "rank_and_filter_content_items", _boom)
+    rows = [
+        {"title": "Fed Holds Rates", "url": "https://reuters.com/fed", "meta": "Reuters"},
+        {"title": "Fed Holds Rates", "url": "https://reuters.com/fed", "meta": "Reuters"},
+        {"title": "Acme Corp Announces Q3", "url": "https://globenewswire.com/acme", "meta": "GlobeNewswire"},
+    ]
+    with caplog.at_level(logging.WARNING, logger="html_notes.harness.safety"):
+        kept = filter_and_rank_news_items(rows)
+    assert len(kept) == 1
+    assert kept[0]["title"] == "Fed Holds Rates"
+    assert any("content_quality ranking failed" in rec.message for rec in caplog.records)

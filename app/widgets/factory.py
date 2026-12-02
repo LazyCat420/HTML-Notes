@@ -1320,6 +1320,7 @@ def render_mini_music_player(widget_id: str, config: dict) -> str:
         "cardUrl": WALKMAN_CARD_URL,
         "wallgardenUrl": WALLGARDEN_URL,
         **({"streamTicket": stream_ticket} if stream_ticket else {}),
+        **({"authEnabled": True} if (config.get("auth_enabled") or config.get("authEnabled")) else {}),
         **({"tracks": tracks[:40]} if tracks else {}),
         **({"queueLabel": queue_label} if queue_label else {}),
         **({"endless": bool(endless)} if endless is not None else {}),

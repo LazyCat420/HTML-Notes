@@ -246,3 +246,97 @@ async def test_music_hub_smart_mix_and_stream_ticket_when_auth_enabled():
     ticket = await hub.mint_stream_ticket("/volume1/Music/Ambient/Focus.mp3")
     assert ticket["auth_enabled"] is True
     assert ticket["ticket"] == "hmac-60s-ticket"
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_music_hub_refreshes_401_token_and_preserves_cache_on_error(monkeypatch):
+    monkeypatch.setenv("MUSIC_PLAYER_API_TOKEN", "")
+    monkeypatch.setenv("MUSIC_PLAYER_PASSWORD", "secret-pass")
+    hub = MusicHub(base_url="http://music.test:8002")
+    hub._bearer_token = "expired-jwt"
+
+    status_route = respx.get("http://music.test:8002/api/auth/status").mock(
+        return_value=httpx.Response(200, json={"auth_enabled": True})
+    )
+    login_route = respx.post("http://music.test:8002/api/auth/login").mock(
+        return_value=httpx.Response(200, json={"access_token": "fresh-jwt"})
+    )
+    tracks_route = respx.get("http://music.test:8002/api/tracks").mock(
+        side_effect=[
+            httpx.Response(401, json={"detail": "expired"}),
+            httpx.Response(200, json=[{"path": "/music/a.mp3", "title": "Track A", "artist": "Art"}]),
+            httpx.Response(503, json={"detail": "unavailable"}),
+        ]
+    )
+
+    tracks = await hub.get_local_tracks(force=True)
+    assert len(tracks) == 1
+    assert tracks[0]["title"] == "Track A"
+    assert login_route.call_count == 1
+    assert hub._bearer_token == "fresh-jwt"
+    assert status_route.call_count == 1
+
+    # On subsequent failure, stale cache is preserved rather than overwritten with [].
+    tracks_after_err = await hub.get_local_tracks(force=True)
+    assert len(tracks_after_err) == 1
+    assert tracks_after_err[0]["title"] == "Track A"
+    assert tracks_route.call_count == 3
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_music_hub_caches_non_200_auth_status_probe():
+    hub = MusicHub(base_url="http://music.test:8002")
+    status_route = respx.get("http://music.test:8002/api/auth/status").mock(
+        return_value=httpx.Response(502)
+    )
+    assert await hub._probe_auth_enabled() is False
+    assert await hub._probe_auth_enabled() is False
+    assert status_route.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_music_play_rejects_unknown_smart_mix_and_empty_favorites(monkeypatch):
+    from app.harness.hooks import HarnessTurnContext
+    from app.harness.tools import music_tools
+
+    async def _empty_favs(*, limit=50, force=False):
+        return []
+
+    async def _bad_mix(name, limit=30):
+        return {"is_error": True, "error": f"Unknown smart mix '{name}'."}
+
+    monkeypatch.setattr(music_tools.music_hub, "get_favorites", _empty_favs)
+    monkeypatch.setattr(music_tools.music_hub, "get_smart_mix", _bad_mix)
+
+    ctx = HarnessTurnContext(session_id="sess-music-err", user_message="play chill mix")
+    res_mix = await music_tools._music_play(music_tools.MusicPlayArgs(mode="smart_mix", query="chill"), ctx)
+    assert res_mix.get("is_error") is True
+    assert "chill" in res_mix.get("error", "")
+
+    res_fav = await music_tools._music_play(music_tools.MusicPlayArgs(mode="favorites", query="my favorites"), ctx)
+    assert res_fav.get("is_error") is True
+    assert not ctx.canvas_mutated
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_wallgarden_get_library_all_includes_watched_sorted():
+    hub = WallgardenHub(base_url="http://wg.test:8007")
+    respx.get("http://wg.test:8007/sync/global").mock(
+        return_value=httpx.Response(200, json={
+            "fields": {
+                "queue": [],
+                "video_ratings": {},
+                "playlists": [],
+                "watched": {"vidOld": 100, "vidNew": 500},
+                "blocked_channels": {},
+            }
+        })
+    )
+    respx.get("http://wg.test:8007/sync/brain/recommendations").mock(
+        return_value=httpx.Response(200, json={"recommendations": []})
+    )
+    lib = await hub.get_library(section="all", limit=10)
+    assert [w["video_id"] for w in lib.get("watched", [])] == ["vidNew", "vidOld"]

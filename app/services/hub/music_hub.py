@@ -158,16 +158,19 @@ class MusicHub:
         now = time.time()
         if self._auth_enabled is not None and (now - self._auth_checked_at) <= 300:
             return self._auth_enabled
+        enabled = False
         try:
             async with httpx.AsyncClient(timeout=3.0) as client:
                 r = await client.get(f"{self.base_url}/api/auth/status")
                 if r.status_code == 200:
-                    self._auth_enabled = bool((r.json() or {}).get("auth_enabled"))
-                    self._auth_checked_at = now
-                    return self._auth_enabled
-        except Exception:
-            self._auth_enabled = False
-        return bool(self._auth_enabled)
+                    enabled = bool((r.json() or {}).get("auth_enabled"))
+                else:
+                    logger.warning("music-player /api/auth/status -> HTTP %s", r.status_code)
+        except Exception as e:
+            logger.warning("music-player /api/auth/status probe failed: %s", e)
+        self._auth_enabled = enabled
+        self._auth_checked_at = now
+        return enabled
 
     async def _acquire_bearer_token(self) -> str:
         from app import config as _cfg
@@ -183,14 +186,17 @@ class MusicHub:
                 r = await client.post(f"{self.base_url}/api/auth/login", json={"password": pw})
                 if r.status_code == 200:
                     return str((r.json() or {}).get("access_token") or "")
+                logger.warning("music-player login -> HTTP %s", r.status_code)
         except Exception as e:
             logger.warning("music-player login failed: %s", e)
         return ""
 
-    async def _auth_headers(self) -> Dict[str, str]:
+    async def _auth_headers(self, *, force_refresh: bool = False) -> Dict[str, str]:
         """Return Bearer headers if `music-player` has `auth_enabled=true`."""
         if not await self._probe_auth_enabled():
             return {}
+        if force_refresh:
+            self._bearer_token = ""
         if not self._bearer_token:
             self._bearer_token = await self._acquire_bearer_token()
         return {"Authorization": f"Bearer {self._bearer_token}"} if self._bearer_token else {}
@@ -207,8 +213,16 @@ class MusicHub:
                     params={"resource": resource},
                     headers=headers,
                 )
+                if r.status_code in (401, 403):
+                    headers = await self._auth_headers(force_refresh=True)
+                    r = await client.get(
+                        f"{self.base_url}/api/auth/stream-ticket",
+                        params={"resource": resource},
+                        headers=headers,
+                    )
                 if r.status_code == 200:
                     return {"auth_enabled": True, "ticket": str((r.json() or {}).get("ticket") or "")}
+                logger.warning("music-player stream-ticket -> HTTP %s", r.status_code)
         except Exception as e:
             logger.warning("music-player stream-ticket mint failed: %s", e)
         return {"auth_enabled": bool(self._auth_enabled), "ticket": ""}
@@ -218,9 +232,13 @@ class MusicHub:
         try:
             async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=3.0)) as client:
                 resp = await client.get(f"{self.base_url}{path}", params=params, headers=headers)
+                if resp.status_code in (401, 403) and self._auth_enabled:
+                    logger.warning("music-player GET %s -> HTTP %s; refreshing bearer token", path, resp.status_code)
+                    headers = await self._auth_headers(force_refresh=True)
+                    resp = await client.get(f"{self.base_url}{path}", params=params, headers=headers)
                 if resp.status_code == 200:
                     return resp.json()
-                logger.debug("music-player GET %s -> HTTP %s", path, resp.status_code)
+                logger.warning("music-player GET %s -> HTTP %s", path, resp.status_code)
         except Exception as e:
             logger.debug("music-player GET %s failed: %s", path, e)
         return None
@@ -229,7 +247,10 @@ class MusicHub:
         now = time.time()
         if not force and self._tracks_cache and (now - self._tracks_cache[0]) < _CATALOG_TTL_S:
             return self._tracks_cache[1]
-        raw_list = _unwrap_list(await self._get_json("/api/tracks", timeout=12.0), "tracks")
+        raw = await self._get_json("/api/tracks", timeout=12.0)
+        if raw is None:
+            return self._tracks_cache[1] if self._tracks_cache else []
+        raw_list = _unwrap_list(raw, "tracks")
         tracks = [t for t in (normalize_track(r, default_source="local") for r in raw_list) if t]
         self._tracks_cache = (now, tracks)
         return tracks
@@ -238,7 +259,10 @@ class MusicHub:
         now = time.time()
         if not force and self._favorites_cache and (now - self._favorites_cache[0]) < _CATALOG_TTL_S:
             return self._favorites_cache[1][:limit]
-        raw_list = _unwrap_list(await self._get_json("/api/favorites", timeout=8.0), "favorites")
+        raw = await self._get_json("/api/favorites", timeout=8.0)
+        if raw is None:
+            return self._favorites_cache[1][:limit] if self._favorites_cache else []
+        raw_list = _unwrap_list(raw, "favorites")
         favs = [t for t in (normalize_track(r, default_source="local") for r in raw_list) if t]
         self._favorites_cache = (now, favs)
         return favs[:limit]

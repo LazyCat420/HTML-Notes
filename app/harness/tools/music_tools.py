@@ -79,18 +79,41 @@ async def _resolve_auto_or_local_queue(
 
 
 async def _resolve_smart_mix(q_norm: str) -> Tuple[List[Dict[str, Any]], str, str, Optional[Dict[str, Any]]]:
-    mix_key = q_norm if q_norm in VALID_SMART_MIXES else "flow-state"
+    mix_key = q_norm or "flow-state"
     res = await music_hub.get_smart_mix(mix_key, limit=30)
     if res.get("is_error"):
         return [], "", "smart_mix", res
-    return res.get("tracks") or [], mix_key.replace("-", " ").title(), "smart_mix", None
+    tracks = res.get("tracks") or []
+    if not tracks:
+        return [], "", "smart_mix", {
+            "is_error": True,
+            "error": f"Smart mix '{mix_key}' returned no tracks.",
+        }
+    return tracks, mix_key.replace("-", " ").title(), "smart_mix", None
+
+
+async def _resolve_favorites() -> Tuple[List[Dict[str, Any]], str, str, Optional[Dict[str, Any]]]:
+    favs = await music_hub.get_favorites(limit=50)
+    if not favs:
+        return [], "", "favorites", {
+            "is_error": True,
+            "error": "No favorite tracks were found in music-player.",
+        }
+    return favs, "Your Favorites", "favorites", None
 
 
 async def _resolve_playlist(q: str) -> Tuple[List[Dict[str, Any]], str, str, Optional[Dict[str, Any]]]:
     res = await music_hub.get_playlist_tracks(q)
     if res.get("is_error"):
         return [], "", "playlist", res
-    return res.get("tracks") or [], f"Playlist: {res.get('name') or q}", "playlist", None
+    tracks = res.get("tracks") or []
+    label = res.get("name") or q
+    if not tracks:
+        return [], "", "playlist", {
+            "is_error": True,
+            "error": f"Playlist '{label}' has no tracks.",
+        }
+    return tracks, f"Playlist: {label}", "playlist", None
 
 
 async def _resolve_music_queue(
@@ -103,7 +126,7 @@ async def _resolve_music_queue(
     if mode == "smart_mix" or (mode == "auto" and q_norm in VALID_SMART_MIXES):
         return await _resolve_smart_mix(q_norm)
     if mode == "favorites" or (mode == "auto" and q.lower() in _FAVORITES_QUERIES):
-        return await music_hub.get_favorites(limit=50), "Your Favorites", "favorites", None
+        return await _resolve_favorites()
     if mode == "playlist":
         return await _resolve_playlist(q)
     if mode in ("auto", "local") and q:
@@ -126,6 +149,7 @@ async def _build_walkman_config(
             "queueLabel": queue_label,
             "endless": False,
             "stream_ticket": ticket_info.get("ticket", ""),
+            "auth_enabled": bool(ticket_info.get("auth_enabled")),
         }, False
     term = q or "lo-fi"
     return {

@@ -1024,6 +1024,10 @@ document.addEventListener('alpine:init', () => {
         webBase: cfg.webBase || `http://${window.location.hostname}:3232`,
         wallgardenUrl: cfg.wallgardenUrl || 'http://10.0.0.16:8007',
         streamTicket: cfg.streamTicket || '',
+        streamAuthEnabled: !!cfg.authEnabled,
+        streamTicketResource: (Array.isArray(cfg.tracks) && cfg.tracks[0]) ? (cfg.tracks[0].path || cfg.tracks[0].id || '') : '',
+        streamTicketMintedAt: cfg.streamTicket ? Date.now() : 0,
+        ticketLoadSeq: 0,
         initialTracks: Array.isArray(cfg.tracks) ? cfg.tracks : [],
         queueLabel: cfg.queueLabel || '',
         isEndless: cfg.endless !== false,
@@ -1594,23 +1598,50 @@ document.addEventListener('alpine:init', () => {
             this.currentTime = 0;
         },
 
-        loadTrack() {
+        buildStreamUrl(track, ticket = '') {
+            if (track.isYoutube) {
+                const streamUrl = `${this.base}/api/youtube/stream/${encodeURIComponent(track.id)}`;
+                return ticket ? `${streamUrl}?ticket=${encodeURIComponent(ticket)}` : streamUrl;
+            }
+            const encodedPath = encodeURIComponent(track.path);
+            const baseLocal = `${this.base}/api/music/stream?path=${encodedPath}`;
+            return ticket ? `${baseLocal}&ticket=${encodeURIComponent(ticket)}` : baseLocal;
+        },
+
+        loadTrack({ shouldPlay = false } = {}) {
             this.pruneAhead();
             if (!this.currentTrack) return;
             if (!this.audio) {
                 this.audio = new Audio();
             }
-            this.beginPlaySession(this.currentTrack);
+            const track = this.currentTrack;
+            this.beginPlaySession(track);
             this.audio.volume = this.isMuted ? 0 : this.volume;
-            if (this.currentTrack.isYoutube) {
-                const streamUrl = `${this.base}/api/youtube/stream/${encodeURIComponent(this.currentTrack.id)}`;
-                this.audio.src = this.streamTicket ? `${streamUrl}?ticket=${encodeURIComponent(this.streamTicket)}` : streamUrl;
+            const resource = track.isYoutube ? track.id : track.path;
+            const ticketFresh = this.streamTicket
+                && this.streamTicketResource === resource
+                && (Date.now() - this.streamTicketMintedAt) < 45000;
+            if (this.streamAuthEnabled && !ticketFresh) {
+                const seq = ++this.ticketLoadSeq;
+                this.fetchJson(`/api/hub/music/stream-ticket?resource=${encodeURIComponent(resource)}`, 5000)
+                    .then(d => {
+                        if (seq !== this.ticketLoadSeq || !this.audio || this.currentTrack !== track) return;
+                        const tok = (d && d.ticket) || '';
+                        this.streamTicket = tok;
+                        this.streamTicketResource = resource;
+                        this.streamTicketMintedAt = tok ? Date.now() : 0;
+                        this.audio.src = this.buildStreamUrl(track, tok);
+                        if (shouldPlay) {
+                            this.audio.play().catch(e => {
+                                console.warn('[MusicPlayer] Autoplay prevented by browser policy.', e);
+                                this.isPlaying = false;
+                            });
+                        }
+                    });
             } else {
-                const encodedPath = encodeURIComponent(this.currentTrack.path);
-                const baseLocal = `${this.base}/api/music/stream?path=${encodedPath}`;
-                this.audio.src = this.streamTicket ? `${baseLocal}&ticket=${encodeURIComponent(this.streamTicket)}` : baseLocal;
+                this.audio.src = this.buildStreamUrl(track, this.streamTicket);
             }
-            this.recordPlayHistory(this.currentTrack);
+            this.recordPlayHistory(track);
             this.maybeRefill();
         },
 
@@ -1622,9 +1653,16 @@ document.addEventListener('alpine:init', () => {
                 this.flushPlayEvent(auto ? 'skip' : 'replace');
             }
             this.currentIndex = i;
-            this.loadTrack();
             const shouldPlay = auto ? this.autoplayWanted : true;
-            if (shouldPlay && this.audio) {
+            this.loadTrack({ shouldPlay });
+            const track = this.currentTrack;
+            const resource = track ? (track.isYoutube ? track.id : track.path) : '';
+            const awaitingFreshTicket = this.streamAuthEnabled && !(
+                this.streamTicket
+                && this.streamTicketResource === resource
+                && (Date.now() - this.streamTicketMintedAt) < 45000
+            );
+            if (shouldPlay && this.audio && !awaitingFreshTicket) {
                 this.audio.play().catch(e => {
                     console.warn('[MusicPlayer] Autoplay prevented by browser policy.', e);
                     this.isPlaying = false;
