@@ -71,8 +71,8 @@ class HarnessTurnContext:
     provider: Optional[str] = None
     model: Optional[str] = None
     req_seq: int = 0
-    max_iterations: int = 8
-    max_tool_calls: int = 10
+    max_iterations: int = 5
+    max_tool_calls: int = 6
 
     # Mutable turn state
     canvas_context_block: str = ""

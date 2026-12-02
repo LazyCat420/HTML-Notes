@@ -1,16 +1,39 @@
 """Canvas DOM & widget management tools for html-notes's in-repo harness."""
 from __future__ import annotations
 
+import json
+import re
 import uuid
 from typing import Any, Dict, Literal, Optional, Tuple
 
 from bs4 import BeautifulSoup
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.canvas_dismiss import sanitize_widget_id
 from app.harness.hooks import CommittedWidget, HarnessTurnContext
 from app.harness.hydration import WIDGET_CATALOG, commit_widget_to_canvas
 from app.harness.registry import ToolRegistry, ToolSpec, tool_registry
+
+_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
+
+
+def _coerce_config_dict(raw: Any) -> Any:
+    """Repair JSON-stringified `config` payloads emitted by smaller local models (e.g. nemotron35)."""
+    if raw is None:
+        return {}
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str):
+        cleaned = _FENCE_RE.sub("", raw.strip()).strip()
+        if not cleaned:
+            return {}
+        try:
+            parsed = json.loads(cleaned)
+            if isinstance(parsed, dict):
+                return parsed
+        except json.JSONDecodeError:
+            return raw
+    return raw
 
 
 class CanvasUpsertWidgetArgs(BaseModel):
@@ -24,12 +47,17 @@ class CanvasUpsertWidgetArgs(BaseModel):
     ] = Field(..., description="Registered canvas widget type from WIDGET_CATALOG.")
     config: Dict[str, Any] = Field(
         default_factory=dict,
-        description="Structured widget configuration payload (hydrated automatically server-side).",
+        description="Structured widget configuration payload (JSON object, hydrated server-side).",
     )
     widget_id: Optional[str] = Field(
         default=None,
         description="Optional existing widget ID to update in place instead of creating a new card.",
     )
+
+    @field_validator("config", mode="before")
+    @classmethod
+    def _parse_stringified_config(cls, value: Any) -> Any:
+        return _coerce_config_dict(value)
 
 
 class CanvasRemoveWidgetArgs(BaseModel):
@@ -71,7 +99,13 @@ async def _canvas_upsert_widget(args: CanvasUpsertWidgetArgs, ctx: HarnessTurnCo
         )
     )
     ctx.emit_raw_sse(evt)
-    return {"success": True, "widget_id": rid, "widget_type": wtype, "title": str(cfg.get("title") or "")}
+    return {
+        "success": True,
+        "widget_id": rid,
+        "widget_type": wtype,
+        "title": str(cfg.get("title") or ""),
+        "note": "Widget is live on the canvas. End now with 1-2 short spoken sentences (<=25 words) summarizing the key takeaway; do not repeat the card.",
+    }
 
 
 async def _canvas_remove_widget(args: CanvasRemoveWidgetArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:

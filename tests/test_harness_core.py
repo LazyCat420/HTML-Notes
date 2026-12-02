@@ -473,3 +473,141 @@ def test_filter_and_rank_news_logs_and_applies_fallback_dedupe_on_ranker_error(c
     assert len(kept) == 1
     assert kept[0]["title"] == "Fed Holds Rates"
     assert any("content_quality ranking failed" in rec.message for rec in caplog.records)
+
+
+def test_filter_and_rank_news_works_with_real_content_quality_list_return(caplog):
+    import logging
+    from app import content_quality
+    from app.harness.safety import filter_and_rank_news_items
+
+    content_quality.init_content_quality_tables()
+    rows = [
+        {"title": "Fed Holds Rates Steady", "url": "https://reuters.com/fed", "meta": "Reuters"},
+        {"title": "Acme Corp Announces Q3", "url": "https://globenewswire.com/acme", "meta": "GlobeNewswire"},
+    ]
+    with caplog.at_level(logging.WARNING, logger="html_notes.harness.safety"):
+        kept = filter_and_rank_news_items(rows)
+    assert [r["title"] for r in kept] == ["Fed Holds Rates Steady"]
+    assert not any("content_quality ranking failed" in rec.message for rec in caplog.records)
+
+
+def test_history_folded_into_system_summary_without_toolless_assistant_turns():
+    from app.harness.hooks import HarnessTurnContext
+    from app.harness.loop import _build_initial_messages
+
+    ctx = HarnessTurnContext(session_id="sess-hist", user_message="what is the movie Werwulf about?")
+    history = [
+        {"role": "user", "content": "stock market news for the day"},
+        {"role": "assistant", "content": "SPY flat. [Canvas updated: data_card 'Market'] <!--CANVAS_HTML_START--><div>raw</div><!--CANVAS_HTML_END-->"},
+        {"role": "user", "content": "what is the movie Werwulf about?"},
+    ]
+    msgs = _build_initial_messages(ctx, history)
+    assert [m["role"] for m in msgs] == ["system", "user"]
+    assert "PRIOR SESSION SUMMARY" in msgs[0]["content"]
+    assert "SPY flat." in msgs[0]["content"]
+    assert "[Canvas updated" not in msgs[0]["content"]
+    assert "CANVAS_HTML_START" not in msgs[0]["content"]
+
+
+def test_tool_scope_trims_menu_and_adds_domain_tools():
+    from app.harness.hooks import HarnessTurnContext
+    from app.harness.tool_scope import select_openai_tools
+    from app.harness.tools import register_all_tools
+
+    reg = register_all_tools()
+    movie_tools = {t["function"]["name"] for t in select_openai_tools(reg, HarnessTurnContext(session_id="s", user_message="what is the movie Werwulf about?"))}
+    assert "web_search" in movie_tools and "canvas_upsert_widget" in movie_tools
+    assert len(movie_tools) <= 10
+    assert "market_briefing" not in movie_tools
+
+    market_tools = {t["function"]["name"] for t in select_openai_tools(reg, HarnessTurnContext(session_id="s", user_message="stock market news for the day"))}
+    assert "market_briefing" in market_tools and "stock_analysis" in market_tools
+
+    music_tools = {t["function"]["name"] for t in select_openai_tools(reg, HarnessTurnContext(session_id="s", user_message="play my favorites"))}
+    assert "music_play" in music_tools and "music_search" in music_tools
+
+
+def test_canvas_upsert_coerces_stringified_json_config():
+    from app.harness.tools.canvas_tools import CanvasUpsertWidgetArgs
+
+    args = CanvasUpsertWidgetArgs(
+        widget_type="data_card",
+        config='{"title": "Werwulf (2026)", "overview": "Robert Eggers folk horror"}',
+    )
+    assert isinstance(args.config, dict)
+    assert args.config["title"] == "Werwulf (2026)"
+
+
+@pytest.mark.asyncio
+async def test_nemotron_hybrid_thinking_and_stop_fast_after_widget_commit(monkeypatch):
+    from app import database
+    from app.harness.hooks import HarnessTurnContext
+    from app.harness.llm_gateway import LLMStreamEvent
+    from app.harness.loop import AgentHarness
+    from app.harness.tools import register_all_tools, research_tools
+
+    sid = "sess-nemo-hybrid"
+    database.create_chat_session(sid, "Nemo Hybrid")
+    reg = register_all_tools()
+
+    async def _fake_search(args, ctx):
+        return {"query": args.query, "results": [{"title": "Werwulf (2026)", "url": "https://example.com", "snippet": "Robert Eggers 2026 film."}]}
+
+    monkeypatch.setattr(reg.get("web_search"), "handler", _fake_search)
+
+    calls_seen = []
+
+    class _HybridGateway:
+        async def stream_chat(self, messages, **kwargs):
+            calls_seen.append({
+                "thinking": kwargs.get("thinking"),
+                "max_tokens": kwargs.get("max_tokens"),
+                "has_tools": bool(kwargs.get("tools")),
+            })
+            step = len(calls_seen)
+            if step == 1:
+                yield LLMStreamEvent(
+                    kind="tool_call",
+                    tool_calls=[{"id": "c1", "type": "function", "function": {"name": "web_search", "arguments": '{"query": "Werwulf 2026 movie"}'}}],
+                    finish_reason="tool_calls",
+                )
+                yield LLMStreamEvent(kind="finish", finish_reason="tool_calls")
+            elif step == 2:
+                yield LLMStreamEvent(
+                    kind="tool_call",
+                    tool_calls=[{"id": "c2", "type": "function", "function": {"name": "canvas_upsert_widget", "arguments": json.dumps({"widget_type": "data_card", "config": '{"title":"Werwulf (2026)","overview":"Robert Eggers Dec 2026 folk horror."}'})}}],
+                    finish_reason="tool_calls",
+                )
+                yield LLMStreamEvent(kind="finish", finish_reason="tool_calls")
+            else:
+                yield LLMStreamEvent(kind="text_delta", text="Added a Werwulf (2026) card to your canvas — Robert Eggers' medieval werewolf film hits theaters Christmas Day 2026.")
+                yield LLMStreamEvent(kind="finish", finish_reason="stop")
+
+    harness = AgentHarness(registry=reg, gateway=_HybridGateway())
+    ctx = HarnessTurnContext(session_id=sid, user_message="what is the movie Werwulf about?", model="nemotron35", provider="vllm")
+    frames = [f async for f in harness.run_turn(ctx)]
+    assert len(calls_seen) == 3
+    # Step 1: fast tool selection (thinking=False)
+    assert calls_seen[0]["thinking"] is False and calls_seen[0]["has_tools"] is True
+    # Step 2: widget synthesis after search evidence (thinking=True on nemotron)
+    assert calls_seen[1]["thinking"] is True and calls_seen[1]["has_tools"] is True
+    # Step 3: stop-fast brief reply after widget committed (tools=None, max_tokens=180, thinking=False)
+    assert calls_seen[2]["thinking"] is False and calls_seen[2]["has_tools"] is False and calls_seen[2]["max_tokens"] == 180
+    assert any('"status": "in-repo (nemotron35)"' in f for f in frames)
+
+
+def test_llm_gateway_skips_404_nemotron_shim_and_prioritizes_cached_model():
+    import time
+    from app.harness import llm_gateway as gw_mod
+
+    gw_mod.reset_caches()
+    gw = gw_mod.LLMGateway(
+        las_url="http://las.test:5591",
+        shim_path="/vllm-shim/qwen",
+        fallback_endpoints=["http://10.0.0.141:8000", "http://10.0.0.30:8000"],
+    )
+    gw_mod._MODEL_CACHE["http://10.0.0.30:8000"] = (time.time(), ["nemotron35"])
+    bases = gw.candidate_bases(provider="vllm", explicit_model="nemotron35")
+    assert all("/vllm-shim/nemotron" not in b for b in bases)
+    assert bases[0] == "http://10.0.0.30:8000"
+    gw_mod.reset_caches()

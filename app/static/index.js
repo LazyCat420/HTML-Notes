@@ -3430,12 +3430,9 @@ document.addEventListener("DOMContentLoaded", () => {
         const turnStartedAt = Date.now();
         let sawDoneEvent = false;
         let sawErrorEvent = false;
-        // Only wipe the shared speech queue when this is the ONLY turn running.
-        // Unconditionally clearing here meant that firing three questions in
-        // quick succession cut question 1's spoken answer off mid-sentence the
-        // instant question 2 launched — the answer had arrived, it just never
-        // finished being read. Same rule the exec-log already uses below.
-        if (activeTurns.size <= 1) clearSpeechQueue();
+        // Always clear stale speech/overlay backlog when the user sends a new prompt
+        // so previous spoken sentences never hold the new turn hostage.
+        clearSpeechQueue();
 
         // Leave provider empty unless the user/dropdown picked an entry so the
         // server discovers the live box via PREFERRED_AGENT_PROVIDERS + /v1/models.
@@ -4648,6 +4645,8 @@ document.addEventListener("DOMContentLoaded", () => {
     // ─── TTS & CHAT HISTORY UTILS ─────────────────────────────
     let sentenceBuffer = "";
     const ttsQueue = [];
+    const MAX_TTS_SENTENCES_PER_TURN = 3;
+    let turnTtsCount = 0;
     let isProcessingQueue = false;
     let currentAudio = null;
     const ttsAudioCache = new Map();
@@ -4866,6 +4865,14 @@ document.addEventListener("DOMContentLoaded", () => {
             return;
         }
 
+        // Never queue silent/hostage speech overlays when muted, TTS is offline,
+        // or the turn already spoke its concise summary cap. Reveal any held widget right away.
+        if (state.isMuted || !ttsAvailable() || turnTtsCount >= MAX_TTS_SENTENCES_PER_TURN) {
+            if (widgetId) revealWidget(widgetId); else revealAllPending();
+            return;
+        }
+        turnTtsCount++;
+
         if (ttsAudioCache.has(cleanText)) {
             const cached = ttsAudioCache.get(cleanText);
             const item = {
@@ -4958,6 +4965,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
         isProcessingQueue = false;
         sentenceBuffer = "";
+        turnTtsCount = 0;
     }
 
     // The model's PROCESS commentary, which must never be read aloud. Observed
@@ -5045,52 +5053,55 @@ document.addEventListener("DOMContentLoaded", () => {
                 }, 400);
             };
 
-            if (state.isMuted) {
-                const simulationDuration = Math.max(1500, words.length * 300);
-                setTimeout(fadeAndFinish, simulationDuration);
-            } else {
-                // Await background fetch to complete if it's still fetching
-                if (item.fetchPromise) {
-                    await item.fetchPromise;
-                }
+            const dismissImmediately = () => {
+                overlay.style.display = "none";
+                overlay.innerHTML = "";
+                overlay.classList.remove("sentence-fade-out");
+                revealAllPending();
+                resolve();
+            };
 
-                if (item.status === 'ready' && item.audio) {
-                    primeAudioPlayback();
-                    currentAudio = item.audio;
-                    
-                    item.audio.onended = () => {
-                        URL.revokeObjectURL(item.audioUrl);
-                        if (currentAudio === item.audio) {
-                            currentAudio = null;
-                        }
-                        fadeAndFinish();
-                    };
-                    
-                    item.audio.onerror = (err) => {
-                        console.error("Audio playback error:", err);
-                        URL.revokeObjectURL(item.audioUrl);
-                        if (currentAudio === item.audio) {
-                            currentAudio = null;
-                        }
-                        const fallbackDuration = Math.max(1500, words.length * 300);
-                        setTimeout(fadeAndFinish, fallbackDuration);
-                    };
-                    
-                    item.audio.play().catch(err => {
-                        console.error("Audio play failed:", err);
-                        URL.revokeObjectURL(item.audioUrl);
-                        if (currentAudio === item.audio) {
-                            currentAudio = null;
-                        }
-                        const fallbackDuration = Math.max(1500, words.length * 300);
-                        setTimeout(fadeAndFinish, fallbackDuration);
-                    });
-                } else {
-                    // Fallback to silent simulation if fetch failed
-                    console.warn("Background fetch failed or was not initialized, falling back to silent visualization.");
-                    const fallbackDuration = Math.max(1500, words.length * 300);
-                    setTimeout(fadeAndFinish, fallbackDuration);
-                }
+            if (state.isMuted) {
+                dismissImmediately();
+                return;
+            }
+            // Await background fetch to complete if it's still fetching
+            if (item.fetchPromise) {
+                await item.fetchPromise;
+            }
+
+            if (item.status === 'ready' && item.audio) {
+                primeAudioPlayback();
+                currentAudio = item.audio;
+
+                item.audio.onended = () => {
+                    URL.revokeObjectURL(item.audioUrl);
+                    if (currentAudio === item.audio) {
+                        currentAudio = null;
+                    }
+                    fadeAndFinish();
+                };
+
+                item.audio.onerror = (err) => {
+                    console.error("Audio playback error:", err);
+                    URL.revokeObjectURL(item.audioUrl);
+                    if (currentAudio === item.audio) {
+                        currentAudio = null;
+                    }
+                    dismissImmediately();
+                };
+
+                item.audio.play().catch(err => {
+                    console.error("Audio play failed:", err);
+                    URL.revokeObjectURL(item.audioUrl);
+                    if (currentAudio === item.audio) {
+                        currentAudio = null;
+                    }
+                    dismissImmediately();
+                });
+            } else {
+                // TTS failed or was unavailable — never trap the user in a silent timer loop.
+                dismissImmediately();
             }
         });
     }

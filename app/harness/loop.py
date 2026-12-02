@@ -18,10 +18,12 @@ from app.harness.hooks import HarnessTurnContext, HookPipeline, _needs_fallback_
 from app.harness.llm_gateway import LLMGateway, LLMGatewayError, get_llm_gateway
 from app.harness.prompt import build_system_prompt
 from app.harness.registry import ToolRegistry, tool_registry
+from app.harness.tool_scope import select_openai_tools
 
 logger = logging.getLogger("html_notes.harness.loop")
 
 _CANVAS_BLOCK_RE = re.compile(r"<!--CANVAS_HTML_START-->.*?<!--CANVAS_HTML_END-->", re.DOTALL)
+_CANVAS_TAG_RE = re.compile(r"\[Canvas updated[^\]]*\]", re.IGNORECASE)
 _LIVE_FLUSH_THRESHOLD_WITH_TOOLS = 180
 _LIVE_FLUSH_THRESHOLD_FINAL = 40
 
@@ -38,43 +40,53 @@ def _sse(payload: Dict[str, Any]) -> str:
     return f"data: {json.dumps(payload, default=str)}\n\n"
 
 
-def _strip_canvas_block(content: str) -> str:
-    import app.main as main
-
-    if "<!--CANVAS_HTML_START-->" not in content:
-        return content
-    try:
-        return _CANVAS_BLOCK_RE.sub(lambda m: main._summarize_canvas_for_history(m.group(0)), content)
-    except Exception:
-        return _CANVAS_BLOCK_RE.sub("[Canvas updated]", content)
-
-
-def _format_history_messages(raw_history: List[Dict[str, Any]], max_messages: int = 10) -> List[Dict[str, str]]:
-    """Build compact recent chat turns for LLM context, stripping raw canvas HTML."""
-    out: List[Dict[str, str]] = []
-    for row in (raw_history or [])[-max_messages:]:
+def _summarize_history_for_system(raw_history: List[Dict[str, Any]], user_message: str, max_messages: int = 8) -> str:
+    """Fold prior turns into a compact system summary so tool-less history never poisons tool-calling."""
+    lines: List[str] = []
+    rows = list(raw_history or [])[-max_messages:]
+    # Drop trailing duplicate of the current user message if already persisted before run_turn
+    if rows and rows[-1].get("role") == "user" and str(rows[-1].get("content") or "").strip() == (user_message or "").strip():
+        rows = rows[:-1]
+    for row in rows:
         role = row.get("role")
         if role not in ("user", "assistant"):
             continue
         content = str(row.get("content") or "")
         if role == "assistant":
-            content = _strip_canvas_block(content)
-            if len(content) > 2000:
-                content = content[:2000] + "… [truncated]"
-        content = content.strip()
-        if content and content != "[tool-only turn]":
-            out.append({"role": role, "content": content})
-    return out
+            content = _CANVAS_TAG_RE.sub("", _CANVAS_BLOCK_RE.sub("", content))
+        content = " ".join(content.split()).strip()
+        if not content or content == "[tool-only turn]":
+            continue
+        label = "User" if role == "user" else "Assistant"
+        if len(content) > 180:
+            content = content[:180] + "…"
+        lines.append(f"- {label}: {content}")
+    return "\n".join(lines)
 
 
 def _build_initial_messages(ctx: HarnessTurnContext, history: Optional[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
-    messages: List[Dict[str, Any]] = [{"role": "system", "content": build_system_prompt(ctx)}]
-    hist_msgs = _format_history_messages(history or [], max_messages=10)
-    messages.extend(hist_msgs)
-    is_dup = bool(hist_msgs) and hist_msgs[-1].get("role") == "user" and hist_msgs[-1].get("content") == ctx.user_message.strip()
-    if not is_dup:
-        messages.append({"role": "user", "content": ctx.user_message})
-    return messages
+    history_summary = _summarize_history_for_system(history or [], ctx.user_message)
+    return [
+        {"role": "system", "content": build_system_prompt(ctx, history_summary=history_summary)},
+        {"role": "user", "content": ctx.user_message},
+    ]
+
+
+def _is_nemotron_target(ctx: HarnessTurnContext) -> bool:
+    model_low = (ctx.model or "").strip().lower()
+    prov_low = (ctx.provider or "").strip().lower()
+    return "nemotron" in model_low or prov_low in ("vllm", "nemotron")
+
+
+def _iteration_llm_params(ctx: HarnessTurnContext, iter_tools: Optional[List[Dict[str, Any]]]) -> Tuple[int, bool]:
+    """Choose `(max_tokens, thinking)` for this pass: brief post-widget chat, hybrid thinking on nemotron."""
+    if iter_tools is None:
+        return (180 if ctx.committed_widgets else 600), False
+    # Hybrid Nemotron mode: fast thinking=False for tool selection (1-2s),
+    # thinking=True ONLY when synthesizing a canvas widget card from fetched evidence.
+    if _is_nemotron_target(ctx) and ctx.has_information_evidence() and not ctx.canvas_mutated:
+        return 1536, True
+    return 1536, False
 
 
 def _status_label_for_tools(tool_calls: List[Dict[str, Any]]) -> str:
@@ -163,14 +175,15 @@ class AgentHarness:
     ) -> AsyncGenerator[str, None]:
         """Stream one LLM call, holding back short texts until past the title-echo/preamble threshold."""
         threshold = _LIVE_FLUSH_THRESHOLD_FINAL if iter_tools is None else _LIVE_FLUSH_THRESHOLD_WITH_TOOLS
+        max_tokens, thinking = _iteration_llm_params(ctx, iter_tools)
         async for ev in self.gateway.stream_chat(
             messages,
             tools=iter_tools,
             model=ctx.model,
             provider=ctx.provider,
             temperature=0.2,
-            max_tokens=3072,
-            thinking=False,
+            max_tokens=max_tokens,
+            thinking=thinking,
         ):
             if ev.kind == "text_delta" and ev.text:
                 state.text_parts.append(ev.text)
@@ -238,6 +251,21 @@ class AgentHarness:
             return _sse({"type": "chunk", "content": "".join(state.buffer)}), True
         return None, state.streamed_live
 
+    def _select_iter_tools(
+        self,
+        ctx: HarnessTurnContext,
+        openai_tools: List[Dict[str, Any]],
+        iteration: int,
+    ) -> Optional[List[Dict[str, Any]]]:
+        if iteration >= (ctx.max_iterations - 1):
+            return None
+        # Stop-fast once a canvas widget is cleanly committed on this turn so we never loop endlessly.
+        if ctx.canvas_mutated and ctx.committed_widgets:
+            last_err = bool(ctx.tool_history and ctx.tool_history[-1].is_error)
+            if not last_err:
+                return None
+        return openai_tools
+
     async def run_turn(
         self,
         ctx: HarnessTurnContext,
@@ -245,19 +273,26 @@ class AgentHarness:
         history: Optional[List[Dict[str, Any]]] = None,
     ) -> AsyncGenerator[str, None]:
         """Run one complete user turn and yield HTML-Notes SSE lines."""
-        yield _sse({"type": "debug", "path": "agent", "harness": "html-notes-in-repo", "query": ctx.user_message})
+        route_label = f"in-repo ({ctx.model or 'auto'})"
+        yield _sse({
+            "type": "debug",
+            "path": "agent",
+            "harness": "html-notes-in-repo",
+            "router": {"status": route_label},
+            "query": ctx.user_message,
+        })
         yield _sse({"type": "status", "message": "thinking…", "phase": "routing"})
 
         await self.hooks.pre_turn(ctx)
         messages = _build_initial_messages(ctx, history)
-        openai_tools = self.registry.openai_tools()
+        openai_tools = select_openai_tools(self.registry, ctx)
         final_text = ""
         final_streamed_live = False
 
         try:
             for iteration in range(ctx.max_iterations):
                 state = _IterationState()
-                iter_tools = openai_tools if iteration < (ctx.max_iterations - 1) else None
+                iter_tools = self._select_iter_tools(ctx, openai_tools, iteration)
                 async for line in self._stream_iteration(ctx, messages, iter_tools, state):
                     yield line
 

@@ -177,8 +177,9 @@ def filter_and_rank_news_items(items: List[Dict[str, Any]]) -> List[Dict[str, An
     try:
         from app.content_quality import rank_and_filter_content_items
 
-        ranked, _ = rank_and_filter_content_items(cleaned)
-        return ranked
+        raw = rank_and_filter_content_items(cleaned)
+        ranked = raw[0] if isinstance(raw, tuple) else raw
+        return list(ranked) if isinstance(ranked, list) else cleaned
     except Exception as e:
         logger.warning("content_quality ranking failed (%s); applying deterministic fallback dedupe", e)
         return _fallback_dedupe_items(cleaned)

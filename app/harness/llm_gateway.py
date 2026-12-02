@@ -33,7 +33,6 @@ _NON_CHAT_TOKENS = (
 
 _PROVIDER_TO_SHIM: Dict[str, str] = {
     "vllm-2": "qwen", "vllm-4": "qwen", "vllm-5": "qwen", "qwen": "qwen", "deepseek": "qwen",
-    "vllm": "nemotron", "nemotron": "nemotron",
 }
 
 _PREFERRED_PROVIDERS = ("vllm-2", "vllm-4", "vllm-5", "vllm")
@@ -187,11 +186,7 @@ class LLMGateway:
         self.connect_timeout, self.read_timeout = connect_timeout, read_timeout
 
     def _headers(self) -> Dict[str, str]:
-        return {
-            "x-project": self.project,
-            "x-username": self.username,
-            "Content-Type": "application/json",
-        }
+        return {"x-project": self.project, "x-username": self.username, "Content-Type": "application/json"}
 
     def _fallback_endpoints(self) -> List[str]:
         if self._explicit_fallbacks:
@@ -199,13 +194,20 @@ class LLMGateway:
         from app import config as _cfg
         return list(getattr(_cfg, "VLLM_ENDPOINTS", None) or [])
 
-    def candidate_bases(self, provider: Optional[str] = None) -> List[str]:
-        """Ordered list of OpenAI-compatible base URLs to try (LAS shim first)."""
+    def _base_priority(self, base: str, now: float, explicit_model: Optional[str]) -> int:
+        if _ENDPOINT_LAST_FAILURE.get(base, 0.0) > now - _FAILURE_COOLDOWN_S:
+            return 2
+        cached = _MODEL_CACHE.get(base)
+        if explicit_model and cached and explicit_model in cached[1]:
+            return 0
+        return 1
+
+    def candidate_bases(self, provider: Optional[str] = None, explicit_model: Optional[str] = None) -> List[str]:
+        """Ordered list of OpenAI-compatible base URLs (cached model match first, cooled failures last)."""
         bases: List[str] = []
-        if provider:
-            seg = _PROVIDER_TO_SHIM.get(provider.strip().lower())
-            if seg:
-                bases.append(f"{self.las_url}/vllm-shim/{seg}")
+        seg = _PROVIDER_TO_SHIM.get(provider.strip().lower()) if provider else None
+        if seg:
+            bases.append(f"{self.las_url}/vllm-shim/{seg}")
         default_shim = f"{self.las_url}{self.shim_path}"
         if default_shim not in bases:
             bases.append(default_shim)
@@ -214,10 +216,7 @@ class LLMGateway:
             if clean and clean not in bases:
                 bases.append(clean)
         now = time.time()
-        return sorted(
-            bases,
-            key=lambda u: 1 if _ENDPOINT_LAST_FAILURE.get(u, 0.0) > now - _FAILURE_COOLDOWN_S else 0,
-        )
+        return sorted(bases, key=lambda u: self._base_priority(u, now, explicit_model))
 
     async def discover_models(self, base_url: str, client: Optional[httpx.AsyncClient] = None) -> List[str]:
         """Return all live chat-capable model IDs served at `base_url/v1/models`."""
@@ -235,6 +234,7 @@ class LLMGateway:
                 headers={"x-project": self.project, "x-username": self.username},
             )
             if resp.status_code != 200:
+                _ENDPOINT_LAST_FAILURE[base_url] = now
                 return []
             data = resp.json().get("data") or []
             ids = [
@@ -246,6 +246,7 @@ class LLMGateway:
                 _MODEL_CACHE[base_url] = (now, ids)
             return ids
         except Exception as e:
+            _ENDPOINT_LAST_FAILURE[base_url] = now
             logger.debug("Model discovery failed for %s: %s", base_url, e)
             return []
         finally:
@@ -287,15 +288,11 @@ class LLMGateway:
         """Read-only probe of LAS `/vllm-shim/canary` (or direct `/v1/models` fallback)."""
         try:
             async with httpx.AsyncClient(timeout=httpx.Timeout(4.0, connect=2.0)) as client:
-                resp = await client.get(
-                    f"{self.las_url}/vllm-shim/canary",
-                    headers={"x-project": self.project, "x-username": self.username},
-                )
+                resp = await client.get(f"{self.las_url}/vllm-shim/canary", headers=self._headers())
                 if resp.status_code == 200:
                     body = resp.json()
                     return {
-                        "ok": bool(body.get("ok", True)),
-                        "gateway": self.las_url,
+                        "ok": bool(body.get("ok", True)), "gateway": self.las_url,
                         "shim": f"{self.las_url}{self.shim_path}",
                         "healthy_generation_boxes": body.get("healthy_generation_boxes", 0),
                         "upstreams": body.get("upstreams", []),
@@ -307,11 +304,8 @@ class LLMGateway:
             mid = await self.discover_model(base)
             if mid:
                 return {
-                    "ok": True,
-                    "gateway": base,
-                    "shim": "direct-fallback",
-                    "model": mid,
-                    "warning": f"LAS {self.las_url} unavailable; using direct vLLM fallback",
+                    "ok": True, "gateway": base, "shim": "direct-fallback",
+                    "model": mid, "warning": f"LAS {self.las_url} unavailable; using direct vLLM fallback",
                 }
         return {"ok": False, "gateway": self.las_url, "error": "No local vLLM endpoint reachable"}
 
@@ -402,7 +396,9 @@ class LLMGateway:
         explicit_model: Optional[str],
         client: httpx.AsyncClient,
     ) -> List[Tuple[str, str]]:
-        """Build `(base, model)` attempts: prefer bases advertising `explicit_model`, then fallbacks."""
+        """Build `(base, model)` attempts concurrently so dead fallbacks never stall discovery."""
+        if explicit_model and len(bases) > 1:
+            await asyncio.gather(*(self.discover_models(b, client=client) for b in bases), return_exceptions=True)
         attempts: List[Tuple[str, str]] = []
         seen_bases: set[str] = set()
         if explicit_model:
@@ -433,7 +429,7 @@ class LLMGateway:
     ) -> AsyncIterator[LLMStreamEvent]:
         """Stream an OpenAI-compatible chat completion with failover across local endpoints."""
         explicit_model = model.strip() if isinstance(model, str) and is_chat_capable_model(model) else None
-        bases = self.candidate_bases(provider=provider)
+        bases = self.candidate_bases(provider=provider, explicit_model=explicit_model)
         timeout = httpx.Timeout(self.read_timeout, connect=self.connect_timeout)
         last_error = "No local vLLM endpoint reachable"
 
