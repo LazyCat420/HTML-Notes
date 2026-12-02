@@ -56,7 +56,9 @@ _TV_RE = re.compile(r"\b(tv|television|series|tv\s+shows?)\b", re.IGNORECASE)
 # treated as a request for films.
 _FILM_COMPOUND_RE = re.compile(
     r"\b(movies?|films?)\s+(festivals?|awards?|schools?|studios?|posters?|"
-    r"reviews?|ratings?|collections?|trivia|history|industry|budgets?)\b",
+    r"reviews?|ratings?|collections?|trivia|history|industry|budgets?|"
+    r"soundtracks?|scores?|songs?|quotes?|scenes?|characters?|actors?|"
+    r"directors?|cameos?)\b",
     re.IGNORECASE)
 
 

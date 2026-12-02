@@ -98,7 +98,7 @@ async def _llm_verify(message: str, c: ListConstraints,
         return []
     # The verifier may only confirm draft candidates; a title it invents
     # (a hallucinated film) must never reach the committed list.
-    by_lower = {i.lower(): i for i in items}
+    by_lower = {i.strip().lower(): i.strip() for i in items}
     kept = []
     seen: set[str] = set()
     for raw in data["items"]:
