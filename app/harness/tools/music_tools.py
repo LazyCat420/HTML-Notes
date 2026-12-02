@@ -189,7 +189,7 @@ _MUSIC_SPECS = (
         args_model=MusicBrowseArgs,
         handler=_music_browse,
         category="music",
-        mutability="read",
+        side_effect="read",
     ),
     ToolSpec(
         name="music_search",
@@ -197,7 +197,7 @@ _MUSIC_SPECS = (
         args_model=MusicSearchArgs,
         handler=_music_search,
         category="music",
-        mutability="read",
+        side_effect="read",
     ),
     ToolSpec(
         name="music_play",
@@ -205,7 +205,7 @@ _MUSIC_SPECS = (
         args_model=MusicPlayArgs,
         handler=_music_play,
         category="music",
-        mutability="ui_mutate",
+        side_effect="ui_mutate",
     ),
 )
 
