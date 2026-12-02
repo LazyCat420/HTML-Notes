@@ -1742,7 +1742,8 @@ LIST_INTENT_RE = re.compile(
     r'|\blist of\b'
     r'|\b(make|create|write|start|give me|new|need|add|build|draft|put together|generate|want)\b'
     r'[^.]*\blists?\b'
-    r'|\b\w+\s+lists?\b')
+    r'|\b(?!(?:to|i|you|we|they|he|she|can|should|could|would|please|then|also|and|or)\s)'
+    r'\w{2,}\s+lists?\b')
 # "add greek salad TO THE grocery list", "also add milk", "put eggs on the list".
 # An EDIT of an existing checklist, not a request for a new one — distinguished
 # from "add a grocery list" (create) by the "to/onto/on the ... list" / "also"

@@ -264,6 +264,9 @@ def test_list_override_is_narrow(text, expected):
     "things to do in tokyo",
     "what is there to do tonight",
     "how do i split chores with my roommate",
+    "how to list files in linux",
+    "can you list the files",
+    "i list files",
 ])
 def test_incidental_phrases_are_not_list_asks(text):
     assert not m.LIST_INTENT_RE.search(text), text
