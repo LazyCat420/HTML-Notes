@@ -96,8 +96,17 @@ async def _llm_verify(message: str, c: ListConstraints,
     )
     if not data or not isinstance(data, dict) or not isinstance(data.get("items"), list):
         return []
-    kept = [str(i).strip() for i in data["items"] if str(i).strip()]
-    return kept[:20]
+    # The verifier may only confirm draft candidates; a title it invents
+    # (a hallucinated film) must never reach the committed list.
+    by_lower = {i.lower(): i for i in items}
+    kept = []
+    for raw in data["items"]:
+        hit = by_lower.get(str(raw).strip().lower())
+        if hit:
+            kept.append(hit[:120])
+        if len(kept) >= 20:
+            break
+    return kept
 
 
 async def _build_factual_list(message: str, c: ListConstraints) -> dict:

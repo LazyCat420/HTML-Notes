@@ -235,3 +235,32 @@ def test_grounded_truncation_drives_the_title(monkeypatch):
     assert cfg["title"].startswith("Top 14")
     assert "Top 20" not in cfg["title"]
     assert "n=14" in cfg["provenance"]
+
+
+# ── 11. the model verifier cannot invent titles ────────────────────────────
+
+def test_llm_verifier_keeps_only_draft_candidates(monkeypatch):
+    """Draft ["A", "B"]; the verifier answers ["B", "Injected"] -> only "B"
+    ships. A title the verifier invented was never in the draft."""
+    async def fetch(c, limit=12, transport=None):
+        raise GroundingUnavailable("down")
+
+    async def verify(items, c, transport=None):
+        raise GroundingUnavailable("down")
+
+    prompts = []
+
+    async def fake_llm(prompt):
+        prompts.append(prompt)
+        if "Candidates:" in prompt:
+            return {"items": ["B", "Injected"]}
+        return {"title": "Action Movies", "items": ["A", "B"]}
+
+    _patch_grounding(monkeypatch, fetch=fetch, verify=verify)
+    monkeypatch.setattr(main_module, "fast_llm_json", fake_llm)
+
+    cfg = _run(build_list_config(FACTUAL))
+
+    assert cfg["items"] == ["B"]
+    assert "Injected" not in cfg["items"]
+    assert "model-verified" in cfg["provenance"]

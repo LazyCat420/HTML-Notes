@@ -97,6 +97,23 @@ def test_extract_linux_listing_not_factual():
     assert c.factual is False
 
 
+def test_extract_genre_books_with_year_not_factual():
+    """A genre word plus a year is not a film/TV ask: no Wikidata grounding."""
+    c = extract_list_constraints("best sci-fi books of 2026 list")
+    assert c.year == 2026
+    assert c.genre == "sci-fi"
+    assert c.kind is None
+    assert c.factual is False
+
+
+def test_extract_action_items_with_year_not_factual():
+    c = extract_list_constraints("make a list of action items for 2026")
+    assert c.year == 2026
+    assert c.genre == "action"
+    assert c.kind is None
+    assert c.factual is False
+
+
 # --- fetch_list ---------------------------------------------------------
 
 def test_fetch_list_parses_bindings_and_drops_unlabeled():
@@ -135,16 +152,19 @@ def test_fetch_list_parses_bindings_and_drops_unlabeled():
     assert "WHERE {" in seen["query"] and "WHERE {{" not in seen["query"]
 
 
-def test_fetch_list_kind_none_uses_film_qid():
-    seen = {}
+def test_fetch_list_requires_a_media_kind():
+    """kind=None is no longer factual (genre-only asks stay off Wikidata), so
+    fetch_list short-circuits instead of defaulting to the film type."""
+    calls = []
 
     def handler(request):
-        seen["query"] = _query_from_request(request)
+        calls.append(request)
         return _sparql_response([])
 
-    _run(fetch_list(ListConstraints(year=2026, genre="action", kind=None), transport=httpx.MockTransport(handler)))
-    assert FILM_QID in seen["query"]
-    assert TV_QID not in seen["query"]
+    items = _run(fetch_list(ListConstraints(year=2026, genre="action", kind=None),
+                            transport=httpx.MockTransport(handler)))
+    assert items == []
+    assert calls == []
 
 
 def test_fetch_list_kind_tv_uses_tv_qid():
@@ -215,6 +235,21 @@ def test_verify_items_carries_genre_and_drops_wrong_genre():
 
 
 # --- failures -----------------------------------------------------------
+
+def test_verify_items_escapes_newlines_in_values():
+    seen = {}
+
+    def handler(request):
+        seen["query"] = _query_from_request(request)
+        return _sparql_response([])
+
+    constraints = ListConstraints(year=2026, kind="film")
+    _run(verify_items(["Line One\nLine Two"], constraints,
+                      transport=httpx.MockTransport(handler)))
+    query = seen["query"]
+    assert '"Line One\\nLine Two"@en' in query
+    assert "Line One\nLine Two" not in query
+
 
 def _raising_handler(request):
     raise httpx.ConnectError("connection refused")

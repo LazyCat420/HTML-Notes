@@ -170,6 +170,7 @@ def run_live(rows):
         debug = None
         done_at = None
         parse_error = None
+        parse_errors = 0
         with client.stream("POST", "/session/message", json={
                 "session_id": sid, "message": row["m"],
                 "current_canvas": canvas}) as r:
@@ -179,6 +180,7 @@ def run_live(rows):
                 try:
                     ev = json.loads(line[6:])
                 except json.JSONDecodeError:
+                    parse_errors += 1
                     continue
                 except Exception as exc:  # never silently drop a real failure
                     parse_error = f"parse: {exc}"
@@ -192,6 +194,7 @@ def run_live(rows):
         lane = lane_of(debug)
         got = main_module._extract_existing_checklist(sid)
         scored = asyncio.run(score_live(row, lane, got, secs))
+        scored["parse_errors"] = parse_errors
         if parse_error:
             scored["error"] = (f"{scored['error']}; {parse_error}"
                                if scored["error"] else parse_error)

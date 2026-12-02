@@ -40,7 +40,9 @@ class ListConstraints:
 
     @property
     def factual(self) -> bool:
-        return self.year is not None and (self.genre is not None or self.kind is not None)
+        # A year plus a genre word is not enough: "sci-fi books of 2026" or
+        # "action items for 2026" must not be grounded in Wikidata films.
+        return self.year is not None and self.kind in ("film", "tv")
 
 
 _YEAR_RE = re.compile(r"\b(19\d{2}|20\d{2})\b")
@@ -174,7 +176,8 @@ async def fetch_list(constraints: ListConstraints, limit: int = 12, transport=No
 
 
 def _escape_value(name: str) -> str:
-    return name.replace("\\", "\\\\").replace('"', '\\"')
+    return (name.replace("\\", "\\\\").replace('"', '\\"')
+            .replace("\n", "\\n").replace("\r", "\\r"))
 
 
 async def verify_items(items: list[str], constraints: ListConstraints, transport=None) -> tuple[list[str], list[str]]:
