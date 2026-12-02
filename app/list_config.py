@@ -7,31 +7,140 @@ Every main-level name (fast_llm_json, _persist_list_state) is resolved through
 import json
 
 import app.main as main
+from app.list_grounding import (GroundingUnavailable, ListConstraints,
+                                extract_list_constraints, fetch_list,
+                                verify_items)
 
 
 class ListBuildUnavailable(RuntimeError):
     """The local model could not be reached or returned no list items."""
 
 
-async def build_list_config(message: str) -> dict:
-    """Checklist config with real items, written by one direct completion.
-
-    Raises ListBuildUnavailable when the model cannot be reached or returns no
-    usable items — callers must not commit a blank checklist in that case.
-    """
-    data = await main.fast_llm_json(
+def _generic_prompt(message: str) -> str:
+    return (
         'Return ONLY a JSON object, no prose and no markdown fence:\n'
         '{"title": "<short title, max 4 words>", "items": ["<item>", ...]}\n'
         f'The user asked: "{message}"\n'
         'Produce the concrete list they want: 5-12 short, specific items. '
         'For a grocery list use buyable ingredients, for a to-do list use actionable tasks.'
     )
+
+
+async def build_list_config(message: str) -> dict:
+    """Checklist config with real items, written by one direct completion.
+
+    Factual asks (a year plus a genre or film/TV kind) are grounded in Wikidata
+    and every draft item is verified before commit, so "top action movies of
+    2026" cannot ship pre-2026 films. Everything else keeps the plain path.
+    """
+    constraints = extract_list_constraints(message)
+    if constraints.factual:
+        return await _build_factual_list(message, constraints)
+    data = await main.fast_llm_json(_generic_prompt(message))
     if (not data or not isinstance(data.get("items"), list)
             or not [i for i in data["items"] if str(i).strip()]):
         raise ListBuildUnavailable("no items returned by the local model")
     result = {
         "title": str(data.get("title") or "Checklist")[:60],
         "items": [str(i)[:120] for i in data["items"] if str(i).strip()][:14],
+    }
+    main._persist_list_state(result)
+    return result
+
+
+def _constraint_desc(c: ListConstraints) -> str:
+    """Human phrase for provenance, e.g. "action films first released in 2026"."""
+    kind = "TV series" if c.kind == "tv" else "films"
+    what = f"{c.genre} {kind}" if c.genre else kind
+    return f"{what} first released in {c.year}"
+
+
+def _factual_title(c: ListConstraints, n: int) -> str:
+    """Deterministic title: "Top 10 Action Movies of 2026"."""
+    parts = ["Top"]
+    if c.count:
+        parts.append(str(c.count))
+    if c.genre:
+        parts.append(c.genre.title())
+    parts.append("TV Series" if c.kind == "tv" else "Movies")
+    parts.append(f"of {c.year}")
+    return " ".join(parts)[:60]
+
+
+def _hardened_prompt(message: str, c: ListConstraints) -> str:
+    n = c.count or 10
+    kind = "TV series" if c.kind == "tv" else "film"
+    genre = f" and whose genre is {c.genre}" if c.genre else ""
+    return _generic_prompt(message) + (
+        f'\nHARD REQUIREMENTS: every item must be a {kind} whose FIRST release '
+        f'year is {c.year}{genre}. Do not substitute titles from other years. '
+        'Never pad the list with wrong-year titles. If you cannot name '
+        f'{n} qualifying titles, return fewer, and return {{"items": []}} if '
+        'you can name none.'
+    )
+
+
+async def _llm_verify(message: str, c: ListConstraints,
+                      items: list[str]) -> list[str]:
+    """Model-side verification used only when Wikidata cannot answer."""
+    data = await main.fast_llm_json(
+        'Return ONLY a JSON object, no prose and no markdown fence:\n'
+        '{"items": ["<item>", ...]}\n'
+        f'The user asked: "{message}"\n'
+        f'Candidates: {json.dumps(items)}\n'
+        f'Return ONLY the items that genuinely are a '
+        f'{"TV series" if c.kind == "tv" else "film"} first released in '
+        f'{c.year}{f" with genre {c.genre}" if c.genre else ""}. '
+        'Return {"items": []} if you cannot confirm any.'
+    )
+    if not data or not isinstance(data, dict) or not isinstance(data.get("items"), list):
+        return []
+    kept = [str(i).strip() for i in data["items"] if str(i).strip()]
+    return kept[:20]
+
+
+async def _build_factual_list(message: str, c: ListConstraints) -> dict:
+    """Grounded path: Wikidata first, model draft verified before commit."""
+    limit = c.count or 10
+    try:
+        grounded = await fetch_list(c, limit=limit)
+    except GroundingUnavailable:
+        grounded = []
+    if grounded:
+        result = {
+            "title": _factual_title(c, len(grounded)),
+            "items": [g["text"] for g in grounded][:14],
+            "provenance": f"wikidata: {_constraint_desc(c)} "
+                          f"(n={len(grounded)}, grounded)",
+        }
+        main._persist_list_state(result)
+        return result
+
+    data = await main.fast_llm_json(_hardened_prompt(message, c))
+    items = []
+    if isinstance(data, dict) and isinstance(data.get("items"), list):
+        items = [str(i)[:120] for i in data["items"] if str(i).strip()][:14]
+    if not items:
+        raise ListBuildUnavailable("no items returned by the local model")
+
+    try:
+        kept, dropped = await verify_items(items, c)
+        suffix = (f"model draft verified against wikidata: "
+                  f"kept {len(kept)}/{len(items)}")
+    except GroundingUnavailable:
+        kept = await _llm_verify(message, c, items)
+        dropped = [i for i in items if i not in kept]
+        suffix = "model-verified (wikidata unavailable)"
+    if not kept:
+        raise ListBuildUnavailable("no item satisfied the requested year/genre")
+
+    title = str(data.get("title") or "")[:60] if isinstance(data, dict) else ""
+    if len(title) < 3:
+        title = _factual_title(c, len(kept))
+    result = {
+        "title": title,
+        "items": kept[:14],
+        "provenance": f"model draft verified: {_constraint_desc(c)} ({suffix})",
     }
     main._persist_list_state(result)
     return result
