@@ -113,6 +113,24 @@ async def _llm_verify(message: str, c: ListConstraints,
     return kept
 
 
+def _ship_grounded(grounded: list[dict], year: int, limit: int = 14) -> list[str]:
+    """Grounded labels that really belong to the requested year.
+
+    A re-release can otherwise slip through, and distinct QIDs can share one
+    label, so rows are year-checked and deduped case-insensitively.
+    """
+    shipped = []
+    seen = set()
+    for g in grounded:
+        key = g["text"].strip().casefold()
+        if g.get("year") == year and key not in seen:
+            seen.add(key)
+            shipped.append(g["text"])
+            if len(shipped) >= limit:
+                break
+    return shipped
+
+
 async def _build_factual_list(message: str, c: ListConstraints) -> dict:
     """Grounded path: Wikidata first, model draft verified before commit."""
     limit = min(c.count or 10, 14)
@@ -121,16 +139,7 @@ async def _build_factual_list(message: str, c: ListConstraints) -> dict:
     except GroundingUnavailable:
         grounded = []
     if grounded:
-        # Never trust the row blindly: keep only items whose recorded release
-        # year is the requested year (a re-release can otherwise slip through).
-        shipped = []
-        seen = set()
-        for g in grounded:
-            key = g["text"].strip().casefold()
-            if g.get("year") == c.year and key not in seen:
-                seen.add(key)
-                shipped.append(g["text"])
-        shipped = shipped[:14]
+        shipped = _ship_grounded(grounded, c.year)
         if shipped:
             result = {
                 "title": _factual_title(c, len(shipped)),

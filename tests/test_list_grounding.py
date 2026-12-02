@@ -23,7 +23,6 @@ from app.list_grounding import (
 def _clear_fetch_cache():
     """fetch_list memoizes real results for 10 minutes; tests must not inherit
     a cached list from a previous test (that would skip the transport handler)."""
-    from app import list_grounding
     lg._FETCH_CACHE.clear()
     yield
     lg._FETCH_CACHE.clear()
