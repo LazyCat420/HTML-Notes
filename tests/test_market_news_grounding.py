@@ -138,7 +138,7 @@ async def test_attach_article_bodies_fills_body_fail_open(monkeypatch):
         def __init__(self, **kw): pass
         async def __aenter__(self): return self
         async def __aexit__(self, *a): return False
-        async def post(self, url, json=None):
+        async def post(self, url, json=None, **_kw):
             assert url.endswith("/scrape/batch")
             # One job per call, so one slow URL can't time out the others.
             assert len(json["jobs"]) == 1
@@ -150,7 +150,7 @@ async def test_attach_article_bodies_fills_body_fail_open(monkeypatch):
     assert "body" not in out[1]
 
     class DeadClient(FakeClient):
-        async def post(self, url, json=None):
+        async def post(self, url, json=None, **_kw):
             class R: status_code = 500
             return R()
     monkeypatch.setattr("httpx.AsyncClient", lambda **kw: DeadClient())

@@ -58,7 +58,7 @@ def test_one_slow_article_does_not_drop_the_other_bodies(monkeypatch):
         def __init__(self, **kw): pass
         async def __aenter__(self): return self
         async def __aexit__(self, *a): return False
-        async def post(self, url, json=None):
+        async def post(self, url, json=None, **_kw):
             job = json["jobs"][0]["url"]
             if "slow" in job:
                 raise cb.httpx.ReadTimeout("12s")
