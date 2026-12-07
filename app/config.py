@@ -91,6 +91,14 @@ MUSIC_PLAYER_PASSWORD = os.getenv("MUSIC_PLAYER_PASSWORD", "").strip()
 WALKMAN_CARD_URL = os.getenv("WALKMAN_CARD_URL", "/static/walkman/player.html").strip()
 TTS_SERVICE_URL = os.getenv("TTS_SERVICE_URL", "http://10.0.0.16:3032").rstrip("/")
 SCRAPER_SERVICE_URL = os.getenv("SCRAPER_SERVICE_URL", "http://10.0.0.16:8001").rstrip("/")
+
+
+def scraper_headers() -> dict[str, str]:
+    """X-Scraper-Key header for scraper-service calls when SCRAPER_API_KEY is set, else {}."""
+    key = (os.getenv("SCRAPER_API_KEY") or "").strip()
+    return {"X-Scraper-Key": key} if key else {}
+
+
 PORTAL_SERVICE_URL = os.getenv("PORTAL_SERVICE_URL", "http://10.0.0.16:4001").rstrip("/")
 VAULT_SERVICE_URL = os.getenv("VAULT_SERVICE_URL", "http://10.0.0.16:5599").rstrip("/")
 VAULT_SERVICE_TOKEN = os.getenv("VAULT_SERVICE_TOKEN", "")

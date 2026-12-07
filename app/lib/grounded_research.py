@@ -180,9 +180,14 @@ async def _scrape_top(articles: list[Article], top_n: int, scraper_url: str,
     jobs = [{"url": a.url, "engine": "auto", "options": {"max_chars": max_chars}}
             for a in targets]
     try:
+        from app.config import scraper_headers
+        headers = scraper_headers()
         async with httpx.AsyncClient(timeout=httpx.Timeout(25.0, connect=8.0)) as client:
-            resp = await client.post(f"{scraper_url.rstrip('/')}/scrape/batch",
-                                     json={"jobs": jobs, "max_concurrency": min(len(jobs), 5)})
+            resp = await client.post(
+                f"{scraper_url.rstrip('/')}/scrape/batch",
+                json={"jobs": jobs, "max_concurrency": min(len(jobs), 5)},
+                **({"headers": headers} if headers else {}),
+            )
             if resp.status_code != 200:
                 logger.warning("scrape/batch %s: %s", resp.status_code, resp.text[:200])
                 return

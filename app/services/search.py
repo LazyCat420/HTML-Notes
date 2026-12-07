@@ -2,15 +2,17 @@ import sys
 import app.main as main
 sys.modules[__name__].__dict__.update(main.__dict__)
 from app.utils import _fetch_secret
-from app.config import execute_post_kwargs
+from app.config import execute_post_kwargs, scraper_headers
 
 async def _scrape(url: str, engine: str = "crawl4ai", timeout: float = 90.0) -> str:
     """Fetch a URL through scraper-service. Returns page content ('' on failure)."""
     try:
+        headers = scraper_headers()
         async with httpx.AsyncClient(timeout=timeout) as client:
             resp = await client.post(
                 f"{SCRAPER_SERVICE_URL}/scrape",
                 json={"url": url, "engine": engine},
+                **({"headers": headers} if headers else {}),
             )
             payload = resp.json()
             if payload.get("success"):

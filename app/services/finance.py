@@ -1,6 +1,7 @@
 import sys
 import app.main as main
 sys.modules[__name__].__dict__.update(main.__dict__)
+from app.config import scraper_headers
 
 def _sma(values: list, window: int) -> Optional[float]:
     if len(values) < window:
@@ -441,8 +442,13 @@ async def _finnews_articles(query: str = "", tickers: Optional[list] = None,
         # 20s: the collector fans out to ~10 keyed APIs in parallel and the
         # slowest tier (keyword providers) routinely lands past 10s — the old
         # 10s timeout aborted the whole merged result, not just the slow tier.
+        headers = scraper_headers()
         async with httpx.AsyncClient(timeout=20.0) as client:
-            resp = await client.post(f"{SCRAPER_SERVICE_URL}/collect", json=payload)
+            resp = await client.post(
+                f"{SCRAPER_SERVICE_URL}/collect",
+                json=payload,
+                **({"headers": headers} if headers else {}),
+            )
             data = resp.json()
     except Exception as e:
         logger.warning(f"finnews fetch failed for {tickers or query!r}: {e}")
@@ -525,10 +531,16 @@ async def _stock_video_commentary(symbol: str, company: str = "", limit: int = 2
         # 25s cap: transcripts are the slowest source and gate the whole report
         # (everything is gathered concurrently). If yt-dlp is slow/rate-limited the
         # report ships without the Sentiment section rather than hanging.
+        headers = scraper_headers()
         async with httpx.AsyncClient(timeout=25.0) as c:
-            r = await c.post(f"{SCRAPER_SERVICE_URL}/collect", json={
-                "source": "youtube", "query": q, "require_transcript": True,
-                "limit": limit, "days_back": 30, "sort": "date"})
+            r = await c.post(
+                f"{SCRAPER_SERVICE_URL}/collect",
+                json={
+                    "source": "youtube", "query": q, "require_transcript": True,
+                    "limit": limit, "days_back": 30, "sort": "date",
+                },
+                **({"headers": headers} if headers else {}),
+            )
             data = r.json()
     except Exception as e:
         logger.warning(f"stock video commentary failed for {symbol!r}: {e}")

@@ -25,6 +25,7 @@ services:
       - MUSIC_PLAYER_WEB_URL=${MUSIC_PLAYER_WEB_URL:-http://10.0.0.16:3232}
       - PORTAL_SERVICE_URL=${PORTAL_SERVICE_URL:-http://10.0.0.16:4001}
       - SCRAPER_SERVICE_URL=${SCRAPER_SERVICE_URL:-http://10.0.0.16:8001}
+      - SCRAPER_API_KEY=${SCRAPER_API_KEY:-}
       # Read-only MongoDB fallback for trading_bot if trading-client:8888 is unavailable
       - MONGO_URI=${MONGO_URI:-}
       # Vault-backed secrets (GOOGLE_API_KEY, TOMTOM_API_KEY, etc.)

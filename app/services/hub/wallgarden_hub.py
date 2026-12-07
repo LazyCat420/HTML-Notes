@@ -349,8 +349,13 @@ class WallgardenHub:
         if not vid:
             return {"is_error": True, "error": "video_id required"}
         try:
+            from app.config import scraper_headers
+            headers = scraper_headers()
             async with httpx.AsyncClient(timeout=httpx.Timeout(12.0, connect=3.0)) as client:
-                resp = await client.get(f"{self.scraper_url}/stream/{vid}")
+                resp = await client.get(
+                    f"{self.scraper_url}/stream/{vid}",
+                    **({"headers": headers} if headers else {}),
+                )
                 if resp.status_code == 200:
                     return resp.json()
                 return {"is_error": True, "error": f"Stream resolver returned HTTP {resp.status_code}"}
