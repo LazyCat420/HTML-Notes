@@ -1,7 +1,7 @@
 import sys
 import app.main as main
 sys.modules[__name__].__dict__.update(main.__dict__)
-from app.config import scraper_headers
+from app.config import scraper_headers, scraper_request_kwargs
 
 def _sma(values: list, window: int) -> Optional[float]:
     if len(values) < window:
@@ -442,12 +442,12 @@ async def _finnews_articles(query: str = "", tickers: Optional[list] = None,
         # 20s: the collector fans out to ~10 keyed APIs in parallel and the
         # slowest tier (keyword providers) routinely lands past 10s — the old
         # 10s timeout aborted the whole merged result, not just the slow tier.
-        headers = scraper_headers()
+        req_kwargs = scraper_request_kwargs()
         async with httpx.AsyncClient(timeout=20.0) as client:
             resp = await client.post(
                 f"{SCRAPER_SERVICE_URL}/collect",
                 json=payload,
-                **({"headers": headers} if headers else {}),
+                **req_kwargs,
             )
             data = resp.json()
     except Exception as e:

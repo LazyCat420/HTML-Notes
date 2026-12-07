@@ -99,6 +99,12 @@ def scraper_headers() -> dict[str, str]:
     return {"X-Scraper-Key": key} if key else {}
 
 
+def scraper_request_kwargs() -> dict[str, dict[str, str]]:
+    """Optional `headers` kwarg dict for httpx calls, avoiding inline branch complexity."""
+    headers = scraper_headers()
+    return {"headers": headers} if headers else {}
+
+
 PORTAL_SERVICE_URL = os.getenv("PORTAL_SERVICE_URL", "http://10.0.0.16:4001").rstrip("/")
 VAULT_SERVICE_URL = os.getenv("VAULT_SERVICE_URL", "http://10.0.0.16:5599").rstrip("/")
 VAULT_SERVICE_TOKEN = os.getenv("VAULT_SERVICE_TOKEN", "")

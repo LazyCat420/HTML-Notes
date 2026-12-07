@@ -4,7 +4,7 @@ import app.main as main
 from app.services.news_corpus import corpus_news
 from app.list_config import build_list_config
 sys.modules[__name__].__dict__.update(main.__dict__)
-from app.config import scraper_headers
+from app.config import scraper_request_kwargs
 
 async def build_stock_compare_config(symbols: list, range_: str = "6mo") -> Optional[dict]:
     """N tickers → ONE multi-series Chart.js config for the chart widget.
@@ -419,7 +419,7 @@ async def _attach_article_bodies(items: list, max_items: int = 8,
     if not targets:
         return items
 
-    headers = scraper_headers()
+    req_kwargs = scraper_request_kwargs()
 
     async def one(client, it):
         try:
@@ -428,7 +428,7 @@ async def _attach_article_bodies(items: list, max_items: int = 8,
                 json={"jobs": [{"url": it["url"], "engine": "auto",
                                 "options": {"max_chars": max_chars}}],
                       "max_concurrency": 1},
-                **({"headers": headers} if headers else {}),
+                **req_kwargs,
             )
             if resp.status_code != 200:
                 return f"HTTP {resp.status_code}"
