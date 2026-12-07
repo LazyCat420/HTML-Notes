@@ -18,25 +18,43 @@ EXTRA_SSH_SYNC() {
 set -eu
 k="$1"
 f="$2"
+if [ -e "$k" ] && [ ! -r "$k" ]; then
+  echo "ERROR: scraper-api.key exists but is not readable" >&2
+  exit 1
+fi
+umask 077
+touch "$f"
+rc=0
+grep -v '^SCRAPER_API_KEY=' "$f" > "${f}.tmp" || rc=$?
+if [ "$rc" -gt 1 ]; then
+  rm -f "${f}.tmp"
+  exit "$rc"
+fi
+val=""
 if [ -s "$k" ]; then
-  val="$(tr -d '\r\n' < "$k")"
-  if [ -n "$val" ]; then
-    umask 077
-    touch "$f"
-    grep -v '^SCRAPER_API_KEY=' "$f" > "${f}.tmp" || true
-    printf 'SCRAPER_API_KEY=%s\n' "$val" >> "${f}.tmp"
-    chmod 600 "${f}.tmp"
-    mv "${f}.tmp" "$f"
-    chmod 600 "$f"
-    echo "synced"
+  val="$(tr -d '\r\n' < "$k" | tr -d '[:space:]')"
+fi
+if [ -n "$val" ]; then
+  if [ -s "${f}.tmp" ] && [ -n "$(tail -c 1 "${f}.tmp")" ]; then
+    printf '\n' >> "${f}.tmp"
   fi
+  printf 'SCRAPER_API_KEY=%s\n' "$val" >> "${f}.tmp"
+  chmod 600 "${f}.tmp"
+  mv "${f}.tmp" "$f"
+  chmod 600 "$f"
+  echo "synced"
+else
+  chmod 600 "${f}.tmp"
+  mv "${f}.tmp" "$f"
+  chmod 600 "$f"
+  echo "cleared"
 fi
 EOF
   ) || return $?
   if [ "$status" = "synced" ]; then
     ok "SCRAPER_API_KEY synced to remote .env"
   else
-    info "No non-empty scraper-api.key found; skipping SCRAPER_API_KEY sync"
+    warn "No non-empty scraper-api.key found; cleared any stale SCRAPER_API_KEY"
   fi
 }
 
