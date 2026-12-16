@@ -132,6 +132,17 @@ async def test_wallgarden_empty_200_clears_stale_cache():
     assert state == {}
     assert hub._state_cache == {}
 
+    # Malformed non-empty non-dict JSON must preserve existing cache and timestamp
+    hub._state_cache = {"watched": {"vid2": True}}
+    hub._state_fetched_at = 1234.0
+    respx.get("http://wallgarden.test:8007/sync/global").mock(
+        return_value=httpx.Response(200, json=["unexpected", "array"])
+    )
+    preserved = await hub.get_state(force=True)
+    assert preserved == {"watched": {"vid2": True}}
+    assert hub._state_cache == {"watched": {"vid2": True}}
+    assert hub._state_fetched_at == 1234.0
+
 
 def test_css_theme_variables_and_selectors_retained():
     css = (pathlib.Path(__file__).resolve().parent.parent / "app" / "static" / "index.css").read_text()

@@ -183,11 +183,12 @@ class WallgardenHub(BaseHubClient):
             return self._state_cache
         raw_payload = await self._get_json("/sync/global", timeout=6.0, connect_timeout=2.5, default=_REQUEST_FAILED)
         if raw_payload is not _REQUEST_FAILED:
-            payload = raw_payload if isinstance(raw_payload, dict) else {}
-            fields = payload.get("fields") if isinstance(payload.get("fields"), dict) else payload
-            self._state_cache = fields
-            self._state_fetched_at = now
-            return fields
+            payload = {} if not raw_payload else raw_payload
+            if isinstance(payload, dict):
+                fields = payload.get("fields") if isinstance(payload.get("fields"), dict) else payload
+                self._state_cache = fields
+                self._state_fetched_at = now
+                return fields
         return self._state_cache or {}
 
     async def get_brain_recommendations(self, n: int = 15) -> Dict[str, Any]:
