@@ -882,23 +882,23 @@ def _subject_tokens(text: str) -> set:
             if w not in _SUBJECT_STOP and len(w) > 2}
 
 
-def _tok_edit_within(a: str, b: str, cap: int) -> bool:
-    """Levenshtein(a, b) <= cap, with early exits. Tiny inputs only (tokens)."""
-    if abs(len(a) - len(b)) > cap:
+def _tok_edit_within(left_token: str, right_token: str, cap: int) -> bool:
+    """Levenshtein(left_token, right_token) <= cap, with early exits. Tiny inputs only."""
+    if abs(len(left_token) - len(right_token)) > cap:
         return False
-    if a == b:
+    if left_token == right_token:
         return True
-    prev = list(range(len(b) + 1))
-    for i, ca in enumerate(a, 1):
-        cur = [i]
+    prev_row = list(range(len(right_token) + 1))
+    for i, left_char in enumerate(left_token, 1):
+        cur_row = [i]
         best = i
-        for j, cb in enumerate(b, 1):
-            cur.append(min(prev[j] + 1, cur[-1] + 1, prev[j - 1] + (ca != cb)))
-            best = min(best, cur[-1])
+        for j, right_char in enumerate(right_token, 1):
+            cur_row.append(min(prev_row[j] + 1, cur_row[-1] + 1, prev_row[j - 1] + (left_char != right_char)))
+            best = min(best, cur_row[-1])
         if best > cap:
             return False
-        prev = cur
-    return prev[-1] <= cap
+        prev_row = cur_row
+    return prev_row[-1] <= cap
 
 
 def _fuzzy_hit(tok: str, toks: set) -> bool:
@@ -919,16 +919,16 @@ def _fuzzy_hit(tok: str, toks: set) -> bool:
     return any(_tok_edit_within(tok, t, cap) for t in toks)
 
 
-def _subject_overlap(a: str, b: str) -> float:
+def _subject_overlap(left_text: str, right_text: str) -> float:
     """Overlap coefficient of the content words in two short strings (0..1).
     Robust to length differences (a 2-word query vs a longer widget title).
     Typo-tolerant via _fuzzy_hit — "birkenstok" still counts against a
     Birkenstock card."""
-    ta, tb = _subject_tokens(a), _subject_tokens(b)
-    if not ta or not tb:
+    left_tokens, right_tokens = _subject_tokens(left_text), _subject_tokens(right_text)
+    if not left_tokens or not right_tokens:
         return 0.0
-    hits = sum(1 for t in ta if _fuzzy_hit(t, tb))
-    return hits / min(len(ta), len(tb))
+    hits = sum(1 for token in left_tokens if _fuzzy_hit(token, right_tokens))
+    return hits / min(len(left_tokens), len(right_tokens))
 
 
 
@@ -1053,11 +1053,11 @@ def _followup_target_id(session_id: str, focus_id: Optional[str],
     try:
         canvas_html = get_session_canvas(session_id)
         details = _ledger_details(session_id)
-        for order, (wid, _wtype, title) in enumerate(_iter_canvas_widgets(canvas_html)):
-            if not wid or wid == "unknown":
+        for order, (widget_id, _widget_type, title) in enumerate(_iter_canvas_widgets(canvas_html)):
+            if not widget_id or widget_id == "unknown":
                 continue
             scored.append((_score_widget_for_query(message, title or "",
-                                                   details.get(wid, "")), order, wid))
+                                                   details.get(widget_id, "")), order, widget_id))
     except Exception as e:
         logger.warning(f"_followup_target_id scoring failed: {e}")
 
@@ -1067,17 +1067,17 @@ def _followup_target_id(session_id: str, focus_id: Optional[str],
     type_by_id = {}
     if canvas_html:
         try:
-            for wid, wt, _ti in _iter_canvas_widgets(canvas_html):
-                if wid:
-                    type_by_id[wid] = wt
+            for widget_id, widget_type, _title in _iter_canvas_widgets(canvas_html):
+                if widget_id:
+                    type_by_id[widget_id] = widget_type
         except Exception:
             pass
     try:
         from app.canvas_manager import _session_turn_ledger
-        for e in _session_turn_ledger.get(session_id, []):
-            for w in e.get("widgets", []):
-                if w.get("id"):
-                    type_by_id[w["id"]] = w.get("type", "")
+        for ledger_entry in _session_turn_ledger.get(session_id, []):
+            for widget_entry in ledger_entry.get("widgets", []):
+                if widget_entry.get("id"):
+                    type_by_id[widget_entry["id"]] = widget_entry.get("type", "")
     except Exception:
         pass
 
@@ -1085,39 +1085,39 @@ def _followup_target_id(session_id: str, focus_id: Optional[str],
         substantive = None
         try:
             from app.canvas_manager import _session_turn_ledger
-            for e in reversed(_session_turn_ledger.get(session_id, [])):
-                cand = [w["id"] for w in e.get("widgets", []) if w.get("type") not in PASSIVE_MEDIA_TYPES]
-                if cand:
-                    substantive = cand[-1]
+            for ledger_entry in reversed(_session_turn_ledger.get(session_id, [])):
+                non_media_candidates = [widget_entry["id"] for widget_entry in ledger_entry.get("widgets", []) if widget_entry.get("type") not in PASSIVE_MEDIA_TYPES]
+                if non_media_candidates:
+                    substantive = non_media_candidates[-1]
                     break
         except Exception:
             pass
         if not substantive and canvas_html:
             try:
-                cand = [wid for wid, wt, _ti in _iter_canvas_widgets(canvas_html) if wid and wt not in PASSIVE_MEDIA_TYPES]
-                if cand:
-                    substantive = cand[-1]
+                non_media_candidates = [widget_id for widget_id, widget_type, _title in _iter_canvas_widgets(canvas_html) if widget_id and widget_type not in PASSIVE_MEDIA_TYPES]
+                if non_media_candidates:
+                    substantive = non_media_candidates[-1]
             except Exception:
                 pass
         if substantive:
             non_media_focus = substantive
 
-    top = [c for c in scored if c[0] >= _REUSE_SCORE_THRESHOLD]
+    top = [scored_candidate for scored_candidate in scored if scored_candidate[0] >= _REUSE_SCORE_THRESHOLD]
     if top:
-        best = max(s for s, _, _ in top)
+        best = max(score for score, _, _ in top)
         # Contenders within epsilon of the best. A name can legitimately live
         # in several gists — live, "tell me more about jimothy" scored 1.00
         # against BOTH the jimothy card and a reddit-lawsuit card whose gist
         # mentioned him, and first-in-DOM-order won: the lawsuit card got
         # overwritten with meme-coin content. On a tie the recency focus wins
         # (it's the thread the user is in); otherwise the most recent match.
-        contenders = [c for c in top if best - c[0] <= 0.1]
-        if non_media_focus and any(wid == non_media_focus for _, _, wid in contenders):
+        contenders = [scored_candidate for scored_candidate in top if best - scored_candidate[0] <= 0.1]
+        if non_media_focus and any(widget_id == non_media_focus for _, _, widget_id in contenders):
             return non_media_focus
-        _score, _order, best_id = max(contenders, key=lambda c: (c[0], c[1]))
+        best_score, _order, best_id = max(contenders, key=lambda scored_candidate: (scored_candidate[0], scored_candidate[1]))
         if best_id != non_media_focus:
             logger.info(f"[WIDGET TARGET] follow-up names a subject — topical "
-                        f"#{best_id} (score {_score:.2f}, {len(contenders)} "
+                        f"#{best_id} (score {best_score:.2f}, {len(contenders)} "
                         f"contender(s)) beats recency #{non_media_focus}")
         return best_id
     # Title+gist missed. Before falling back, look INSIDE the widgets: the
@@ -1230,62 +1230,17 @@ async def _warn_if_research_is_down() -> None:
         "Detail: %s",
         status.get("error", "unknown"), json.dumps(status)[:400])
 
-# Request / Response Schemas
-
-class MessageRequest(BaseModel):
-    session_id: str
-    message: str
-    target_note_id: Optional[str] = None
-    provider: Optional[str] = None
-    model: Optional[str] = None
-    current_canvas: Optional[str] = None
-    # The widget the question came FROM, when the client knows it (the last one
-    # the user interacted with, or an explicit "ask about this"). Everything else
-    # in follow-up targeting is inference from the message text; this is a fact,
-    # so it outranks the model's guess AND the topical score. Optional — the
-    # server still infers when it's absent.
-    focus_widget_id: Optional[str] = None
-    # Version of the canvas the client's current_canvas snapshot is based on
-    # (the last `component` version it painted, or the seed from history load).
-    # Lets _run_turn refuse a snapshot taken before another turn's commit.
-    canvas_version: Optional[int] = None
-    # Set when send_message re-enters itself with a rewritten message ("same
-    # for tokyo" → "weather in tokyo"); the anaphora lane skips a request that
-    # carries it, so a rewrite can never loop.
-    rewritten_from: Optional[str] = None
-
-class CreateNoteRequest(BaseModel):
-    title: str
-    tags: List[str] = []
-    links: List[str] = []
-    canonical_blocks: List[Dict[str, Any]] = []
-    rendered_html: str
-    session_id: Optional[str] = None
-
-class UpdateNoteRequest(BaseModel):
-    note_id: str
-    title: Optional[str] = None
-    tags: Optional[List[str]] = None
-    links: Optional[List[str]] = None
-    canonical_blocks: Optional[List[Dict[str, Any]]] = None
-    rendered_html: Optional[str] = None
-    session_id: Optional[str] = None
-
-class LinkNotesRequest(BaseModel):
-    source_note_id: str
-    target_note_id: str
-    session_id: Optional[str] = None
-
-class ClaimNoteRequest(BaseModel):
-    note_id: str
-    session_id: str
-    owner_id: Optional[str] = None
-
-class TranscribeRequest(BaseModel):
-    audio: str # Base64 audio payload
-
-class TTSSynthesizeRequest(BaseModel):
-    text: str
+# Request / Response Schemas (consolidated in app/schemas.py; re-exported for routes & tests)
+from app.schemas import (
+    ClaimNoteRequest,
+    CreateNoteRequest,
+    LinkNotesRequest,
+    MessageRequest,
+    SaveNoteRequest,
+    TTSSynthesizeRequest,
+    TranscribeRequest,
+    UpdateNoteRequest,
+)
 
 # API Endpoints
 
@@ -2483,7 +2438,7 @@ def _is_general_news_ask(message: str, *, finance: bool = False) -> bool:
     return not any(len(w) >= 2 and not w.isdigit() for w in residual)
 
 
-def _normalise_news_item(n: dict) -> dict:
+def _normalise_news_item(raw_news_item: dict) -> dict:
     """One item shape for every provider: {title, url, image, meta, snippet, date,
     related_tickers}.
 
@@ -2493,28 +2448,28 @@ def _normalise_news_item(n: dict) -> dict:
     every prompt header rendered as "(, )" and the card showed no publisher at
     all — the model was asked to summarise stories with no source and no date.
     """
-    n = n or {}
-    url = n.get("url") or n.get("link") or ""
+    raw_news_item = raw_news_item or {}
+    url = raw_news_item.get("url") or raw_news_item.get("link") or ""
     return {
-        "title": (n.get("title") or "").strip(),
+        "title": (raw_news_item.get("title") or "").strip(),
         "url": url,
-        "image": n.get("image") or "",
-        "meta": (n.get("meta") or n.get("publisher") or n.get("source") or _host_of(url) or "").strip(),
-        "snippet": (n.get("snippet") or n.get("og_desc") or n.get("description") or "").strip(),
-        "date": (n.get("date") or n.get("published") or n.get("published_at") or "").strip(),
-        "related_tickers": list(n.get("related_tickers") or []),
+        "image": raw_news_item.get("image") or "",
+        "meta": (raw_news_item.get("meta") or raw_news_item.get("publisher") or raw_news_item.get("source") or _host_of(url) or "").strip(),
+        "snippet": (raw_news_item.get("snippet") or raw_news_item.get("og_desc") or raw_news_item.get("description") or "").strip(),
+        "date": (raw_news_item.get("date") or raw_news_item.get("published") or raw_news_item.get("published_at") or "").strip(),
+        "related_tickers": list(raw_news_item.get("related_tickers") or []),
         # Carried through, not rebuilt. The top-headlines path supplies which
         # SECTION a story is in, how many newsrooms led with it, and whether the
         # link is a Google redirect stub. Dropping them here made every badge on
         # a mixed front page read "Top Stories" — the section survived as far as
         # the fetch and died one function short of the card.
-        "category": (n.get("category") or "").strip(),
-        "consensus": n.get("consensus"),
-        "stub": bool(n.get("stub")),
+        "category": (raw_news_item.get("category") or "").strip(),
+        "consensus": raw_news_item.get("consensus"),
+        "stub": bool(raw_news_item.get("stub")),
         # Explicit badge ("Your watchlist") set by the market-news fetch;
         # empty for every other provider, so raw_items falls back to its own
         # section/ticker derivation.
-        "badge": (n.get("badge") or "").strip(),
+        "badge": (raw_news_item.get("badge") or "").strip(),
     }
 
 
@@ -2681,15 +2636,18 @@ def _resolve_timezone(text: str) -> str:
     return ""
 
 
-def _parse_duration_seconds(text: str) -> int:
+def parse_natural_duration_seconds(text: str) -> int:
     """Total seconds from "5 minutes", "1 hour 30 min", "90 seconds", "2h". 0 if none."""
-    total = 0
-    for num, unit in re.findall(
+    total_seconds = 0
+    for amount_str, unit in re.findall(
             r'(\d+)\s*(h(?:ours?|rs?)?|m(?:in(?:utes?)?)?|s(?:ec(?:onds?)?)?)\b',
             (text or "").lower()):
-        n = int(num)
-        total += n * 3600 if unit.startswith("h") else n * 60 if unit.startswith("m") else n
-    return total
+        amount = int(amount_str)
+        total_seconds += amount * 3600 if unit.startswith("h") else amount * 60 if unit.startswith("m") else amount
+    return total_seconds
+
+
+_parse_duration_seconds = parse_natural_duration_seconds
 
 
 
@@ -3512,22 +3470,6 @@ _COMPOSE_MODALITIES = ("answer", "image", "video", "news", "map", "stock", "weat
 
 
 # ── Obsidian vault: notes saved from the canvas become .md files ─────────────
-
-
-
-
-
-
-
-
-class SaveNoteRequest(BaseModel):
-    title: str = "Untitled"
-    content: str = ""
-    tags: List[str] = []
-    slug: str = ""      # set when re-saving an existing note (keeps the same file)
-
-
-
 
 
 

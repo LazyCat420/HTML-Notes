@@ -146,22 +146,26 @@ def _build_feedback_patch(
     return None, f"Unsupported Wallgarden action: {act}"
 
 
-class WallgardenHub:
+from app.services.hub.base import BaseHubClient, resolve_service_url
+
+
+class WallgardenHub(BaseHubClient):
     """Read/write hub connector for `youtube-wallgarden` (`:8007`)."""
 
     def __init__(self, base_url: Optional[str] = None, scraper_url: Optional[str] = None) -> None:
-        from app import config as _cfg
-
-        self.base_url = (
-            base_url
-            or getattr(_cfg, "WALLGARDEN_URL", None)
-            or os.getenv("WALLGARDEN_URL", "http://10.0.0.16:8007")
-        ).rstrip("/")
-        self.scraper_url = (
-            scraper_url
-            or getattr(_cfg, "SCRAPER_SERVICE_URL", None)
-            or os.getenv("SCRAPER_SERVICE_URL", "http://10.0.0.16:8001")
-        ).rstrip("/")
+        super().__init__(
+            "wallgarden",
+            base_url,
+            config_attr="WALLGARDEN_URL",
+            env_var="WALLGARDEN_URL",
+            default_url="http://10.0.0.16:8007",
+        )
+        self.scraper_url = resolve_service_url(
+            scraper_url,
+            config_attr="SCRAPER_SERVICE_URL",
+            env_var="SCRAPER_SERVICE_URL",
+            default_url="http://10.0.0.16:8001",
+        )
         self._state_cache: Optional[Dict[str, Any]] = None
         self._state_fetched_at: float = 0.0
 
@@ -174,29 +178,18 @@ class WallgardenHub:
         now = time.time()
         if not force and self._state_cache is not None and (now - self._state_fetched_at) < _STATE_CACHE_TTL_S:
             return self._state_cache
-        try:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(6.0, connect=2.5)) as client:
-                resp = await client.get(f"{self.base_url}/sync/global")
-                if resp.status_code == 200:
-                    payload = resp.json() or {}
-                    fields = payload.get("fields") if isinstance(payload.get("fields"), dict) else payload
-                    self._state_cache = fields
-                    self._state_fetched_at = now
-                    return fields
-        except Exception as e:
-            logger.debug("Wallgarden /sync/global read failed: %s", e)
+        payload = await self._get_json("/sync/global", timeout=6.0, connect_timeout=2.5)
+        if isinstance(payload, dict):
+            fields = payload.get("fields") if isinstance(payload.get("fields"), dict) else payload
+            self._state_cache = fields
+            self._state_fetched_at = now
+            return fields
         return self._state_cache or {}
 
     async def get_brain_recommendations(self, n: int = 15) -> Dict[str, Any]:
         """Fetch PPR-scored personalized topics from `/sync/brain/recommendations`."""
-        try:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(6.0, connect=2.5)) as client:
-                resp = await client.get(f"{self.base_url}/sync/brain/recommendations", params={"n": n})
-                if resp.status_code == 200:
-                    return resp.json() or {}
-        except Exception as e:
-            logger.debug("Wallgarden /sync/brain/recommendations failed: %s", e)
-        return {}
+        payload = await self._get_json("/sync/brain/recommendations", params={"n": n}, timeout=6.0, connect_timeout=2.5)
+        return payload if isinstance(payload, dict) else {}
 
     async def get_filter_sets(self) -> Dict[str, Set[str]]:
         """Extract active blocked channel IDs/names, avoided/disliked video IDs, and watched IDs."""

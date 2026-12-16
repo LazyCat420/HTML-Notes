@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field, field_validator
 from app.canvas_dismiss import sanitize_widget_id
 from app.harness.hooks import CommittedWidget, HarnessTurnContext
 from app.harness.hydration import WIDGET_CATALOG, commit_widget_to_canvas
-from app.harness.registry import ToolRegistry, ToolSpec, tool_registry
+from app.harness.registry import EmptyToolArgs, ToolRegistry, ToolSpec, tool_registry
 
 _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
 
@@ -72,10 +72,6 @@ class CanvasModifyDomArgs(BaseModel):
 
 class CanvasReadArgs(BaseModel):
     selector: Optional[str] = Field(default=None, description="Optional CSS selector to inspect a single widget.")
-
-
-class EmptyCanvasArgs(BaseModel):
-    pass
 
 
 async def _canvas_upsert_widget(args: CanvasUpsertWidgetArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
@@ -222,7 +218,7 @@ async def _canvas_read(args: CanvasReadArgs, ctx: HarnessTurnContext) -> Dict[st
     return canvas_service.read_dom(current_canvas_html=html, selector=args.selector)
 
 
-async def _list_widget_types(args: EmptyCanvasArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
+async def _list_widget_types(args: EmptyToolArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
     return {"widgets": list(WIDGET_CATALOG), "count": len(WIDGET_CATALOG)}
 
 
@@ -266,7 +262,7 @@ _CANVAS_SPECS = (
     ToolSpec(
         name="list_widget_types",
         description="List supported canvas widget types and their descriptions.",
-        args_model=EmptyCanvasArgs,
+        args_model=EmptyToolArgs,
         handler=_list_widget_types,
         category="canvas",
         side_effect="read",

@@ -5,8 +5,8 @@
 // each status line, tool calls, and the actual widget types that got rendered.
 // Toggle off with `localStorage.setItem('hn_debug','0')` in the console.
 window.HN = (function () {
-    const on = () => localStorage.getItem('hn_debug') !== '0';
-    const S = 'color:#8b5cf6;font-weight:bold';
+    const isDebugLoggingEnabled = () => localStorage.getItem('hn_debug') !== '0';
+    const DEBUG_BADGE_STYLE = 'color:#8b5cf6;font-weight:bold';
     // Pull the widget types out of a rendered canvas so a misrender is obvious.
     function widgetTypes(html) {
         const out = [];
@@ -28,12 +28,12 @@ window.HN = (function () {
     }
     return {
         turn(query) {
-            if (!on()) return;
+            if (!isDebugLoggingEnabled()) return;
             try { console.groupEnd(); } catch (e) {}
-            console.group('%c[html-notes] ▶ ' + JSON.stringify(query), S);
+            console.group('%c[html-notes] ▶ ' + JSON.stringify(query), DEBUG_BADGE_STYLE);
         },
         route(data) {
-            if (!on()) return;
+            if (!isDebugLoggingEnabled()) return;
             if (data.path === 'agent') {
                 // `status` says WHY the agent got this turn (deferred / defer /
                 // none / skipped-removal), `classified` + `queries` say what the
@@ -62,15 +62,15 @@ window.HN = (function () {
                 console.log('%c[html-notes] 🧭 route: fast-path → ' + data.widget_type, 'color:#22c55e;font-weight:bold', data);
             }
         },
-        log(kind, ...rest) { if (on()) console.log(`[html-notes] ${kind}:`, ...rest); },
+        log(kind, ...rest) { if (isDebugLoggingEnabled()) console.log(`[html-notes] ${kind}:`, ...rest); },
         component(html) {
-            if (!on()) return;
+            if (!isDebugLoggingEnabled()) return;
             const types = widgetTypes(html);
-            console.log('%c[html-notes] 🎨 rendered widgets:', S, types.length ? types : '(none)', { chars: (html || '').length });
+            console.log('%c[html-notes] 🎨 rendered widgets:', DEBUG_BADGE_STYLE, types.length ? types : '(none)', { chars: (html || '').length });
             console.debug('[html-notes] component html ↓', html);
         },
         error(msg) { console.error('[html-notes] ❌', msg); },
-        groupEnd() { if (on()) { try { console.groupEnd(); } catch (e) {} } },
+        groupEnd() { if (isDebugLoggingEnabled()) { try { console.groupEnd(); } catch (e) {} } },
     };
 })();
 
@@ -91,24 +91,24 @@ function musicWidgetNeedsRebuild(el) {
 }
 
 function recoverMusicWidgetConfig(el) {
-    const get = (a) => (el && el.getAttribute && el.getAttribute(a)) || '';
-    const raw = get('data-hn-config');
+    const getAttr = (attrName) => (el && el.getAttribute && el.getAttribute(attrName)) || '';
+    const raw = getAttr('data-hn-config');
     if (raw) {
         try {
             const cfg = JSON.parse(raw);
             if (cfg && typeof cfg === 'object') return cfg;
         } catch (e) { /* fall through to the x-data forms */ }
     }
-    const xdata = get('x-data');
-    let m = xdata.match(/musicPlayerWidget\(\s*\{[^}]*?\bgenre\s*:\s*("(?:[^"\\]|\\.)*")/);
-    if (m) {
+    const xdata = getAttr('x-data');
+    let configMatch = xdata.match(/musicPlayerWidget\(\s*\{[^}]*?\bgenre\s*:\s*("(?:[^"\\]|\\.)*")/);
+    if (configMatch) {
         try {
             const kind = xdata.match(/\bkind\s*:\s*("(?:[^"\\]|\\.)*")/);
-            return { genre: JSON.parse(m[1]), kind: kind ? JSON.parse(kind[1]) : '', autoplay: true };
+            return { genre: JSON.parse(configMatch[1]), kind: kind ? JSON.parse(kind[1]) : '', autoplay: true };
         } catch (e) { /* malformed literal */ }
     }
-    m = xdata.match(/musicPlayerWidget\(\s*(['"])((?:(?!\1).)*)\1/);
-    if (m) return { genre: m[2], kind: '', autoplay: true };
+    configMatch = xdata.match(/musicPlayerWidget\(\s*(['"])((?:(?!\1).)*)\1/);
+    if (configMatch) return { genre: configMatch[2], kind: '', autoplay: true };
     // Pre-walkman markup kept the genre in a label span.
     const span = el && el.querySelector ? el.querySelector('.text-purple-200') : null;
     const label = span && span.textContent ? span.textContent.trim() : '';
@@ -515,7 +515,7 @@ window.WidgetResizer = {
         let cols = null;
         let height = null;
 
-        const onMove = ev => {
+        const onResizePointerMove = ev => {
             const width = startW + (ev.clientX - startX);
             // Round to the nearest whole number of column tracks (+ their gaps).
             cols = Math.round((width + gap) / (colWidth + gap));
@@ -528,10 +528,10 @@ window.WidgetResizer = {
             el.style.height = `${height}px`;
         };
 
-        const onUp = () => {
-            handle.removeEventListener('pointermove', onMove);
-            handle.removeEventListener('pointerup', onUp);
-            handle.removeEventListener('pointercancel', onUp);
+        const onResizePointerUp = () => {
+            handle.removeEventListener('pointermove', onResizePointerMove);
+            handle.removeEventListener('pointerup', onResizePointerUp);
+            handle.removeEventListener('pointercancel', onResizePointerUp);
             el.classList.remove('is-resizing');
             if (cols !== null && height !== null) this.saveSize(el.id, { cols, height });
             // Chart.js sizes to its container on window resize; without this a
@@ -539,9 +539,9 @@ window.WidgetResizer = {
             window.dispatchEvent(new Event('resize'));
         };
 
-        handle.addEventListener('pointermove', onMove);
-        handle.addEventListener('pointerup', onUp);
-        handle.addEventListener('pointercancel', onUp);
+        handle.addEventListener('pointermove', onResizePointerMove);
+        handle.addEventListener('pointerup', onResizePointerUp);
+        handle.addEventListener('pointercancel', onResizePointerUp);
     },
 
     scan(root) {
@@ -559,7 +559,7 @@ window.WidgetResizer = {
         this.scan(canvas);
         let gridObs = null;
         let currentGrid = null;
-        const bindGrid = () => {
+        const bindResizeGridObserver = () => {
             const grid = canvas.querySelector('#dashboard-grid');
             if (!grid || grid === currentGrid) return;
             if (gridObs) gridObs.disconnect();
@@ -567,9 +567,9 @@ window.WidgetResizer = {
             gridObs = new MutationObserver(() => this.scan(grid));
             gridObs.observe(grid, { childList: true });
         };
-        bindGrid();
+        bindResizeGridObserver();
         new MutationObserver(() => {
-            bindGrid();
+            bindResizeGridObserver();
             this.scan(canvas);
         }).observe(canvas, { childList: true });
     }
@@ -673,23 +673,23 @@ window.WidgetLayout = {
             if (window.__masonryLayout) window.__masonryLayout();
         };
 
-        const onMove = ev => {
+        const onDragReorderPointerMove = ev => {
             if (raf) return;
             raf = requestAnimationFrame(() => reorder(ev));
         };
-        const onUp = () => {
-            handle.removeEventListener('pointermove', onMove);
-            handle.removeEventListener('pointerup', onUp);
-            handle.removeEventListener('pointercancel', onUp);
+        const onDragReorderPointerUp = () => {
+            handle.removeEventListener('pointermove', onDragReorderPointerMove);
+            handle.removeEventListener('pointerup', onDragReorderPointerUp);
+            handle.removeEventListener('pointercancel', onDragReorderPointerUp);
             el.classList.remove('is-moving');
             if (moved) {
                 this.capture(grid);
                 window.dispatchEvent(new Event('resize'));
             }
         };
-        handle.addEventListener('pointermove', onMove);
-        handle.addEventListener('pointerup', onUp);
-        handle.addEventListener('pointercancel', onUp);
+        handle.addEventListener('pointermove', onDragReorderPointerMove);
+        handle.addEventListener('pointerup', onDragReorderPointerUp);
+        handle.addEventListener('pointercancel', onDragReorderPointerUp);
     }
 };
 
@@ -1107,14 +1107,14 @@ document.addEventListener("DOMContentLoaded", () => {
                 const words = String(a.name || a.id || "?")
                     .split(/[^A-Za-z0-9]+/).filter(Boolean);
                 const w0 = words[0] || "?";
-                const cands = [];
-                if (a.short) cands.push(String(a.short).slice(0, 3));
-                if (words.length > 1) cands.push(w0[0] + words[1][0]);
-                cands.push(w0.slice(0, 2));
-                if (words.length > 1 && words[1].length > 1) cands.push(w0[0] + words[1].slice(0, 2));
-                cands.push(w0.slice(0, 3), String(a.id || "??").slice(0, 2));
-                const norm = (c) => c[0].toUpperCase() + c.slice(1).toLowerCase();
-                a._mono = norm(cands.find((c) => c && !used.has(norm(c))) || cands[0]);
+                const monogramCandidates = [];
+                if (a.short) monogramCandidates.push(String(a.short).slice(0, 3));
+                if (words.length > 1) monogramCandidates.push(w0[0] + words[1][0]);
+                monogramCandidates.push(w0.slice(0, 2));
+                if (words.length > 1 && words[1].length > 1) monogramCandidates.push(w0[0] + words[1].slice(0, 2));
+                monogramCandidates.push(w0.slice(0, 3), String(a.id || "??").slice(0, 2));
+                const formatMonogramCase = (code) => code[0].toUpperCase() + code.slice(1).toLowerCase();
+                a._mono = formatMonogramCase(monogramCandidates.find((code) => code && !used.has(formatMonogramCase(code))) || monogramCandidates[0]);
                 used.add(a._mono);
             }
         }
@@ -1436,19 +1436,19 @@ document.addEventListener("DOMContentLoaded", () => {
             }
         }
 
-        async function refresh() {
+        async function refreshAppRailApps() {
             try {
-                const r = await fetch("/api/services");
-                const d = await r.json();
+                const response = await fetch("/api/services");
+                const payload = await response.json();
                 // Clients only — the server decides (registry override →
                 // -service suffix → text/html probe). The rail is a launcher,
                 // not an inventory; backends live in the App Hub grid.
-                const all = ((d && d.apps) || []).filter(
-                    (a) => a && !a.hidden && a.launch_url && (a.is_client === true || a.is_client !== false));
-                all.sort((x, y) => String(x.name).localeCompare(String(y.name),
+                const visibleApps = ((payload && payload.apps) || []).filter(
+                    (appEntry) => appEntry && !appEntry.hidden && appEntry.launch_url && (appEntry.is_client === true || appEntry.is_client !== false));
+                visibleApps.sort((leftApp, rightApp) => String(leftApp.name).localeCompare(String(rightApp.name),
                     undefined, { sensitivity: "base" }));
-                assignMonograms(all);
-                apps = all;
+                assignMonograms(visibleApps);
+                apps = visibleApps;
             } catch (e) { /* keep the last good list — portal blips must not blank the rail */ }
             render();
         }
@@ -1483,8 +1483,8 @@ document.addEventListener("DOMContentLoaded", () => {
         window.addEventListener("hn:theme", () => { if (settingsOpen) renderSettingsDrawer(); });
 
         render();
-        refresh();
-        setInterval(refresh, 60000);
+        refreshAppRailApps();
+        setInterval(refreshAppRailApps, 60000);
     })();
 
     // ─── FOLLOW-UP FOCUS TRACKING ───────────────────────────────────────────
@@ -3067,6 +3067,12 @@ document.addEventListener("DOMContentLoaded", () => {
     // about what it knows: server events bump it to stage milestones, a slow
     // asymptotic creep keeps it visibly alive between events, and the ticking
     // elapsed timer is the real "how long is this taking" signal.
+    function formatElapsedDuration(startedAtMs) {
+        const secs = (performance.now() - startedAtMs) / 1000;
+        return secs < 60 ? `${Math.floor(secs)}s`
+                         : `${Math.floor(secs / 60)}m ${Math.floor(secs % 60)}s`;
+    }
+
     function createTurnStatus(text) {
         const container = elements.turnStatusContainer;
         if (!container) return { stage() {}, finish() {} };
@@ -3091,13 +3097,8 @@ document.addEventListener("DOMContentLoaded", () => {
         let progress = 4;
         fillEl.style.width = `${progress}%`;
 
-        const fmtElapsed = () => {
-            const secs = (performance.now() - startedAt) / 1000;
-            return secs < 60 ? `${Math.floor(secs)}s`
-                             : `${Math.floor(secs / 60)}m ${Math.floor(secs % 60)}s`;
-        };
         const ticker = setInterval(() => {
-            elapsedEl.textContent = fmtElapsed();
+            elapsedEl.textContent = formatElapsedDuration(startedAt);
             progress = Math.min(90, progress + (90 - progress) * 0.015);
             fillEl.style.width = `${progress}%`;
         }, 250);
@@ -3118,7 +3119,7 @@ document.addEventListener("DOMContentLoaded", () => {
                                 : kind === "stopped" ? "is-stopped" : "is-done");
                 stageEl.textContent = msg || (kind === "error" ? "Failed"
                                             : kind === "stopped" ? "Stopped" : "Done");
-                elapsedEl.textContent = fmtElapsed();
+                elapsedEl.textContent = formatElapsedDuration(startedAt);
                 // Leave failures on screen longer — they carry information.
                 setTimeout(() => {
                     row.remove();
@@ -3222,14 +3223,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
         const expandTimer = setTimeout(() => maybeExpand("slow"), ENVELOPE_EXPAND_AFTER_MS);
 
-        function fmtElapsed() {
-            const secs = (performance.now() - startedAt) / 1000;
-            return secs < 60 ? `${Math.floor(secs)}s`
-                             : `${Math.floor(secs / 60)}m ${Math.floor(secs % 60)}s`;
-        }
-
         const ticker = setInterval(() => {
-            if (elapsedEl) elapsedEl.textContent = fmtElapsed();
+            if (elapsedEl) elapsedEl.textContent = formatElapsedDuration(startedAt);
         }, 500);
 
         function build() {
@@ -3258,7 +3253,7 @@ document.addEventListener("DOMContentLoaded", () => {
             elapsedEl = node.querySelector(".turn-envelope-elapsed");
             fillEl = node.querySelector(".turn-envelope-fill");
             phaseEl.textContent = ENVELOPE_PHASES[currentPhase] || ENVELOPE_PHASES.sent;
-            elapsedEl.textContent = fmtElapsed();
+            elapsedEl.textContent = formatElapsedDuration(startedAt);
             // Prepended at top so the card holding this turn appears at the top
             // of the feed, where the resulting widget will land.
             g.prepend(node);
@@ -4044,17 +4039,17 @@ document.addEventListener("DOMContentLoaded", () => {
             
             let i = 0;
             const speed = 16;
-            function step() {
+            function advanceTypewriterWord() {
                 if (i < words.length) {
                     el.textContent += words[i];
                     i++;
-                    setTimeout(step, speed);
+                    setTimeout(advanceTypewriterWord, speed);
                 } else {
                     el.innerHTML = originalHTML;
                     el.classList.remove('typewriter-cursor');
                 }
             }
-            step();
+            advanceTypewriterWord();
         });
     }
 

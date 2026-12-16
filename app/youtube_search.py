@@ -228,17 +228,17 @@ def parse_video_form(text: str) -> Optional[str]:
     return None
 
 
-def hit_is_short(h) -> bool:
+def hit_is_short(search_hit) -> bool:
     """Is this hit a Short? The `is_short` flag when something authoritative set
     it (the search parser, the channel Shorts feed), else the duration tell.
     Reading duration here too means a hit that arrived from a path which never
     computed the flag is still classified rather than silently passing as a
     video. Live streams are never Shorts."""
-    if _hit_get(h, "is_short"):
+    if _hit_get(search_hit, "is_short"):
         return True
-    if _hit_get(h, "is_live"):
+    if _hit_get(search_hit, "is_live"):
         return False
-    dur = _hit_get(h, "duration_sec")
+    dur = _hit_get(search_hit, "duration_sec")
     return dur is not None and dur <= SHORT_MAX_SECONDS
 
 
@@ -259,8 +259,8 @@ def filter_by_form(hits: list, form: Optional[str]) -> list:
     return kept or list(hits)
 
 
-def _hit_get(h, key):
-    return h.get(key) if isinstance(h, dict) else getattr(h, key, None)
+def _hit_get(search_hit, key):
+    return search_hit.get(key) if isinstance(search_hit, dict) else getattr(search_hit, key, None)
 
 
 def filter_by_age(hits: list, window_days: Optional[float], slack: float = 1.5) -> list:
@@ -299,18 +299,18 @@ def _parse_views(block: str) -> Optional[int]:
     return None
 
 
-def _parse_duration_seconds(block: str) -> Optional[int]:
+def _parse_video_duration_seconds(block: str) -> Optional[int]:
     """Video length in seconds from "6:51" / "1:02:03". None for live (no length)."""
     # `.*?` (not `[^}]*`) because lengthText nests an accessibility object with
     # its own braces before simpleText: {"accessibility":{...},"simpleText":"6:51"}.
-    m = re.search(r'"lengthText":\{.*?"simpleText":"([\d:]+)"', block)
-    if not m:
+    match = re.search(r'"lengthText":\{.*?"simpleText":"([\d:]+)"', block)
+    if not match:
         return None
-    parts = [int(p) for p in m.group(1).split(":")]
-    secs = 0
-    for p in parts:
-        secs = secs * 60 + p
-    return secs
+    parts = [int(part) for part in match.group(1).split(":")]
+    total_seconds = 0
+    for part in parts:
+        total_seconds = total_seconds * 60 + part
+    return total_seconds
 
 
 # "9 months ago" → approximate days. Coarse on purpose: freshness only needs to
@@ -377,7 +377,7 @@ def parse_search_html(html: str, limit: int = 10) -> list[Video]:
             continue
         seen.add(vid)
         chan_m = re.search(r'"longBylineText":\{"runs":\[\{"text":"(.*?)"', block)
-        dur = _parse_duration_seconds(block)
+        dur = _parse_video_duration_seconds(block)
         is_live = _parse_is_live(block)
         out.append(Video(
             video_id=vid,
@@ -577,78 +577,78 @@ def _token_overlap(query: str, title: str) -> float:
     return len(q & t) / len(q)
 
 
-def score_video(v: Video, intent: Intent, w: Weights = Weights()) -> Video:
-    """Fill v.score and v.score_breakdown on the four axes in [0,1] each."""
-    b: dict[str, float] = {}
+def score_video(video: Video, intent: Intent, weights: Weights = Weights()) -> Video:
+    """Fill video.score and video.score_breakdown on the four axes in [0,1] each."""
+    score_breakdown: dict[str, float] = {}
 
     # 1. INTENT MATCH — title overlap, plus a small bonus for YouTube's own rank
     #    (position 0 is a strong prior we shouldn't fully discard).
-    overlap = _token_overlap(intent.query, v.title or "")
-    rank_prior = max(0.0, 1.0 - v.rank * 0.08)
-    b["intent"] = 0.7 * overlap + 0.3 * rank_prior
+    overlap = _token_overlap(intent.query, video.title or "")
+    rank_prior = max(0.0, 1.0 - video.rank * 0.08)
+    score_breakdown["intent"] = 0.7 * overlap + 0.3 * rank_prior
 
     # 2. AUTHORITY — verified channel + log-scaled views. log10 keeps a 10M-view
     #    video from swamping a perfectly good 200k one.
     import math
-    view_score = min(1.0, math.log10(max(10, v.views or 10)) / 7.0)  # 10^7 → 1.0
-    b["authority"] = 0.4 * (1.0 if v.verified else 0.0) + 0.6 * view_score
+    view_score = min(1.0, math.log10(max(10, video.views or 10)) / 7.0)  # 10^7 → 1.0
+    score_breakdown["authority"] = 0.4 * (1.0 if video.verified else 0.0) + 0.6 * view_score
 
     # 3. FRESHNESS — only heavily rewarded when the ask wants it. Live is always
     #    "now". With a recency ask + explicit window the axis rescales around the
     #    window (full credit inside it, fast decay past it) — the year-scaled
     #    default can't separate 3 days from 3 months, which is how old-but-popular
     #    used to win a "this week" ask back.
-    if v.is_live:
+    if video.is_live:
         fresh = 1.0
-    elif v.age_days is None:
+    elif video.age_days is None:
         fresh = 0.5
     elif intent.want_fresh and intent.window_days:
-        W = intent.window_days
-        fresh = 1.0 if v.age_days <= W else max(0.0, 1.0 - (v.age_days - W) / W)
+        window_days = intent.window_days
+        fresh = 1.0 if video.age_days <= window_days else max(0.0, 1.0 - (video.age_days - window_days) / window_days)
     else:
-        fresh = max(0.0, 1.0 - v.age_days / 365.0)  # 1yr old → 0
-    b["freshness"] = fresh
+        fresh = max(0.0, 1.0 - video.age_days / 365.0)  # 1yr old → 0
+    score_breakdown["freshness"] = fresh
 
     # 4. WATCHABILITY — duration fit + anti-clickbait. A Short is wrong for a
     #    depth ask and right for a quick one; a 3h stream is wrong for "quick
     #    recipe". Penalize ALL-CAPS / emoji-spam titles.
     if intent.want_live:
-        dur_fit = 1.0 if v.is_live else 0.3
+        dur_fit = 1.0 if video.is_live else 0.3
     elif intent.want_short:
-        dur_fit = 1.0 if v.is_short else 0.5
+        dur_fit = 1.0 if video.is_short else 0.5
     else:
-        d = v.duration_sec
-        if d is None:
+        duration_sec = video.duration_sec
+        if duration_sec is None:
             dur_fit = 0.6
-        elif d < 60:
+        elif duration_sec < 60:
             dur_fit = 0.3   # a Short when they wanted a real video
-        elif d <= 1800:
+        elif duration_sec <= 1800:
             dur_fit = 1.0   # 1–30 min sweet spot
-        elif d <= 5400:
+        elif duration_sec <= 5400:
             dur_fit = 0.7
         else:
             dur_fit = 0.4   # >90 min
-    title = v.title or ""
-    caps_ratio = sum(c.isupper() for c in title) / max(1, sum(c.isalpha() for c in title))
+    title = video.title or ""
+    caps_ratio = sum(ch.isupper() for ch in title) / max(1, sum(ch.isalpha() for ch in title))
     clickbait_pen = (0.3 if _CLICKBAIT_RE.search(title) else 0.0) + (0.2 if caps_ratio > 0.6 else 0.0)
-    b["watchability"] = max(0.0, dur_fit - clickbait_pen)
+    score_breakdown["watchability"] = max(0.0, dur_fit - clickbait_pen)
 
-    v.score_breakdown = {k: round(val, 3) for k, val in b.items()}
+    video.score_breakdown = {axis: round(val, 3) for axis, val in score_breakdown.items()}
     # A recency ask weights freshness like intent — the 0.4 default exists for
     # asks that never mentioned time. (want_fresh was previously set by callers
     # but never read here, which is why "new" asks surfaced months-old videos.)
-    fresh_w = max(w.freshness, 1.0) if intent.want_fresh else w.freshness
-    v.score = round(
-        w.intent * b["intent"] + w.authority * b["authority"]
-        + fresh_w * b["freshness"] + w.watchability * b["watchability"], 4)
-    return v
+    fresh_weight = max(weights.freshness, 1.0) if intent.want_fresh else weights.freshness
+    video.score = round(
+        weights.intent * score_breakdown["intent"] + weights.authority * score_breakdown["authority"]
+        + fresh_weight * score_breakdown["freshness"] + weights.watchability * score_breakdown["watchability"], 4)
+    return video
 
 
-def score_videos(videos: list[Video], intent: Intent, w: Weights = Weights()) -> list[Video]:
+def score_videos(videos: list[Video], intent: Intent, weights: Weights = Weights()) -> list[Video]:
     """Score and return sorted best-first."""
-    for v in videos:
-        score_video(v, intent, w)
-    return sorted(videos, key=lambda x: x.score, reverse=True)
+    for video in videos:
+        score_video(video, intent, weights)
+    return sorted(videos, key=lambda item: item.score, reverse=True)
 
 
 # ── Backwards-compatible shim for main.py's existing call sites ──────────────

@@ -133,17 +133,20 @@ def _merge_scored_tracks(
     return merged[:limit]
 
 
-class MusicHub:
+from app.services.hub.base import BaseHubClient
+
+
+class MusicHub(BaseHubClient):
     """Client for `music-player:8002` local library, playlists, favorites, and smart mixes."""
 
     def __init__(self, base_url: Optional[str] = None) -> None:
-        from app import config as _cfg
-
-        self.base_url = (
-            base_url
-            or getattr(_cfg, "MUSIC_PLAYER_URL", None)
-            or os.getenv("MUSIC_PLAYER_URL", "http://10.0.0.16:8002")
-        ).rstrip("/")
+        super().__init__(
+            "music-player",
+            base_url,
+            config_attr="MUSIC_PLAYER_URL",
+            env_var="MUSIC_PLAYER_URL",
+            default_url="http://10.0.0.16:8002",
+        )
         self._auth_enabled: Optional[bool] = None
         self._auth_checked_at: float = 0.0
         self._bearer_token: str = ""

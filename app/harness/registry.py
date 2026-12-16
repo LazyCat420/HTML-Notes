@@ -18,6 +18,10 @@ logger = logging.getLogger("html_notes.harness.registry")
 SideEffect = Literal["read", "ui_mutate", "write", "external_action"]
 
 
+class EmptyToolArgs(BaseModel):
+    """Shared Pydantic argument schema for parameterless harness tools."""
+
+
 @dataclass
 class ToolSpec:
     name: str

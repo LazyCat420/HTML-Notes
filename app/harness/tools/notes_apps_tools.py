@@ -7,11 +7,7 @@ from pydantic import BaseModel, Field
 
 from app.harness.hooks import CommittedWidget, HarnessTurnContext
 from app.harness.hydration import commit_widget_to_canvas
-from app.harness.registry import ToolRegistry, ToolSpec, tool_registry
-
-
-class EmptyArgs(BaseModel):
-    pass
+from app.harness.registry import EmptyToolArgs, ToolRegistry, ToolSpec, tool_registry
 
 
 class NotesCreateArgs(BaseModel):
@@ -174,7 +170,7 @@ async def _apps_execute_action(args: AppsExecuteActionArgs, ctx: HarnessTurnCont
     return await execute_app_action(args.app_id, args.action, args.params)
 
 
-async def _watches_list(args: EmptyArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
+async def _watches_list(args: EmptyToolArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
     from app import database
 
     rows = database.list_watches(ctx.session_id)
@@ -205,7 +201,7 @@ _NOTES_APPS_SPECS = (
         "apps",
         "external_action",
     ),
-    ToolSpec("watches_list", "List active background watches for the current session.", EmptyArgs, _watches_list, "watches", "read"),
+    ToolSpec("watches_list", "List active background watches for the current session.", EmptyToolArgs, _watches_list, "watches", "read"),
     ToolSpec("watches_cancel", "Cancel a standing watch by watch_id.", WatchesCancelArgs, _watches_cancel, "watches", "write"),
 )
 

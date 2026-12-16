@@ -337,48 +337,48 @@ async def resolve_crypto(query: str) -> Optional[dict]:
     `ref` is the routable id the card/API use: a CoinGecko coin id, or
     "dexs:<chainId>:<pool>" for a DexScreener-sourced token. Returns None when
     nothing resolves anywhere."""
-    q = (query or "").strip()
-    if not q:
+    raw_query = (query or "").strip()
+    if not raw_query:
         return None
 
-    def _by_rank(cs):
-        return sorted(cs, key=lambda c: (c.get("market_cap_rank") or 10**9))
+    def _by_rank(coin_candidates):
+        return sorted(coin_candidates, key=lambda coin_record: (coin_record.get("market_cap_rank") or 10**9))
 
     # ── Address ──
-    m = EVM_ADDR_RE.search(q)
-    if m:
-        addr = m.group(0).lower()
+    evm_match = EVM_ADDR_RE.search(raw_query)
+    if evm_match:
+        addr = evm_match.group(0).lower()
         for platform in ("ethereum", "binance-smart-chain", "polygon-pos",
                          "arbitrum-one", "base"):
-            c = await cg_coin_by_contract(platform, addr)
-            if c and c.get("id"):
-                return _identity_from_coin(c, prefer_chain=CG_PLATFORM_TO_CHAIN.get(platform))
-        di = await resolve_dexscreener_address(addr)
-        if di:
-            return di
+            coin_record = await cg_coin_by_contract(platform, addr)
+            if coin_record and coin_record.get("id"):
+                return _identity_from_coin(coin_record, prefer_chain=CG_PLATFORM_TO_CHAIN.get(platform))
+        dex_identity = await resolve_dexscreener_address(addr)
+        if dex_identity:
+            return dex_identity
         # Unknown to both but a valid ETH address — let the holder-graph path try
         # Ethplorer directly on the raw address.
         return {"coin_id": "", "ref": "", "name": "", "symbol": "",
                 "chain": "ethereum", "address": addr, "pool": "", "gt_network": "eth",
                 "image": "", "source": "address"}
 
-    sm = SOL_ADDR_RE.search(q)
-    if sm and not m and _looks_like_solana_addr(q):
-        di = await resolve_dexscreener_address(sm.group(0))
-        if di:
-            return di
+    solana_match = SOL_ADDR_RE.search(raw_query)
+    if solana_match and not evm_match and _looks_like_solana_addr(raw_query):
+        dex_identity = await resolve_dexscreener_address(solana_match.group(0))
+        if dex_identity:
+            return dex_identity
         return {"coin_id": "", "ref": "", "name": "", "symbol": "",
-                "chain": "solana", "address": sm.group(0), "pool": "",
+                "chain": "solana", "address": solana_match.group(0), "pool": "",
                 "gt_network": "solana", "image": "", "source": "address"}
 
     # ── Name / symbol ── strip filler ("price of X", "who holds X") to the
     # token words before searching.
-    subject = _clean_crypto_query(q)
-    ql = subject.lower()
+    subject = _clean_crypto_query(raw_query)
+    query_lower = subject.lower()
 
     # Majors short-circuit — canonical id, no search, no impostor risk.
-    if ql in MAJORS:
-        full = await cg_coin(MAJORS[ql])
+    if query_lower in MAJORS:
+        full = await cg_coin(MAJORS[query_lower])
         if full and full.get("id"):
             return _identity_from_coin(full)
 
@@ -387,8 +387,8 @@ async def resolve_crypto(query: str) -> Optional[dict]:
     # returns a token whose SYMBOL is literally "BITCOIN" (rank ~5000) next to
     # real Bitcoin (rank 1). Take a name-exact then symbol-exact CoinGecko match,
     # best-rank within tier — those are the canonical coins with real history.
-    name_exact = [c for c in coins if (c.get("name") or "").lower() == ql]
-    sym_exact = [c for c in coins if (c.get("symbol") or "").lower() == ql]
+    name_exact = [coin_record for coin_record in coins if (coin_record.get("name") or "").lower() == query_lower]
+    sym_exact = [coin_record for coin_record in coins if (coin_record.get("symbol") or "").lower() == query_lower]
     strong = _by_rank(name_exact) or _by_rank(sym_exact)
     if strong:
         full = await cg_coin(strong[0]["id"])
@@ -396,9 +396,9 @@ async def resolve_crypto(query: str) -> Optional[dict]:
 
     # No canonical match — this is where microcaps live. DexScreener finds
     # anything with a live pool ("jimothy" -> the pump.fun raccoon token).
-    di = await resolve_dexscreener(subject)
-    if di:
-        return di
+    dex_identity = await resolve_dexscreener(subject)
+    if dex_identity:
+        return dex_identity
 
     # Last resort: CoinGecko's best fuzzy match (a loose name hit).
     if coins:
@@ -498,8 +498,8 @@ async def dexscreener_pair(chain_id: str, pool: str) -> dict:
     return ps[0] if ps else {}
 
 
-def _liq(p: dict) -> float:
-    return float((p.get("liquidity") or {}).get("usd") or 0.0)
+def _pair_liquidity_usd(pair: dict) -> float:
+    return float((pair.get("liquidity") or {}).get("usd") or 0.0)
 
 
 # Filler stripped before a name/symbol search so "price of jimothy the raccoon"
@@ -573,36 +573,36 @@ def _best_pair(pairs: list, query: Optional[str]) -> Optional[dict]:
     high-liquidity but UNRELATED token can't hijack a no-match query (that returns
     None instead, so the caller degrades honestly). Without a query (address
     lookup) the deepest-liquidity pool wins outright."""
-    cands = [p for p in pairs if (p.get("baseToken") or {}).get("address")
-             and p.get("chainId") in DEXS_CHAIN]
-    if not cands:
+    eligible_pairs = [pair for pair in pairs if (pair.get("baseToken") or {}).get("address")
+                      and pair.get("chainId") in DEXS_CHAIN]
+    if not eligible_pairs:
         return None
     if not query:
-        return max(cands, key=_liq)
+        return max(eligible_pairs, key=_pair_liquidity_usd)
 
-    words = [w for w in re.split(r"[^a-z0-9]+", query.lower())
-             if len(w) >= 2 and w not in _CRYPTO_FILLER]
+    words = [word for word in re.split(r"[^a-z0-9]+", query.lower())
+             if len(word) >= 2 and word not in _CRYPTO_FILLER]
     if not words:
-        return max(cands, key=_liq)
+        return max(eligible_pairs, key=_pair_liquidity_usd)
 
-    def _score(p):
-        bt = p.get("baseToken") or {}
-        sym = (bt.get("symbol") or "").lower()
-        name = (bt.get("name") or "").lower()
+    def _score(pair):
+        base_token = pair.get("baseToken") or {}
+        sym = (base_token.get("symbol") or "").lower()
+        name = (base_token.get("name") or "").lower()
         name_words = set(re.split(r"[^a-z0-9]+", name))
-        s = 0
-        for w in words:
-            if w == sym:
-                s += 4
-            elif w in sym:
-                s += 2
-            elif w in name_words:
-                s += 3
-            elif w in name:
-                s += 1
-        return s
+        match_score = 0
+        for query_word in words:
+            if query_word == sym:
+                match_score += 4
+            elif query_word in sym:
+                match_score += 2
+            elif query_word in name_words:
+                match_score += 3
+            elif query_word in name:
+                match_score += 1
+        return match_score
 
-    scored = [(_score(p), _liq(p), p) for p in cands]
+    scored = [(_score(pair), _pair_liquidity_usd(pair), pair) for pair in eligible_pairs]
     best = max(s for s, _, _ in scored)
     if best <= 0:
         return None   # query given but nothing matched — don't grab a whale
@@ -645,17 +645,17 @@ async def gt_ohlcv(network: str, pool: str, range_: str = "30d") -> tuple:
     """(labels, values) close-price series for a DEX pool via GeckoTerminal.
     Keyless. ([], []) on failure. GT returns newest-first; we flip to oldest-first
     so the chart reads left→right in time."""
-    tf, agg, lim = _GT_RANGE.get(range_, ("hour", 4, 180))
-    d = await _get_json(f"{GT_BASE}/networks/{network}/pools/{pool}/ohlcv/{tf}",
-                        {"aggregate": agg, "limit": lim, "currency": "usd"})
-    ol = (((d or {}).get("data") or {}).get("attributes") or {}).get("ohlcv_list") or []
-    ol = list(reversed(ol))
+    timeframe_key, agg, lim = _GT_RANGE.get(range_, ("hour", 4, 180))
+    ohlcv_payload = await _get_json(f"{GT_BASE}/networks/{network}/pools/{pool}/ohlcv/{timeframe_key}",
+                                    {"aggregate": agg, "limit": lim, "currency": "usd"})
+    ohlcv_rows = (((ohlcv_payload or {}).get("data") or {}).get("attributes") or {}).get("ohlcv_list") or []
+    ohlcv_rows = list(reversed(ohlcv_rows))
     days = _RANGE_DAYS.get(range_, "30")
     labels, values = [], []
-    for row in ol:
+    for row in ohlcv_rows:
         if len(row) < 5:
             continue
-        ts, _o, _h, _l, close = row[0], row[1], row[2], row[3], row[4]
+        ts, _open_price, _high_price, _low_price, close = row[0], row[1], row[2], row[3], row[4]
         labels.append(_fmt_ts_label(float(ts), days))
         values.append(close)
     return labels, values
@@ -887,48 +887,48 @@ def build_holder_graph(token: dict, holders: list, transfers: list,
         node_index[low] = node
 
     # ── Flow edges ── tally each holder's real transfers of this token.
-    pair = {}                 # (from,to) -> [sum_raw, count]
+    pair = {}                 # (from_addr, to_addr) -> [sum_raw, count]
     counterparties = {}       # non-holder addr -> set(holder addrs it touched)
-    for t in (transfers or []):
-        f = (t.get("from") or "").lower()
-        to = (t.get("to") or "").lower()
-        if not f or not to or f == to:
+    for transfer in (transfers or []):
+        from_addr = (transfer.get("from") or "").lower()
+        to_addr = (transfer.get("to") or "").lower()
+        if not from_addr or not to_addr or from_addr == to_addr:
             continue
-        raw = float(t.get("value") or 0)
-        p = pair.setdefault((f, to), [0.0, 0])
-        p[0] += raw
-        p[1] += 1
-        if f in holder_set and to not in holder_set:
-            counterparties.setdefault(to, set()).add(f)
-        elif to in holder_set and f not in holder_set:
-            counterparties.setdefault(f, set()).add(to)
+        raw = float(transfer.get("value") or 0)
+        edge_totals = pair.setdefault((from_addr, to_addr), [0.0, 0])
+        edge_totals[0] += raw
+        edge_totals[1] += 1
+        if from_addr in holder_set and to_addr not in holder_set:
+            counterparties.setdefault(to_addr, set()).add(from_addr)
+        elif to_addr in holder_set and from_addr not in holder_set:
+            counterparties.setdefault(from_addr, set()).add(to_addr)
 
     # Promote a counterparty to a node when it links ≥2 top holders (a shared
     # funder/router — the coordination signal), or when it's a known entity
     # (CEX/burn/DEX). Others stay off the graph to avoid a hairball.
-    promoted = {a for a, hs in counterparties.items()
-                if len(hs) >= 2 or a in KNOWN_EVM or a == token_addr}
-    for a in promoted:
-        if a in holder_set:
+    promoted = {counterparty_addr for counterparty_addr, linked_holders in counterparties.items()
+                if len(linked_holders) >= 2 or counterparty_addr in KNOWN_EVM or counterparty_addr == token_addr}
+    for counterparty_addr in promoted:
+        if counterparty_addr in holder_set:
             continue
         if is_evm:
-            kind, label = _classify_evm(a, 0.0, token_addr)
+            kind, label = _classify_evm(counterparty_addr, 0.0, token_addr)
             if kind == "holder":            # unlabeled but ties whales together
                 kind, label = "source", "shared source"
         else:
-            kind, label = "source", _short(a)
-        node = {"data": {"id": a, "addr": a, "label": label, "kind": kind,
+            kind, label = "source", _short(counterparty_addr)
+        node = {"data": {"id": counterparty_addr, "addr": counterparty_addr, "label": label, "kind": kind,
                          "share": 0.0, "size": 26,
-                         "ties": len(counterparties.get(a, ()))}}
+                         "ties": len(counterparties.get(counterparty_addr, ()))}}
         nodes.append(node)
-        node_index[a] = node
+        node_index[counterparty_addr] = node
 
     node_ids = set(node_index)
     edges = []
-    for (f, to), (amt, cnt) in pair.items():
-        if f in node_ids and to in node_ids:
+    for (from_addr, to_addr), (amt, cnt) in pair.items():
+        if from_addr in node_ids and to_addr in node_ids:
             edges.append({"data": {
-                "id": f"{f[:8]}-{to[:8]}", "source": f, "target": to,
+                "id": f"{from_addr[:8]}-{to_addr[:8]}", "source": from_addr, "target": to_addr,
                 "count": cnt, "amount": _humanize_tokens(amt, decimals),
                 "amount_raw": amt,
                 "width": round(1 + min(6, (cnt ** 0.5) * 1.5), 1),

@@ -36,8 +36,9 @@ _TOOL_STATUS_RULES: Tuple[Tuple[Tuple[str, ...], str], ...] = (
 )
 
 
-def _sse(payload: Dict[str, Any]) -> str:
-    return f"data: {json.dumps(payload, default=str)}\n\n"
+from app.presentation.sse.formatter import SSEFormatter
+
+_sse = SSEFormatter.format_event
 
 
 def _summarize_history_for_system(raw_history: List[Dict[str, Any]], user_message: str, max_messages: int = 8) -> str:

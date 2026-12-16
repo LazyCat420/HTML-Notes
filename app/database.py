@@ -20,18 +20,18 @@ def _resolve_db_url() -> str:
     return os.getenv("DATABASE_URL") or DATABASE_URL
 
 
-def get_connection():
-    db_url = _resolve_db_url()
-    if db_url != ":memory:":
-        parent = os.path.dirname(db_url)
-        if parent:
-            os.makedirs(parent, exist_ok=True)
+def open_sqlite_connection(db_url: str) -> sqlite3.Connection:
+    if db_url != ":memory:" and os.path.dirname(db_url):
+        os.makedirs(os.path.dirname(db_url), exist_ok=True)
     conn = sqlite3.connect(db_url)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL;")
-    conn.execute("PRAGMA busy_timeout=5000;")
-    conn.execute("PRAGMA foreign_keys=ON;")
+    for pragma in ("journal_mode=WAL", "busy_timeout=5000", "foreign_keys=ON"):
+        conn.execute(f"PRAGMA {pragma};")
     return conn
+
+
+def get_connection():
+    return open_sqlite_connection(_resolve_db_url())
 
 
 def init_db():

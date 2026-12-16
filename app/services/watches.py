@@ -261,8 +261,8 @@ async def fire_watch(row: dict) -> bool:
     Never raises past its own logging; the scheduler bounds it with a timeout."""
     from app import database
     kind, spec = row["kind"], row["spec"] if isinstance(row.get("spec"), dict) else json.loads(row.get("spec") or "{}")
-    sid, wid_base, label = row["session_id"], f"watch-{row['id']}", row.get("label") or kind
-    fired, fp = False, row.get("last_fp")
+    session_id, widget_id_base, label = row["session_id"], f"watch-{row['id']}", row.get("label") or kind
+    fired, fingerprint = False, row.get("last_fp")
     try:
         if kind == "price_alert":
             from app.services.finance import stock_snapshot
@@ -271,11 +271,11 @@ async def fire_watch(row: dict) -> bool:
                 return False
             cond = spec["condition"]
             value = float(snap.get(cond["field"]) or 0)
-            fp = _fp({"v": round(value, 2)})
-            if _cmp(cond["op"], value, float(cond["value"])) and fp != row.get("last_fp"):
+            fingerprint = _fp({"v": round(value, 2)})
+            if _cmp(cond["op"], value, float(cond["value"])) and fingerprint != row.get("last_fp"):
                 sym = snap.get("symbol") or spec["symbol"]
                 fired = await _commit_watch_widgets(
-                    sid, [("stock_card", wid_base, snap)], label,
+                    session_id, [("stock_card", widget_id_base, snap)], label,
                     {"title": f"{sym} alert", "body": f"{sym} is {snap.get('change_pct'):+.1f}% today at ${snap.get('price')}"})
         elif kind == "game":
             from app.services.sports import sports_scores
@@ -283,60 +283,60 @@ async def fire_watch(row: dict) -> bool:
             if not board or board.get("is_error"):
                 return False
             team = (spec.get("team") or "").lower()
-            events = [e for e in (board.get("events") or []) if isinstance(e, dict)]
+            events = [event for event in (board.get("events") or []) if isinstance(event, dict)]
             if team:
-                events = [e for e in events if team in json.dumps([e.get("home", {}).get("name"), e.get("away", {}).get("name")]).lower()] or events
+                events = [event for event in events if team in json.dumps([event.get("home", {}).get("name"), event.get("away", {}).get("name")]).lower()] or events
             watched = events[:1]
             if not watched:
                 return False
-            ev = watched[0]
-            fp = _fp({"state": ev.get("state"), "status": ev.get("status"),
-                      "h": (ev.get("home") or {}).get("score"), "a": (ev.get("away") or {}).get("score")})
-            if fp != row.get("last_fp"):
+            matched_event = watched[0]
+            fingerprint = _fp({"state": matched_event.get("state"), "status": matched_event.get("status"),
+                               "h": (matched_event.get("home") or {}).get("score"), "a": (matched_event.get("away") or {}).get("score")})
+            if fingerprint != row.get("last_fp"):
                 cfg = {**board, "events": watched}
-                h, a = ev.get("home") or {}, ev.get("away") or {}
+                home_team, away_team = matched_event.get("home") or {}, matched_event.get("away") or {}
                 fired = await _commit_watch_widgets(
-                    sid, [("scoreboard", wid_base, cfg)], label,
-                    {"title": f"{a.get('name', '?')} @ {h.get('name', '?')}",
-                     "body": f"{a.get('score', '-')} – {h.get('score', '-')} · {ev.get('status') or ev.get('state') or ''}"})
+                    session_id, [("scoreboard", widget_id_base, cfg)], label,
+                    {"title": f"{away_team.get('name', '?')} @ {home_team.get('name', '?')}",
+                     "body": f"{away_team.get('score', '-')} – {home_team.get('score', '-')} · {matched_event.get('status') or matched_event.get('state') or ''}"})
         elif kind == "briefing":
             from app import main as _main
             widgets = []
             try:
                 news = await _main.build_news_card("top stories", general=True)
                 if news and (news.get("items") or news.get("answer")):
-                    widgets.append(("data_card", f"{wid_base}-news", news))
+                    widgets.append(("data_card", f"{widget_id_base}-news", news))
             except Exception as e:
                 logger.warning(f"[WATCH] briefing news failed: {e}")
             place = spec.get("place") or ""
             if place:
                 try:
-                    w = await _main.get_weather(place)
-                    if w and not w.get("is_error"):
-                        widgets.append(("weather", f"{wid_base}-weather", w))
+                    weather_config = await _main.get_weather(place)
+                    if weather_config and not weather_config.get("is_error"):
+                        widgets.append(("weather", f"{widget_id_base}-weather", weather_config))
                 except Exception as e:
                     logger.warning(f"[WATCH] briefing weather failed: {e}")
             if widgets:
-                fp = _fp({"t": int(time.time() // 3600)})
-                fired = await _commit_watch_widgets(sid, widgets, label,
+                fingerprint = _fp({"t": int(time.time() // 3600)})
+                fired = await _commit_watch_widgets(session_id, widgets, label,
                                                     {"title": "Your briefing", "body": f"{len(widgets)} fresh cards on the canvas"})
         elif kind == "refresh":
             from app import canvas_manager as cm
             try:
-                out = await cm.refresh_widget(sid, spec["widget_id"])
+                out = await cm.refresh_widget(session_id, spec["widget_id"])
             except (KeyError, RuntimeError):
                 return False
             if out.get("changed"):
-                cm.push_session_event(sid, "data: " + json.dumps({"type": "component", "content": out["content"], "version": out["version"]}) + "\n\n")
+                cm.push_session_event(session_id, "data: " + json.dumps({"type": "component", "content": out["content"], "version": out["version"]}) + "\n\n")
                 fired = True
     except Exception as e:
         logger.warning(f"[WATCH] {kind} {row.get('id')} failed: {e}")
         return False
     finally:
         interval = int(row.get("interval_s") or WATCH_KINDS.get(kind, {}).get("default_interval", 300))
-        nxt = time.time() + interval if kind != "briefing" else _next_run_for(kind, spec, time.time() + 60)
+        next_run_ts = time.time() + interval if kind != "briefing" else _next_run_for(kind, spec, time.time() + 60)
         try:
-            database.mark_watch_run(row["id"], next_run=nxt, last_fp=fp, fired=fired)
+            database.mark_watch_run(row["id"], next_run=next_run_ts, last_fp=fingerprint, fired=fired)
         except Exception as e:
             logger.warning(f"[WATCH] mark_watch_run failed: {e}")
     return fired

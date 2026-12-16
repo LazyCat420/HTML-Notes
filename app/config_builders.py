@@ -5,6 +5,7 @@ from app.services.news_corpus import corpus_news
 from app.list_config import build_list_config
 sys.modules[__name__].__dict__.update(main.__dict__)
 from app.config import scraper_request_kwargs
+from app.services.page_fetch import fetch_top_result_page_texts
 
 async def build_stock_compare_config(symbols: list, range_: str = "6mo") -> Optional[dict]:
     """N tickers → ONE multi-series Chart.js config for the chart widget.
@@ -320,18 +321,18 @@ def build_reminder_config(message: str) -> dict:
     at_time = ""
     tomorrow = "tomorrow" in low
     if offset <= 0:
-        tm = _TIME_AT_RE.search(message or "")
-        if tm:
-            if tm.group(4):  # noon / midnight
-                at_time = "12:00" if tm.group(4).lower() == "noon" else "00:00"
+        time_match = _TIME_AT_RE.search(message or "")
+        if time_match:
+            if time_match.group(4):  # noon / midnight
+                at_time = "12:00" if time_match.group(4).lower() == "noon" else "00:00"
             else:
-                h = int(tm.group(1)); mi = int(tm.group(2) or 0)
-                ap = (tm.group(3) or "").lower()
-                if ap == "pm" and h < 12:
-                    h += 12
-                if ap == "am" and h == 12:
-                    h = 0
-                at_time = f"{h % 24:02d}:{mi % 60:02d}"
+                hour = int(time_match.group(1)); minute = int(time_match.group(2) or 0)
+                meridiem = (time_match.group(3) or "").lower()
+                if meridiem == "pm" and hour < 12:
+                    hour += 12
+                if meridiem == "am" and hour == 12:
+                    hour = 0
+                at_time = f"{hour % 24:02d}:{minute % 60:02d}"
     label = re.sub(r'\b(set\s+(a|an)?\s*)?(remind(er)?|alarm)(\s+me)?\b',
                    '', message or '', flags=re.I)
     label = re.sub(r'\b(in\s+\d+[^,.]*?(seconds?|minutes?|mins?|hours?|hrs?|secs?)'
@@ -421,27 +422,27 @@ async def _attach_article_bodies(items: list, max_items: int = 8,
 
     req_kwargs = scraper_request_kwargs()
 
-    async def one(client, it):
+    async def scrape_single_article(client, article):
         try:
             resp = await client.post(
                 f"{SCRAPER_SERVICE_URL}/scrape/batch",
-                json={"jobs": [{"url": it["url"], "engine": "auto",
+                json={"jobs": [{"url": article["url"], "engine": "auto",
                                 "options": {"max_chars": max_chars}}],
                       "max_concurrency": 1},
                 **req_kwargs,
             )
             if resp.status_code != 200:
                 return f"HTTP {resp.status_code}"
-            r = ((resp.json() or {}).get("results") or [None])[0]
+            scrape_result = ((resp.json() or {}).get("results") or [None])[0]
         except Exception as e:
             return f"{type(e).__name__}"
-        if isinstance(r, dict) and r.get("success") and r.get("content"):
-            it["body"] = str(r["content"])[:max_chars]
+        if isinstance(scrape_result, dict) and scrape_result.get("success") and scrape_result.get("content"):
+            article["body"] = str(scrape_result["content"])[:max_chars]
             return None
-        return (r.get("error") if isinstance(r, dict) else None) or "no content"
+        return (scrape_result.get("error") if isinstance(scrape_result, dict) else None) or "no content"
 
     async with httpx.AsyncClient(timeout=httpx.Timeout(12.0, connect=5.0)) as client:
-        errors = await asyncio.gather(*(one(client, it) for it in targets))
+        errors = await asyncio.gather(*(scrape_single_article(client, article) for article in targets))
     got = sum(1 for e in errors if e is None)
     misses = [f"{urllib.parse.urlparse(it['url']).netloc}: {e}" for it, e in zip(targets, errors) if e]
     logger.info(f"[NEWS] article bodies scraped for {got}/{len(targets)} sources"
@@ -461,8 +462,8 @@ async def _summarize_sources_individually(items: list, topic: str,
     strip_cites = getattr(main, "_strip_citation_markers", None) or _strip_citation_markers
     sem = asyncio.Semaphore(concurrency)
 
-    async def one(it: dict) -> str:
-        text = (it.get("body") or it.get("snippet") or "").strip()
+    async def summarize_single_article(article: dict) -> str:
+        text = (article.get("body") or article.get("snippet") or "").strip()
         if len(text) < 80:
             return ""
         prompt = (
@@ -470,7 +471,7 @@ async def _summarize_sources_individually(items: list, topic: str,
             f"it matters{' for ' + repr(topic) if topic else ''}. Use ONLY facts "
             "stated in the text below; never add any. Return ONLY JSON: "
             '{"summary": "<2-3 sentences>"}\n\n'
-            f"HEADLINE: {it.get('title', '')}\nTEXT:\n{text[:1800]}")
+            f"HEADLINE: {article.get('title', '')}\nTEXT:\n{text[:1800]}")
         async with sem:
             try:
                 data = await llm_fn(prompt, max_tokens=300)
@@ -480,7 +481,7 @@ async def _summarize_sources_individually(items: list, topic: str,
         summary = (data or {}).get("summary") if isinstance(data, dict) else ""
         return strip_cites(summary.strip()) if isinstance(summary, str) else ""
 
-    return list(await asyncio.gather(*(one(it) for it in items)))
+    return list(await asyncio.gather(*(summarize_single_article(article) for article in items)))
 
 
 async def build_news_card(message: str, *, finance: bool = False,
@@ -1491,25 +1492,10 @@ async def build_answer_config(query: str, results: Optional[list] = None,
     # Read the top pages concurrently for real content — snippets alone can't carry
     # a recipe's ingredients or a how-to's steps. Bounded + best-effort; a scrape
     # miss just means that source contributes its snippet instead.
-    async def _fetch_news_page_text(r):
-        url = r.get("url", "")
-        if not url:
-            return ""
-        try:
-            page = await read_web_page(url, max_chars=2500)
-            return "" if page.get("is_error") else (page.get("content") or "")
-        except Exception:
-            return ""
-    top = results[:max(0, read_top)]
-    # Hard cap the enrichment: read_web_page falls back to a 60s Playwright scrape,
-    # and this runs on a "fast" path — a slow page must never hang the card. On
-    # timeout we synthesise from snippets alone.
-    try:
-        page_texts = (await asyncio.wait_for(
-            asyncio.gather(*[_fetch_news_page_text(r) for r in top]), timeout=25.0)) if top else []
-    except asyncio.TimeoutError:
-        logger.info(f"build_answer_config: page reads timed out for {q!r}, using snippets")
-        page_texts = []
+    page_texts = await fetch_top_result_page_texts(
+        results, limit=read_top, max_chars=2500, timeout_s=25.0,
+        context_label=f"build_answer_config({q!r})",
+    )
 
     # Meta-fetch every source for og:description AND og:image.
     #
@@ -1703,29 +1689,29 @@ async def build_map_config(query: str) -> dict:
 
     Degrades to a region-centred (marker-less) map so the card is never blank.
     """
-    q0 = (query or "").strip()
+    raw_query = (query or "").strip()
     # Business/POI pins via Google Places — POI nouns ("coffee shops in Seattle")
     # OR bare hunger/meal intent ("where can I get food", "food bank"), but NOT
     # hazard/event maps, which the web+geocode path handles better.
-    ql = q0.lower()
-    if ((POI_MAP_RE.search(ql) or EAT_MAP_RE.search(ql))
-            and not _NON_POI_GEO_RE.search(ql)):
+    normalized_query = raw_query.lower()
+    if ((POI_MAP_RE.search(normalized_query) or EAT_MAP_RE.search(normalized_query))
+            and not _NON_POI_GEO_RE.search(normalized_query)):
         # No place named and no saved city → don't map the server's region; hand
         # back a prompt asking where they are (the fast-path gates this too, but the
         # agent path also lands here). Reuses the data_card via a `prompt` marker.
-        if not poi_query_has_location(q0):
-            cfg = build_location_prompt_config(q0)
+        if not poi_query_has_location(raw_query):
+            cfg = build_location_prompt_config(raw_query)
             cfg["prompt_for_location"] = True
             return cfg
         # "coffee near me" / bare "where can I get food" have no anchor city —
         # resolve to the user's remembered location so Places searches locally.
-        pq = anchor_places_query(q0)
-        place_markers = await google_places_search(pq)
+        anchored_places_query = anchor_places_query(raw_query)
+        place_markers = await google_places_search(anchored_places_query)
         if place_markers:
-            n = len(place_markers)
+            marker_count = len(place_markers)
             return {
-                "title": q0[:70] or "Places",
-                "subtitle": f"{n} place{'s' if n != 1 else ''} found",
+                "title": raw_query[:70] or "Places",
+                "subtitle": f"{marker_count} place{'s' if marker_count != 1 else ''} found",
                 "markers": place_markers,
                 "center": None,
             }
@@ -1733,20 +1719,10 @@ async def build_map_config(query: str) -> dict:
     q = (query or "").strip()
     results = await web_search(q, limit=6)
 
-    async def _fetch_news_page_text(r):
-        url = r.get("url", "")
-        if not url:
-            return ""
-        try:
-            page = await read_web_page(url, max_chars=2200)
-            return "" if page.get("is_error") else (page.get("content") or "")
-        except Exception:
-            return ""
-    try:
-        page_texts = await asyncio.wait_for(
-            asyncio.gather(*[_fetch_news_page_text(r) for r in results[:2]]), timeout=12.0)
-    except asyncio.TimeoutError:
-        page_texts = []
+    page_texts = await fetch_top_result_page_texts(
+        results, limit=2, max_chars=2200, timeout_s=12.0,
+        context_label=f"build_map_config({q!r})",
+    )
 
     src = []
     for i, r in enumerate(results[:6]):
@@ -2007,20 +1983,10 @@ async def build_trip_widgets(query: str) -> list:
     if not results:
         return [("data_card", "trip", await build_answer_config(query))]
 
-    async def _fetch_news_page_text(r):
-        url = r.get("url", "")
-        if not url:
-            return ""
-        try:
-            page = await read_web_page(url, max_chars=2500)
-            return "" if page.get("is_error") else (page.get("content") or "")
-        except Exception:
-            return ""
-    try:
-        page_texts = await asyncio.wait_for(
-            asyncio.gather(*[_fetch_news_page_text(r) for r in results[:3]]), timeout=14.0)
-    except asyncio.TimeoutError:
-        page_texts = []
+    page_texts = await fetch_top_result_page_texts(
+        results, limit=3, max_chars=2500, timeout_s=14.0,
+        context_label=f"build_trip_plan({place!r})",
+    )
 
     src = []
     for i, r in enumerate(results[:6]):
@@ -2113,49 +2079,49 @@ async def build_router_widget(spec: dict, session_id: str, message: str,
     by calling the same builders the fast lane uses. Returns None when the spec
     can't be built (unknown type, or a data pull came back empty) so the caller
     skips it. Never raises — a builder error degrades to None."""
-    wtype = spec.get("type", "")
+    widget_type = spec.get("type", "")
     query = (spec.get("query") or "").strip()
     mods = spec.get("modifiers") or {}
-    id_prefix = ROUTER_WIDGETS.get(wtype, (wtype, ""))[0]
+    id_prefix = ROUTER_WIDGETS.get(widget_type, (widget_type, ""))[0]
     try:
-        _dflt = defaults or {}
-        if wtype == "weather":
-            w = await get_weather(extract_location(query or message,
-                                                   default=_dflt.get("place", "")))
-            return None if w.get("is_error") else ("weather", "weather", w)
+        turn_defaults = defaults or {}
+        if widget_type == "weather":
+            weather_config = await get_weather(extract_location(query or message,
+                                                                default=turn_defaults.get("place", "")))
+            return None if weather_config.get("is_error") else ("weather", "weather", weather_config)
 
-        if wtype in TOOLSVC_KINDS:
+        if widget_type in TOOLSVC_KINDS:
             # earthquakes / wildfires / iss / launches / apod / moon / tides /
             # space_weather / commodities / trends — keyless, cached on :5590,
             # rendered as existing widget types. None when the source is down.
-            return await build_toolsvc_config(wtype)
+            return await build_toolsvc_config(widget_type)
 
-        if wtype == "app_grid":
+        if widget_type == "app_grid":
             return ("app_grid", "app-hub", await build_app_grid_config(query or message))
 
-        if wtype in ("news", "stock_news"):
+        if widget_type in ("news", "stock_news"):
             # An EXPLICIT empty query means "top stories". `query or message`
             # used to throw that away and hand the raw message to the builder,
             # which grounded "hello" into "hello (greeting)" and fetched an NYT
             # piece about Gen-Z phone etiquette. The caller knew; the callee
             # must not guess.
-            q = (query or "").strip()
-            return ("data_card", ROUTER_WIDGETS[wtype][0],
-                    await build_news_card(q or message, finance=(wtype == "stock_news"),
-                                          general=(q == "")))
+            trimmed_query = (query or "").strip()
+            return ("data_card", ROUTER_WIDGETS[widget_type][0],
+                    await build_news_card(trimmed_query or message, finance=(widget_type == "stock_news"),
+                                          general=(trimmed_query == "")))
 
-        if wtype == "stock_report":
+        if widget_type == "stock_report":
             return ("data_card", "stock-report", await build_stock_report_config(query or message))
 
-        if wtype == "crypto":
+        if widget_type == "crypto":
             c_cfg = await build_crypto_card_config(query or message)
             return ("crypto_card", "crypto", c_cfg) if c_cfg else None
 
-        if wtype == "crypto_report":
+        if widget_type == "crypto_report":
             return ("data_card", "crypto-report",
                     await build_crypto_report_config(query or message))
 
-        if wtype == "wallet_graph":
+        if widget_type == "wallet_graph":
             g_cfg = await build_wallet_graph_config(query or message)
             if g_cfg:
                 return ("wallet_graph", "wallet-graph", g_cfg)
@@ -2164,11 +2130,11 @@ async def build_router_widget(spec: dict, session_id: str, message: str,
             c_cfg = await build_crypto_card_config(query or message)
             return ("crypto_card", "crypto", c_cfg) if c_cfg else None
 
-        if wtype == "wallet":
+        if widget_type == "wallet":
             w_cfg = await build_wallet_config(query or message)
             return ("data_card", "wallet", w_cfg) if w_cfg else None
 
-        if wtype == "stock_trending":
+        if widget_type == "stock_trending":
             # Mirror of the router-side guard: never chart "trending" tickers
             # for an ask that did not say trending / gainers / losers / hot.
             if not TRENDING_STOCK_RE.search(message or ""):
@@ -2176,8 +2142,8 @@ async def build_router_widget(spec: dict, session_id: str, message: str,
             t_cfg = await build_trending_compare_config(query or message)
             return ("chart", "stock-trending", t_cfg) if t_cfg else None
 
-        if wtype == "stock":
-            q = query or message
+        if widget_type == "stock":
+            stock_query = query or message
             # DISCOVERY-shaped ("top trending stocks", "biggest gainers") — there
             # is no ticker in the text, so symbol-searching the phrase returns
             # nothing and the whole turn used to degrade to an answer card. Route
@@ -2186,38 +2152,38 @@ async def build_router_widget(spec: dict, session_id: str, message: str,
             # losers" isn't shredded into fake ticker segments.
             # (unless the user typed actual tickers — "top performers: NVDA vs
             # SPY" compares THOSE, not the market's trending list).
-            if ((TRENDING_STOCK_RE.search(q) or TRENDING_STOCK_RE.search(message))
-                    and len(_extract_compare_tickers(q)) < 2):
+            if ((TRENDING_STOCK_RE.search(stock_query) or TRENDING_STOCK_RE.search(message))
+                    and len(_extract_compare_tickers(stock_query)) < 2):
                 t_cfg = await build_trending_compare_config(message)
                 if t_cfg:
                     return ("chart", "stock-trending", t_cfg)
             # A compare-shaped ask ("NVDA vs SPY vs TSM") is ONE question →
             # ONE normalized multi-series chart, never a card per ticker.
-            if _COMPARE_SPLIT_RE.search(q):
-                tickers = _extract_compare_tickers(q)
+            if _COMPARE_SPLIT_RE.search(stock_query):
+                tickers = _extract_compare_tickers(stock_query)
                 if len(tickers) < 2:
                     # Compare phrasing but names not tickers ("nvidia vs
                     # taiwan semi") — resolve each segment, bounded.
-                    parts = [p.strip() for p in _COMPARE_SPLIT_RE.split(q) if p.strip()][:4]
+                    parts = [part.strip() for part in _COMPARE_SPLIT_RE.split(stock_query) if part.strip()][:4]
                     if len(parts) >= 2:
                         resolved = await asyncio.gather(
-                            *[_resolve_ticker(p) for p in parts])
-                        tickers = [t for t in resolved if t]
+                            *[_resolve_ticker(part) for part in parts])
+                        tickers = [ticker for ticker in resolved if ticker]
                 if len(tickers) >= 2:
                     cmp_cfg = await build_stock_compare_config(tickers)
                     if cmp_cfg:
                         return ("chart", "stock-compare", cmp_cfg)
-            sym = await _resolve_ticker(q)
+            sym = await _resolve_ticker(stock_query)
             if not sym:
                 return None
             snap = await stock_snapshot(sym)
             return None if snap.get("is_error") else ("stock_card", "stock", snap)
 
-        if wtype == "sports":
+        if widget_type == "sports":
             # A bare "any scores?" with a league already on the canvas means
             # that league (context bus); the message is the last resort.
             board = await sports_scores(resolve_league(query) or query
-                                        or _dflt.get("league") or message)
+                                        or turn_defaults.get("league") or message)
             # Off-season / empty → a synthesized answer card, never an empty board.
             if board.get("is_error"):
                 # The spec's `query` is the NORMALIZED league name ("formula 1"),
@@ -2239,17 +2205,17 @@ async def build_router_widget(spec: dict, session_id: str, message: str,
                 return ("data_card", "sports-answer", await build_answer_config(fallback_q))
             return ("scoreboard", "scores", board)
 
-        if wtype == "map":
+        if widget_type == "map":
             cfg = await build_map_config(query or message)
             if cfg.get("prompt_for_location"):
                 return ("data_card", "askloc",
                         {k: v for k, v in cfg.items() if k != "prompt_for_location"})
             return ("map", "map", cfg)
 
-        if wtype == "traffic":
-            # wtype IS the intent — the classifier already decided this is traffic.
+        if widget_type == "traffic":
+            # widget_type IS the intent — the classifier already decided this is traffic.
             twtype, tcfg = await build_traffic_widget(query or message, force_traffic=True,
-                                                     default_place=_dflt.get("place", ""))
+                                                     default_place=turn_defaults.get("place", ""))
             if not tcfg:
                 # No place named and none remembered. Returning None here meant
                 # the router built NOTHING — a bare "how is the traffic" produced
@@ -2258,7 +2224,7 @@ async def build_router_widget(spec: dict, session_id: str, message: str,
                         build_location_prompt_config(query or message))
             return (twtype, "traffic", tcfg)
 
-        if wtype == "video":
+        if widget_type == "video":
             # A LIVE ask wants the canonical stream, not variety: search under
             # YouTube's live FILTER (the filter is what finds a stream — searching
             # the literal word "livestream" returns nothing) and take the top hit.
@@ -2272,18 +2238,18 @@ async def build_router_widget(spec: dict, session_id: str, message: str,
                 if net_cfg:
                     _remember_current_video(session_id, net_cfg, net_cfg["query"])
                     return ("youtube_player", "live", net_cfg)
-                lq = clean_video_query(query or message)
+                live_query = clean_video_query(query or message)
                 live_hits = filter_blocked_videos(
-                    await search_youtube_videos(lq, limit=6, order="live"))
+                    await search_youtube_videos(live_query, limit=6, order="live"))
                 if live_hits:
                     top = live_hits[0]
-                    _remember_current_video(session_id, top, lq)
+                    _remember_current_video(session_id, top, live_query)
                     return ("youtube_player", "live", {
                         "video_id": top["video_id"],
-                        "title": top.get("title") or lq,
-                        "query": lq,
-                        "candidates": [v["video_id"] for v in live_hits[1:]
-                                       if v.get("video_id")]})
+                        "title": top.get("title") or live_query,
+                        "query": live_query,
+                        "candidates": [hit["video_id"] for hit in live_hits[1:]
+                                       if hit.get("video_id")]})
 
             # Recency asks go through the channel- and date-VERIFIED picker,
             # with the time constraint parsed from the ORIGINAL message
@@ -2306,29 +2272,29 @@ async def build_router_widget(spec: dict, session_id: str, message: str,
             # the CAR) searches the disambiguated subject, not the bare word that
             # returns promo/off-topic clips. The grounder can also recover a time
             # constraint the router's rewrite dropped.
-            g = await ground_query(query or message)
+            grounded = await ground_query(query or message)
             if not fresh:
-                fresh = parse_freshness(str(g.get("freshness") or ""))
-            vq = clean_video_query(g.get("retrieval_query") or query or message)
+                fresh = parse_freshness(str(grounded.get("freshness") or ""))
+            resolved_video_query = clean_video_query(grounded.get("retrieval_query") or query or message)
             hits = filter_blocked_videos(await search_youtube_videos(
-                vq, limit=10, rerank=True, freshness=fresh,
+                resolved_video_query, limit=10, rerank=True, freshness=fresh,
                 form=parse_video_form(message)))
             top, cands = pick_best_video(hits, exclude_ids=_shown_video_ids(session_id))
             if not top:
                 return None
-            _remember_current_video(session_id, top, vq)
-            title = top.get("title") or vq
+            _remember_current_video(session_id, top, resolved_video_query)
+            title = top.get("title") or resolved_video_query
             if top.get("stale_fallback"):
                 title = f"{title} (newest available)"
             return ("youtube_player", "video", {
                 "video_id": top["video_id"], "title": title,
-                "query": vq, "candidates": cands})
+                "query": resolved_video_query, "candidates": cands})
 
-        if wtype == "image":
+        if widget_type == "image":
             cfg = await build_image_config(query or message)
             return None if not cfg else ("image", "image", cfg)
 
-        if wtype == "music":
+        if widget_type == "music":
             # The router already named the subject (prompt: query = ONLY the
             # act's name or the style). Re-deriving it from the raw message with
             # the filler-word stripper is what turned "buckethead instrumental
@@ -2358,26 +2324,26 @@ async def build_router_widget(spec: dict, session_id: str, message: str,
             return ("mini_music_player", "music",
                     {"genre": genre, "kind": kind, "autoplay": True})
 
-        if wtype == "answer":
+        if widget_type == "answer":
             return ("data_card", "answer", await build_answer_config(query or message))
 
-        if wtype == "products":
+        if widget_type == "products":
             return ("products", "products", await build_products_config(query or message))
 
-        if wtype == "trip":
+        if widget_type == "trip":
             # Returns a LIST of widgets (itinerary card + map); the caller flattens.
             return await build_trip_widgets(query or message)
 
-        if wtype == "wikipedia":
+        if widget_type == "wikipedia":
             return ("data_card", "wikipedia", await build_wikipedia_config(query or message))
 
-        if wtype == "list":
+        if widget_type == "list":
             return ("checklist", "checklist", await build_list_config(query or message))
 
-        if wtype == "notes":
+        if widget_type == "notes":
             return ("notes", "notes", await build_notes_config(query or message))
 
-        if wtype == "converter":
+        if widget_type == "converter":
             # The classifier picks converter off surface shape, and "converter" is
             # deliberately NOT in _AGENT_RESEARCH_TYPES — so this spec
             # is built and shipped without the agent ever seeing it. There is also
@@ -2393,10 +2359,10 @@ async def build_router_widget(spec: dict, session_id: str, message: str,
                 return ("data_card", "answer", await build_answer_config(conv_ask))
             return ("converter", "converter", build_converter_config(conv_ask))
 
-        if wtype == "reminder":
+        if widget_type == "reminder":
             return ("reminder", "reminder", build_reminder_config(query or message))
 
-        if wtype == "clock":
+        if widget_type == "clock":
             text = (query or message).lower()
             if re.search(r"\b(timer|countdown|pomodoro)\b", text):
                 secs = _parse_duration_seconds(query or message) or (
@@ -2407,7 +2373,7 @@ async def build_router_widget(spec: dict, session_id: str, message: str,
             tz = _resolve_timezone(query or message)
             return ("clock", "clock", {"timezone": tz} if tz else {})
     except Exception as e:
-        logger.warning(f"[ROUTER] build {wtype!r} failed for {query!r}: {type(e).__name__}: {e}")
+        logger.warning(f"[ROUTER] build {widget_type!r} failed for {query!r}: {type(e).__name__}: {e}")
         return None
     return None
 

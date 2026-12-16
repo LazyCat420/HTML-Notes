@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from app.harness.hooks import CommittedWidget, HarnessTurnContext
 from app.harness.hydration import commit_widget_to_canvas
-from app.harness.registry import ToolRegistry, ToolSpec, tool_registry
+from app.harness.registry import EmptyToolArgs, ToolRegistry, ToolSpec, tool_registry
 from app.services.hub.trading_hub import trading_hub
 
 logger = logging.getLogger("html_notes.harness.tools.trading")
@@ -39,10 +39,6 @@ class MarketScreenerArgs(BaseModel):
     sort: str = Field(default="change_pct", description="Field to sort by: change_pct, market_cap, volume, pe_ratio, rsi_14, price.")
     direction: Literal["desc", "asc"] = Field(default="desc")
     limit: int = Field(default=12, ge=3, le=25)
-
-
-class EmptyTradingArgs(BaseModel):
-    pass
 
 
 class SmartMoneyMacroArgs(BaseModel):
@@ -167,7 +163,7 @@ async def _market_screener(args: MarketScreenerArgs, ctx: HarnessTurnContext) ->
     )
 
 
-async def _trading_portfolio(args: EmptyTradingArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
+async def _trading_portfolio(args: EmptyToolArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
     return await trading_hub.get_portfolio_state()
 
 
@@ -203,7 +199,7 @@ _TRADING_SPECS = (
     ToolSpec(
         "trading_portfolio",
         "Read the user's live trading-bot portfolio performance, open positions, watchlist, and current cycle status.",
-        EmptyTradingArgs,
+        EmptyToolArgs,
         _trading_portfolio,
         "trading",
         "read",

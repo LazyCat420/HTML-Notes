@@ -1,7 +1,97 @@
 // Global Alpine.js widget registry for the Smart Dashboard Lego System
 
 document.addEventListener('alpine:init', () => {
-    
+    // Shared 3D media-card frame helpers (used by both Walkman music player and CRT YouTube player).
+    // Kept inside this closure so standalone harness tests (tests/_music_widget_harness.mjs) run self-contained.
+    function attachAspectRatioFrameObserver(widgetContext, { aspectRatio, heightProp, listenerProp, observerProp, minHeight = 120 }) {
+        const updateHeight = () => {
+            const el = widgetContext.$el;
+            if (!el || !el.id) return;
+            // clientWidth, not getBoundingClientRect: initial entry animation scales the card to ~0.98.
+            const width = el.clientWidth || el.getBoundingClientRect().width;
+            if (width > 40) {
+                const nextHeight = Math.max(minHeight, Math.round(width / aspectRatio));
+                if (nextHeight !== widgetContext[heightProp]) widgetContext[heightProp] = nextHeight;
+            }
+        };
+        widgetContext[listenerProp] = updateHeight;
+        updateHeight();
+        window.addEventListener('resize', widgetContext[listenerProp]);
+        if (window.ResizeObserver) {
+            widgetContext[observerProp] = new ResizeObserver(updateHeight);
+            widgetContext[observerProp].observe(widgetContext.$el);
+        }
+    }
+
+    function detachAspectRatioFrameObserver(widgetContext, { listenerProp, observerProp }) {
+        if (widgetContext[observerProp]) {
+            widgetContext[observerProp].disconnect();
+            widgetContext[observerProp] = null;
+        }
+        if (widgetContext[listenerProp]) {
+            window.removeEventListener('resize', widgetContext[listenerProp]);
+            widgetContext[listenerProp] = null;
+        }
+    }
+
+    function applyMediaCardBezelResize(widgetContext, resizePayload, aspectRatio) {
+        const el = widgetContext.$el;
+        const resizer = window.WidgetResizer;
+        if (!el || !el.id || !resizer) return;
+        const grid = el.closest('.dashboard-grid');
+        if (!grid) return;
+
+        if (resizePayload.phase === 'reset') {
+            resizer.saveSize(el.id, null);
+            el.style.removeProperty('grid-column');
+            window.dispatchEvent(new Event('resize'));
+            return;
+        }
+
+        if (resizePayload.phase === 'start') {
+            const rect = el.getBoundingClientRect();
+            widgetContext._bezelDrag = {
+                startW: rect.width,
+                metrics: resizer.metrics(grid),
+                cols: null,
+                moved: false,
+                dirX: (resizePayload.x ?? rect.width / 2) < rect.width / 2 ? -1 : 1,
+                dirY: (resizePayload.y ?? rect.height / 2) < rect.height / 2 ? -1 : 1,
+            };
+            el.classList.add('is-resizing-bezel');
+            return;
+        }
+
+        const drag = widgetContext._bezelDrag;
+        if (!drag) return;
+        const rawDelta = Math.abs(resizePayload.dx || 0) + Math.abs(resizePayload.dy || 0);
+        if (rawDelta > 3 || resizePayload.moved === true) drag.moved = true;
+        if (!drag.moved && rawDelta <= 3) {
+            if (resizePayload.phase === 'end') {
+                el.classList.remove('is-resizing-bezel');
+                widgetContext._bezelDrag = null;
+            }
+            return;
+        }
+        const dx = (resizePayload.dx || 0) * drag.dirX;
+        const dy = (resizePayload.dy || 0) * drag.dirY;
+        const grow = Math.abs(dx) >= Math.abs(dy * aspectRatio) ? dx : dy * aspectRatio;
+        const { colWidth, gap, trackCount } = drag.metrics;
+        let cols = Math.round((drag.startW + grow + gap) / (colWidth + gap));
+        cols = Math.min(Math.max(cols, resizer.MIN_COLS), Math.min(resizer.MAX_COLS, trackCount));
+        el.style.gridColumn = `span ${cols}`;
+        drag.cols = cols;
+
+        if (resizePayload.phase === 'end') {
+            if (drag.cols !== null && drag.moved && resizePayload.moved !== false) {
+                resizer.saveSize(el.id, { cols: drag.cols });
+            }
+            el.classList.remove('is-resizing-bezel');
+            widgetContext._bezelDrag = null;
+            window.dispatchEvent(new Event('resize'));
+        }
+    }
+
     // 1. Checklist Widget
     // Rich ticker widget. The snapshot is baked in server-side so it paints
     // immediately; switching range refetches /api/stock directly rather than
@@ -719,7 +809,7 @@ document.addEventListener('alpine:init', () => {
     // 3c. Converter — calculator + unit + currency. Fully client-side so each
     // calculation is instant (no agent turn); the server only seeds the initial
     // tab + input from the user's phrasing.
-    const _U = {   // conversion factors to each category's base unit
+    const UNIT_CONVERSION_FACTORS = {   // conversion factors to each category's base unit
         Length: { mm: 0.001, cm: 0.01, m: 1, km: 1000, in: 0.0254, ft: 0.3048, yd: 0.9144, mi: 1609.344, nmi: 1852 },
         Mass:   { mg: 0.001, g: 1, kg: 1000, t: 1e6, oz: 28.349523, lb: 453.59237, st: 6350.29318 },
         Volume: { ml: 0.001, l: 1, tsp: 0.00492892, tbsp: 0.0147868, cup: 0.236588, pt: 0.473176, qt: 0.946353, gal: 3.785412, floz: 0.0295735 },
@@ -731,21 +821,12 @@ document.addEventListener('alpine:init', () => {
         // the keys just populate the dropdown.
         Temperature: { '°C': 1, '°F': 1, K: 1 },
     };
-    const _SYM = { '$': 'USD', '€': 'EUR', '£': 'GBP', '¥': 'JPY', '₹': 'INR' };
+    const CURRENCY_SYMBOL_TO_CODE = { '$': 'USD', '€': 'EUR', '£': 'GBP', '¥': 'JPY', '₹': 'INR' };
 
-    function _evalMath(raw) {
-        let s = (raw || '').trim().toLowerCase();
-        // Percent phrases first, then bare percents.
-        s = s.replace(/(\d+\.?\d*)\s*%\s*of\s*(\d+\.?\d*)/g, '($1/100*$2)');
-        s = s.replace(/(\d+\.?\d*)\s*%\s*off\s*(\d+\.?\d*)/g, '($2*(1-$1/100))');
-        s = s.replace(/(\d+\.?\d*)\s*%\s*(?:on|plus|added to)\s*(\d+\.?\d*)/g, '($2*(1+$1/100))');
-        s = s.replace(/(\d+\.?\d*)\s*%/g, '($1/100)');
-        s = s.replace(/\bx\b/g, '*').replace(/×/g, '*').replace(/÷/g, '/');
-        const toks = s.match(/(\d+\.?\d*|[+\-*/^()%])/g);
-        if (!toks) throw new Error('empty');
+    function toReversePolishTokens(tokens) {
         const prec = { '+': 1, '-': 1, '*': 2, '/': 2, '%': 2, '^': 3 }, right = { '^': 1 };
         const out = [], ops = []; let prev = null;
-        for (const t of toks) {
+        for (const t of tokens) {
             if (/^\d/.test(t)) { out.push(parseFloat(t)); prev = 'num'; }
             else if (t === '(') { ops.push(t); prev = '('; }
             else if (t === ')') {
@@ -760,20 +841,35 @@ document.addEventListener('alpine:init', () => {
             }
         }
         while (ops.length) { const o = ops.pop(); if (o === '(') throw new Error('paren'); out.push(o); }
-        const st = [];
-        for (const t of out) {
-            if (typeof t === 'number') st.push(t);
-            else {
-                const b = st.pop(), a = st.pop();
-                if (a === undefined || b === undefined) throw new Error('expr');
-                st.push(t === '+' ? a + b : t === '-' ? a - b : t === '*' ? a * b :
-                    t === '/' ? a / b : t === '%' ? a % b : Math.pow(a, b));
-            }
-        }
-        if (st.length !== 1 || !isFinite(st[0])) throw new Error('expr');
-        return st[0];
+        return out;
     }
-    function _fmt(n) {
+
+    const MATH_OPS = {
+        '+': (a, b) => a + b, '-': (a, b) => a - b, '*': (a, b) => a * b,
+        '/': (a, b) => a / b, '%': (a, b) => a % b, '^': (a, b) => Math.pow(a, b),
+    };
+
+    function evaluateMathExpression(raw) {
+        let s = (raw || '').trim().toLowerCase();
+        // Percent phrases first, then bare percents.
+        s = s.replace(/(\d+\.?\d*)\s*%\s*of\s*(\d+\.?\d*)/g, '($1/100*$2)');
+        s = s.replace(/(\d+\.?\d*)\s*%\s*off\s*(\d+\.?\d*)/g, '($2*(1-$1/100))');
+        s = s.replace(/(\d+\.?\d*)\s*%\s*(?:on|plus|added to)\s*(\d+\.?\d*)/g, '($2*(1+$1/100))');
+        s = s.replace(/(\d+\.?\d*)\s*%/g, '($1/100)');
+        s = s.replace(/\bx\b/g, '*').replace(/×/g, '*').replace(/÷/g, '/');
+        const tokens = s.match(/(\d+\.?\d*|[+\-*/^()%])/g);
+        if (!tokens) throw new Error('empty');
+        const stack = [];
+        for (const tok of toReversePolishTokens(tokens)) {
+            if (typeof tok === 'number') { stack.push(tok); continue; }
+            const rightVal = stack.pop(), leftVal = stack.pop();
+            if (leftVal === undefined || rightVal === undefined) throw new Error('expr');
+            stack.push(MATH_OPS[tok](leftVal, rightVal));
+        }
+        if (stack.length !== 1 || !isFinite(stack[0])) throw new Error('expr');
+        return stack[0];
+    }
+    function formatConvertedNumber(n) {
         if (n === '' || n === null || n === undefined || !isFinite(n)) return '—';
         const r = Math.round(n * 1e6) / 1e6;
         return r.toLocaleString('en-US', { maximumFractionDigits: 6 });
@@ -781,7 +877,7 @@ document.addEventListener('alpine:init', () => {
 
     Alpine.data('converterWidget', (cfg = {}) => ({
         tab: cfg.tab || 'calc',
-        units: _U,
+        units: UNIT_CONVERSION_FACTORS,
         // calc
         expr: '', calcResult: '0', calcErr: '',
         // units
@@ -818,8 +914,8 @@ document.addEventListener('alpine:init', () => {
             // currency: "20 usd to eur", "$50 in gbp"
             const cur = s.match(/([\d.,]+)\s*([a-z]{3}|[$€£¥₹])\s*(?:to|in|into|=|→)?\s*([a-z]{3}|[$€£¥₹])/i);
             if (cur) {
-                const from = (_SYM[cur[2]] || cur[2]).toUpperCase();
-                const to = (_SYM[cur[3]] || cur[3]).toUpperCase();
+                const from = (CURRENCY_SYMBOL_TO_CODE[cur[2]] || cur[2]).toUpperCase();
+                const to = (CURRENCY_SYMBOL_TO_CODE[cur[3]] || cur[3]).toUpperCase();
                 if (!this.currencies.includes(from)) this.currencies.push(from);
                 if (!this.currencies.includes(to)) this.currencies.push(to);
                 return { tab: 'currency',
@@ -833,15 +929,18 @@ document.addEventListener('alpine:init', () => {
                 gallons: 'gal', gallon: 'gal', cups: 'cup', celsius: '°C', fahrenheit: '°F', kelvin: 'K',
                 minutes: 'min', hours: 'hr', seconds: 'sec', days: 'day', weeks: 'week',
             };
-            const um = s.match(/([\d.,]+)\s*([a-z°]+\/?[a-z]*2?)\s*(?:to|in|into|=|→)\s*([a-z°]+\/?[a-z]*2?)/i);
-            if (um) {
-                const tnorm = { c: '°C', f: '°F', k: 'K', '°c': '°C', '°f': '°F' };
-                const norm = u => { const a = alias[u.toLowerCase()] || u; return tnorm[a.toLowerCase()] || a; };
-                const from = norm(um[2]), to = norm(um[3]);
-                for (const [cat, tbl] of Object.entries(this.units)) {
-                    if (tbl[from] !== undefined && tbl[to] !== undefined) {
+            const unitMatch = s.match(/([\d.,]+)\s*([a-z°]+\/?[a-z]*2?)\s*(?:to|in|into|=|→)\s*([a-z°]+\/?[a-z]*2?)/i);
+            if (unitMatch) {
+                const temperatureUnitAliases = { c: '°C', f: '°F', k: 'K', '°c': '°C', '°f': '°F' };
+                const normalizeUnitName = rawUnit => {
+                    const aliased = alias[rawUnit.toLowerCase()] || rawUnit;
+                    return temperatureUnitAliases[aliased.toLowerCase()] || aliased;
+                };
+                const from = normalizeUnitName(unitMatch[2]), to = normalizeUnitName(unitMatch[3]);
+                for (const [unitCategory, unitTable] of Object.entries(this.units)) {
+                    if (unitTable[from] !== undefined && unitTable[to] !== undefined) {
                         return { tab: 'units',
-                                 state: { uCat: cat, uFrom: from, uTo: to, uVal: parseFloat(um[1].replace(/,/g, '')) || 1 } };
+                                 state: { uCat: unitCategory, uFrom: from, uTo: to, uVal: parseFloat(unitMatch[1].replace(/,/g, '')) || 1 } };
                     }
                 }
             }
@@ -850,7 +949,7 @@ document.addEventListener('alpine:init', () => {
 
         calc() {
             if (!this.expr.trim()) { this.calcResult = '0'; this.calcErr = ''; return; }
-            try { this.calcResult = _fmt(_evalMath(this.expr)); this.calcErr = ''; }
+            try { this.calcResult = formatConvertedNumber(evaluateMathExpression(this.expr)); this.calcErr = ''; }
             catch (e) { this.calcErr = 'Not a valid expression'; }
         },
 
@@ -862,10 +961,10 @@ document.addEventListener('alpine:init', () => {
         conv() {
             const v = parseFloat(this.uVal);
             if (!isFinite(v)) { this.uResult = '—'; return; }
-            if (this.uCat === 'Temperature') { this.uResult = _fmt(this.convTemp(v, this.uFrom, this.uTo)); return; }
+            if (this.uCat === 'Temperature') { this.uResult = formatConvertedNumber(this.convTemp(v, this.uFrom, this.uTo)); return; }
             const tbl = this.units[this.uCat];
             const base = v * tbl[this.uFrom];
-            this.uResult = _fmt(base / tbl[this.uTo]);
+            this.uResult = formatConvertedNumber(base / tbl[this.uTo]);
         },
 
         convTemp(v, from, to) {
@@ -893,7 +992,7 @@ document.addEventListener('alpine:init', () => {
         fxConv() {
             const v = parseFloat(this.cVal);
             if (!isFinite(v) || !this.rates || !this.rates[this.cTo]) { this.cResult = '—'; return; }
-            this.cResult = _fmt(v * this.rates[this.cTo]);
+            this.cResult = formatConvertedNumber(v * this.rates[this.cTo]);
         },
     }));
 
@@ -1250,26 +1349,12 @@ document.addEventListener('alpine:init', () => {
             // camera's horizontal span below the 0.300 m body and cropped the
             // deck on both sides. Width is the only free dimension; the card's
             // own bezel drag posts column changes back to us.
-            const adopt = () => {
-                const el = this.$el;
-                if (!el || !el.id) return;
-                // clientWidth, not getBoundingClientRect: the first adopt() runs
-                // while the widget's entry animation has it scaled to ~0.98, and a
-                // rect read there left the stage a few px short of 2:1 for good
-                // (the observer watches the border box, so it never corrected).
-                const w = el.clientWidth || el.getBoundingClientRect().width;
-                if (w > 40) {
-                    const next = Math.max(120, Math.round(w / 2));
-                    if (next !== this.walkmanBaseH) this.walkmanBaseH = next;
-                }
-            };
-            this.walkmanResizeListener = adopt;
-            adopt();
-            window.addEventListener('resize', this.walkmanResizeListener);
-            if (window.ResizeObserver) {
-                this.walkmanFitObserver = new ResizeObserver(adopt);
-                this.walkmanFitObserver.observe(this.$el);
-            }
+            attachAspectRatioFrameObserver(this, {
+                aspectRatio: 2,
+                heightProp: 'walkmanBaseH',
+                listenerProp: 'walkmanResizeListener',
+                observerProp: 'walkmanFitObserver',
+            });
 
             if (this.initialTracks && this.initialTracks.length > 0) {
                 // Explicit library/playlist/favorites/smart-mix queue supplied by music_hub
@@ -2622,34 +2707,34 @@ document.addEventListener('alpine:init', () => {
             } });
         },
 
-        onWalkmanMessage(e) {
-            const d = e.data;
-            if (!d || d.type !== 'walkman') return;
-            const f = this.$refs.walkman;
-            if (f && f.contentWindow && e.source && e.source !== f.contentWindow) return;
-            switch (d.action) {
+        onWalkmanMessage(messageEvent) {
+            const payload = messageEvent.data;
+            if (!payload || payload.type !== 'walkman') return;
+            const cardIframe = this.$refs.walkman;
+            if (cardIframe && cardIframe.contentWindow && messageEvent.source && messageEvent.source !== cardIframe.contentWindow) return;
+            switch (payload.action) {
                 case 'prev': this.prevTrack(); break;
                 case 'play': this.playPause(); break;
                 case 'stop': this.stopPlayback(); break;
                 case 'next': this.nextTrack(); break;
                 case 'shuffle': this.toggleShuffle(); break;
-                case 'select': this.walkmanSelect(d.index); break;
-                case 'toggle': this.walkmanOpen = !!d.queueOpen; break;
+                case 'select': this.walkmanSelect(payload.index); break;
+                case 'toggle': this.walkmanOpen = !!payload.queueOpen; break;
                 case 'ended': this.nextTrack({ auto: true }); break;
-                case 'request_mix': this.requestMix(d.query); break;
+                case 'request_mix': this.requestMix(payload.query); break;
                 case 'more_like': void this.moreLikeCurrent(); break;
-                case 'toggle_endless': this.toggleEndless(d.endless); break;
+                case 'toggle_endless': this.toggleEndless(payload.endless); break;
                 case 'block_artist': this.blockCurrentArtist(); break;
                 // the six secondary keys on the deck + 3D silver volume fader
                 case 'thumb_up': this.sendThumb('up'); break;
                 case 'thumb_down': this.sendThumb('down'); break;
                 case 'history': this.toggleWalkmanHistory(); break;
                 case 'mute': this.toggleMute(); break;
-                case 'volume': this.setVolume(d.volume); break;
+                case 'volume': this.setVolume(payload.volume); break;
                 // the card's silver bezel is this widget's resize grip; a drag
                 // fires this at pointer rate, so it never falls through to the
                 // state push below.
-                case 'resize': return this.walkmanResize(d);
+                case 'resize': return this.walkmanResize(payload);
                 case 'open': this.openInFullPlayer(); break;
                 case 'close': window.WidgetManager.dismiss(this.$el); break;
                 default: return;
@@ -2657,82 +2742,9 @@ document.addEventListener('alpine:init', () => {
             this.pushWalkmanState(true);
         },
 
-        // Resize from the deck's own silver bezel. The card (player.html) owns
-        // the pointer capture and posts {phase:'start'|'move'|'end'|'reset',
-        // dx, dy} in ITS OWN viewport coordinates; the iframe's top-left edge
-        // never moves during a resize, so those deltas are stable. Width snaps
-        // to grid columns (the layout is the grid); height is never touched
-        // here — walkmanBaseH follows the width (2:1) through ResizeObserver.
-        walkmanResize(d) {
-            const el = this.$el;
-            const resizer = window.WidgetResizer;
-            if (!el || !el.id || !resizer) return;
-            const grid = el.closest('.dashboard-grid');
-            if (!grid) return;
-
-            if (d.phase === 'reset') {
-                resizer.saveSize(el.id, null);
-                el.style.removeProperty('grid-column');
-                // Never strip the height here: if the width does not change,
-                // Alpine's :style binding does not re-fire and the deck would
-                // fall back to the CSS auto height (min 180 / max 540). The
-                // binding owns it, and adopt() re-derives it when the width does.
-                window.dispatchEvent(new Event('resize'));
-                return;
-            }
-
-            if (d.phase === 'start') {
-                const rect = el.getBoundingClientRect();
-                this._bezelDrag = {
-                    startW: rect.width,
-                    metrics: resizer.metrics(grid),
-                    cols: null,
-                    // Which half of the deck the drag began on: pulling the
-                    // top/left bezel outward must GROW the widget, so the raw
-                    // delta is flipped for that side.
-                    dirX: (d.x ?? rect.width / 2) < rect.width / 2 ? -1 : 1,
-                    dirY: (d.y ?? rect.height / 2) < rect.height / 2 ? -1 : 1,
-                };
-                el.classList.add('is-resizing-bezel');
-                return;
-            }
-
-            const drag = this._bezelDrag;
-            if (!drag) return;
-            const raw = Math.abs(d.dx || 0) + Math.abs(d.dy || 0);
-            // A click that never moved is not a resize: on a compact/mobile
-            // layout the widget renders one column wide, and sizing it from
-            // that would shrink it for good.
-            if (raw <= 3) {
-                if (d.phase === 'end') {
-                    el.classList.remove('is-resizing-bezel');
-                    this._bezelDrag = null;
-                }
-                return;
-            }
-            // The deck scales as one object, so either axis drives the width:
-            // follow whichever one the pointer moved furthest along, with the
-            // vertical axis doubled (a 2:1 body grows 2 px wide per 1 px tall).
-            const dx = (d.dx || 0) * drag.dirX;
-            const dy = (d.dy || 0) * drag.dirY;
-            const grow = Math.abs(dx) >= Math.abs(dy * 2) ? dx : dy * 2;
-            const { colWidth, gap, trackCount } = drag.metrics;
-            let cols = Math.round((drag.startW + grow + gap) / (colWidth + gap));
-            cols = Math.min(Math.max(cols, resizer.MIN_COLS),
-                            Math.min(resizer.MAX_COLS, trackCount));
-            el.style.gridColumn = `span ${cols}`;
-            drag.cols = cols;
-
-            if (d.phase === 'end') {
-                if (drag.cols !== null && d.moved !== false) {
-                    resizer.saveSize(el.id, { cols: drag.cols });
-                }
-                el.classList.remove('is-resizing-bezel');
-                this._bezelDrag = null;
-                // Charts/masonry re-measure on window resize; the widget's own
-                // height already followed through ResizeObserver.
-                window.dispatchEvent(new Event('resize'));
-            }
+        // Resize from the deck's own silver bezel (shared 2:1 aspect ratio column-snap handler).
+        walkmanResize(resizePayload) {
+            applyMediaCardBezelResize(this, resizePayload, 2);
         },
 
         stopPlayback() {
@@ -2787,11 +2799,10 @@ document.addEventListener('alpine:init', () => {
                 this.walkmanListener = null;
             }
             if (this.walkmanTimer) { clearInterval(this.walkmanTimer); this.walkmanTimer = null; }
-            if (this.walkmanFitObserver) { this.walkmanFitObserver.disconnect(); this.walkmanFitObserver = null; }
-            if (this.walkmanResizeListener) {
-                window.removeEventListener('resize', this.walkmanResizeListener);
-                this.walkmanResizeListener = null;
-            }
+            detachAspectRatioFrameObserver(this, {
+                listenerProp: 'walkmanResizeListener',
+                observerProp: 'walkmanFitObserver',
+            });
             // A swap (a new music ask) must not cut to silence while the new
             // mix is still being discovered — that can take 5-20 s. Park what
             // is audible for the replacement to adopt; it stops once the new
@@ -2930,22 +2941,12 @@ document.addEventListener('alpine:init', () => {
             // the width. Same clientWidth-not-rect rule as the music deck:
             // the first adopt() runs while the entry animation scales the
             // widget to ~0.98, and a rect read there would size it short.
-            const adopt = () => {
-                const el = this.$el;
-                if (!el || !el.id) return;
-                const w = el.clientWidth || el.getBoundingClientRect().width;
-                if (w > 40) {
-                    const next = Math.max(120, Math.round(w / TV_ASPECT));
-                    if (next !== this.tvBaseH) this.tvBaseH = next;
-                }
-            };
-            this.tvResizeListener = adopt;
-            adopt();
-            window.addEventListener('resize', this.tvResizeListener);
-            if (window.ResizeObserver) {
-                this.tvFitObserver = new ResizeObserver(adopt);
-                this.tvFitObserver.observe(this.$el);
-            }
+            attachAspectRatioFrameObserver(this, {
+                aspectRatio: TV_ASPECT,
+                heightProp: 'tvBaseH',
+                listenerProp: 'tvResizeListener',
+                observerProp: 'tvFitObserver',
+            });
 
             if (this.videoId) {
                 this.resolveVideo();
@@ -2957,11 +2958,10 @@ document.addEventListener('alpine:init', () => {
                 window.removeEventListener('message', this.crtListener);
                 this.crtListener = null;
             }
-            if (this.tvFitObserver) { this.tvFitObserver.disconnect(); this.tvFitObserver = null; }
-            if (this.tvResizeListener) {
-                window.removeEventListener('resize', this.tvResizeListener);
-                this.tvResizeListener = null;
-            }
+            detachAspectRatioFrameObserver(this, {
+                listenerProp: 'tvResizeListener',
+                observerProp: 'tvFitObserver',
+            });
         },
 
         // ── CRT card plumbing ────────────────────────────────────────────
@@ -2978,12 +2978,12 @@ document.addEventListener('alpine:init', () => {
             if (msg) this.sendCrt({ action: 'error', message: msg, watchUrl: this.watchUrl || '' });
         },
 
-        onCrtMessage(e) {
-            const d = e.data;
-            if (!d || d.type !== 'crt') return;
-            const f = this.$refs.crt;
-            if (!f || !f.contentWindow || e.source !== f.contentWindow) return;
-            switch (d.action) {
+        onCrtMessage(messageEvent) {
+            const payload = messageEvent.data;
+            if (!payload || payload.type !== 'crt') return;
+            const cardIframe = this.$refs.crt;
+            if (!cardIframe || !cardIframe.contentWindow || messageEvent.source !== cardIframe.contentWindow) return;
+            switch (payload.action) {
                 case 'ready':
                     // The card just (re)loaded; anything posted before its
                     // listener existed was dropped — re-send the current tune
@@ -3000,13 +3000,13 @@ document.addEventListener('alpine:init', () => {
                                        channel: Math.max(0, this.attemptedIds.indexOf(this.videoId)) });
                     }
                     return;
-                case 'embed-error': return this.handleEmbedError(d.code);
+                case 'embed-error': return this.handleEmbedError(payload.code);
                 case 'channel-up': return this.channelUp();
                 // knobs work inside the card; we only remember the settings
-                case 'volume': this.crtVolume = d.volume; return;
-                case 'power': this.crtPowerOn = !!d.playing; return;
+                case 'volume': this.crtVolume = payload.volume; return;
+                case 'power': this.crtPowerOn = !!payload.playing; return;
                 // the cabinet's bezel is this widget's resize grip
-                case 'resize': return this.tvResize(d);
+                case 'resize': return this.tvResize(payload);
                 default: return;
             }
         },
@@ -3135,79 +3135,9 @@ document.addEventListener('alpine:init', () => {
         // snaps to grid columns (the layout is the grid); height is never
         // touched here — tvBaseH follows the width (1.8182:1) through
         // ResizeObserver.
-        tvResize(d) {
-            const el = this.$el;
-            const resizer = window.WidgetResizer;
-            if (!el || !el.id || !resizer) return;
-            const grid = el.closest('.dashboard-grid');
-            if (!grid) return;
-
-            if (d.phase === 'reset') {
-                resizer.saveSize(el.id, null);
-                el.style.removeProperty('grid-column');
-                // Never strip the height here: if the width does not change,
-                // Alpine's :style binding does not re-fire and the cabinet
-                // would fall back to the CSS auto height. The binding owns
-                // it, and adopt() re-derives it when the width does.
-                window.dispatchEvent(new Event('resize'));
-                return;
-            }
-
-            if (d.phase === 'start') {
-                const rect = el.getBoundingClientRect();
-                this._bezelDrag = {
-                    startW: rect.width,
-                    metrics: resizer.metrics(grid),
-                    cols: null,
-                    moved: false,
-                    // Which half of the cabinet the drag began on: pulling the
-                    // top/left bezel outward must GROW the widget, so the raw
-                    // delta is flipped for that side.
-                    dirX: (d.x ?? rect.width / 2) < rect.width / 2 ? -1 : 1,
-                    dirY: (d.y ?? rect.height / 2) < rect.height / 2 ? -1 : 1,
-                };
-                el.classList.add('is-resizing-bezel');
-                return;
-            }
-
-            const drag = this._bezelDrag;
-            if (!drag) return;
-            const raw = Math.abs(d.dx || 0) + Math.abs(d.dy || 0);
-            if (raw > 3 || d.moved === true) drag.moved = true;
-            // A click that never moved is not a resize: on a compact/mobile
-            // layout the widget renders one column wide, and sizing it from
-            // that would shrink it for good.
-            if (!drag.moved && raw <= 3) {
-                if (d.phase === 'end') {
-                    el.classList.remove('is-resizing-bezel');
-                    this._bezelDrag = null;
-                }
-                return;
-            }
-            // The cabinet scales as one object, so either axis drives the
-            // width: follow whichever one the pointer moved furthest along,
-            // with the vertical axis scaled by the cabinet aspect (1.818 px
-            // wide per 1 px tall).
-            const dx = (d.dx || 0) * drag.dirX;
-            const dy = (d.dy || 0) * drag.dirY;
-            const grow = Math.abs(dx) >= Math.abs(dy * TV_ASPECT) ? dx : dy * TV_ASPECT;
-            const { colWidth, gap, trackCount } = drag.metrics;
-            let cols = Math.round((drag.startW + grow + gap) / (colWidth + gap));
-            cols = Math.min(Math.max(cols, resizer.MIN_COLS),
-                            Math.min(resizer.MAX_COLS, trackCount));
-            el.style.gridColumn = `span ${cols}`;
-            drag.cols = cols;
-
-            if (d.phase === 'end') {
-                if (drag.cols !== null && drag.moved && d.moved !== false) {
-                    resizer.saveSize(el.id, { cols: drag.cols });
-                }
-                el.classList.remove('is-resizing-bezel');
-                this._bezelDrag = null;
-                // Charts/masonry re-measure on window resize; the widget's own
-                // height already followed through ResizeObserver.
-                window.dispatchEvent(new Event('resize'));
-            }
+        // Resize from the cabinet's own bezel (shared TV_ASPECT column-snap handler).
+        tvResize(resizePayload) {
+            applyMediaCardBezelResize(this, resizePayload, TV_ASPECT);
         },
 
         async handleEmbedError(code) {

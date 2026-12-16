@@ -56,7 +56,6 @@
             document.documentElement.setAttribute("data-theme", "brute");
         }
     </script>
-    <meta name="theme-color" content="#000000">
     <link rel="manifest" href="/static/manifest.json">
     <link rel="apple-touch-icon" href="/static/icons/icon-192.png">
     <script>
@@ -232,7 +231,7 @@
         }
         var gridObserver = null;
         var observedGrid = null;
-        function bindGrid() {
+        function bindMasonryGrid() {
             var grid = document.querySelector('#dashboard-grid');
             if (!grid || grid === observedGrid) return;
             if (gridObserver) gridObserver.disconnect();
@@ -247,22 +246,22 @@
         function schedule() {
             if (pending) return;
             pending = requestAnimationFrame(function () {
-                pending = null; bindGrid(); observeAll(); layout();
+                pending = null; bindMasonryGrid(); observeAll(); layout();
                 var grid = document.querySelector('#dashboard-grid');
                 if (grid && grid.querySelector('.crt-on, .is-entering')) {
                     clearTimeout(settleTimer);
-                    settleTimer = setTimeout(function () { bindGrid(); observeAll(); layout(); }, 180);
+                    settleTimer = setTimeout(function () { bindMasonryGrid(); observeAll(); layout(); }, 180);
                 }
             });
         }
-        function start() {
+        function startMasonryObserver() {
             var lc = document.querySelector('#live-canvas');
-            if (!lc) { setTimeout(start, 300); return; }
+            if (!lc) { setTimeout(startMasonryObserver, 300); return; }
             new MutationObserver(schedule).observe(lc, { childList: true });
-            bindGrid(); observeAll(); layout();
+            bindMasonryGrid(); observeAll(); layout();
         }
-        if (document.readyState !== 'loading') start();
-        else document.addEventListener('DOMContentLoaded', start);
+        if (document.readyState !== 'loading') startMasonryObserver();
+        else document.addEventListener('DOMContentLoaded', startMasonryObserver);
         window.addEventListener('resize', layout);
         window.addEventListener('load', layout);
     })();

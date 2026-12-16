@@ -13,6 +13,7 @@ const staticDir = join(rootDir, "app", "static");
 const walkmanHtml = readFileSync(join(staticDir, "walkman", "player.html"), "utf8");
 const crtHtml = readFileSync(join(staticDir, "crt", "player.html"), "utf8");
 const indexJs = readFileSync(join(staticDir, "index.js"), "utf8");
+const indexHtml = readFileSync(join(staticDir, "index.html"), "utf8");
 const railJs = readFileSync(join(staticDir, "js", "rail-3d-icons.js"), "utf8");
 
 test("Walkman and CRT share /static/vendor/ model-viewer.min.js + studio.hdr with no duplicates", () => {
@@ -199,4 +200,10 @@ test("Round 1 cross-review fixes: lamps z-index, eager boot guard, CRT import fa
   w.pushWalkmanState();
   assert.equal(libCalls, 2, "toggleShuffle must invalidate walkmanLibDirty");
   w.destroy();
+});
+
+test("frontend consolidation: single formatElapsedDuration and single theme-color meta", () => {
+  assert.equal((indexJs.match(/function formatElapsedDuration\(/g) || []).length, 1, "formatElapsedDuration must be defined once");
+  assert.equal((indexJs.match(/\bfmtElapsed\b/g) || []).length, 0, "duplicate fmtElapsed closures must be removed");
+  assert.equal((indexHtml.match(/<meta\s+name="theme-color"/g) || []).length, 1, "index.html must not duplicate theme-color meta");
 });

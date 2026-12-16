@@ -20,7 +20,7 @@ class SSEFormatter:
 
     @staticmethod
     def format_event(data: Dict[str, Any], event_name: str = "") -> str:
-        payload = json.dumps(data)
+        payload = json.dumps(data, default=str)
         if event_name:
             return f"event: {event_name}\ndata: {payload}\n\n"
         return f"data: {payload}\n\n"

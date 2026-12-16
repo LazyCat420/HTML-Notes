@@ -190,3 +190,15 @@ test("resize messages reach the resizer without a state push per pointer move", 
   assert.equal(calls[0].dx, 40);
   assert.equal(pushes, 0, "a bezel drag fires at pointer rate; it must not re-push state");
 });
+
+test("dragging out and returning within 3 px of start still reconciles the final span", async () => {
+  const { w, window: fakeWindow } = await mountAt(732);
+  const stub = resizerStub();
+  fakeWindow.WidgetResizer = stub;
+  w.walkmanResize({ phase: "start", x: 700, y: 180 });
+  w.walkmanResize({ phase: "move", dx: 340, dy: 0, x: 1040, y: 180, moved: true });
+  assert.equal(w.$el.style.gridColumn, "span 3");
+  w.walkmanResize({ phase: "end", dx: 1, dy: 0, x: 701, y: 180, moved: true });
+  assert.equal(w.$el.style.gridColumn, "span 2", "returning to start restores the 2-column span");
+  assert.deepEqual(stub.saved, [["music-1", { cols: 2 }]]);
+});

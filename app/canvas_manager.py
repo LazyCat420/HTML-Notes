@@ -384,10 +384,10 @@ def subscribe_session_events(session_id: str) -> "asyncio.Queue":
     return q
 
 
-def unsubscribe_session_events(session_id: str, q: "asyncio.Queue") -> None:
+def unsubscribe_session_events(session_id: str, subscriber_queue: "asyncio.Queue") -> None:
     subs = _session_event_queues.get(session_id)
     if subs:
-        subs.discard(q)
+        subs.discard(subscriber_queue)
         if not subs:
             _session_event_queues.pop(session_id, None)
 
@@ -899,32 +899,32 @@ def build_turn_context(session_id: str, current_canvas: str = "") -> dict:
     most recent one produced). Returns {inventory, context_block, focus_id}."""
     canvas_html = get_session_canvas(session_id) or current_canvas or ""
     inventory = get_canvas_summary(canvas_html)
-    led = _session_turn_ledger.get(session_id, [])[-6:]
+    recent_turns = _session_turn_ledger.get(session_id, [])[-6:]
     lines = []
-    for e in led:
-        wpart = ", ".join(
-            f'{w["type"]} #{w["id"]}' + (f' — {w["detail"]}' if w["detail"] else "")
-            for w in e["widgets"])
-        if not wpart:
-            ans = (e.get("assistant_reply") or "").strip()
-            if ans:
-                wpart = f'(reply: "{ans[:120]}…")' if len(ans) > 120 else f'(reply: "{ans}")'
+    for turn_entry in recent_turns:
+        widgets_summary = ", ".join(
+            f'{widget_record["type"]} #{widget_record["id"]}' + (f' — {widget_record["detail"]}' if widget_record["detail"] else "")
+            for widget_record in turn_entry["widgets"])
+        if not widgets_summary:
+            assistant_reply = (turn_entry.get("assistant_reply") or "").strip()
+            if assistant_reply:
+                widgets_summary = f'(reply: "{assistant_reply[:120]}…")' if len(assistant_reply) > 120 else f'(reply: "{assistant_reply}")'
             else:
-                wpart = "(no widget)"
-        lines.append(f'- "{e["message"]}" → {wpart}')
+                widgets_summary = "(no widget)"
+        lines.append(f'- "{turn_entry["message"]}" → {widgets_summary}')
     ledger_text = "\n".join(lines)
     focus_id = None
     # Prioritize substantive non-media widgets so passive YouTube/audio players
     # don't steal conversational focus from informational cards
-    for e in reversed(led):
-        substantive = [w["id"] for w in e["widgets"] if w["type"] not in PASSIVE_MEDIA_TYPES]
+    for turn_entry in reversed(recent_turns):
+        substantive = [widget_record["id"] for widget_record in turn_entry["widgets"] if widget_record["type"] not in PASSIVE_MEDIA_TYPES]
         if substantive:
             focus_id = substantive[-1]
             break
     if not focus_id:
-        for e in reversed(led):
-            if e["widgets"]:
-                focus_id = e["widgets"][-1]["id"]
+        for turn_entry in reversed(recent_turns):
+            if turn_entry["widgets"]:
+                focus_id = turn_entry["widgets"][-1]["id"]
                 break
     if not focus_id:
         # The ledger is in-memory, so a container restart loses it while the
@@ -933,9 +933,9 @@ def build_turn_context(session_id: str, current_canvas: str = "") -> dict:
         # rewrite, so follow-ups behaved differently before/after a restart with
         # identical on-screen state. Recover from the canvas: prioritize non-media.
         try:
-            widgets = [(wid, _t) for wid, _t, _ti in _iter_canvas_widgets(canvas_html)
-                       if wid and wid != "unknown"]
-            non_media = [wid for wid, wt in widgets if wt not in PASSIVE_MEDIA_TYPES]
+            widgets = [(widget_id, widget_type) for widget_id, widget_type, _title in _iter_canvas_widgets(canvas_html)
+                       if widget_id and widget_id != "unknown"]
+            non_media = [widget_id for widget_id, widget_type in widgets if widget_type not in PASSIVE_MEDIA_TYPES]
             focus_id = non_media[-1] if non_media else (widgets[-1][0] if widgets else None)
         except Exception as e:
             logger.warning(f"focus_id canvas fallback failed: {e}")

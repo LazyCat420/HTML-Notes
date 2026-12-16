@@ -81,28 +81,20 @@ def _extract_verdicts(val: Any) -> list:
     return val.get("verdicts", []) if isinstance(val, dict) else []
 
 
-class TradingHub:
+from app.services.hub.base import BaseHubClient
+
+
+class TradingHub(BaseHubClient):
     """Stored-first financial data client backed by `trading-client:8888` + MongoDB fallback."""
 
     def __init__(self, base_url: Optional[str] = None) -> None:
-        from app import config as _cfg
-
-        self.base_url = (
-            base_url
-            or getattr(_cfg, "TRADING_CLIENT_URL", None)
-            or os.getenv("TRADING_CLIENT_URL", "http://10.0.0.16:8888")
-        ).rstrip("/")
-
-    async def _get_json(self, path: str, *, params: Optional[Dict[str, Any]] = None, timeout: float = 8.0) -> Optional[Any]:
-        try:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=3.0)) as client:
-                resp = await client.get(f"{self.base_url}{path}", params=params)
-                if resp.status_code == 200:
-                    return resp.json()
-                logger.debug("trading-client GET %s -> HTTP %s", path, resp.status_code)
-        except Exception as e:
-            logger.debug("trading-client GET %s failed: %s", path, e)
-        return None
+        super().__init__(
+            "trading-client",
+            base_url,
+            config_attr="TRADING_CLIENT_URL",
+            env_var="TRADING_CLIENT_URL",
+            default_url="http://10.0.0.16:8888",
+        )
 
     async def _load_mongo_market_fallback(
         self,

@@ -78,11 +78,10 @@ def invalidate_cache():
 
 
 def get_connection():
-    """Connect to SQLite with row factory."""
-    os.makedirs(os.path.dirname(DATABASE_URL) or ".", exist_ok=True)
-    conn = sqlite3.connect(DATABASE_URL)
-    conn.row_factory = sqlite3.Row
-    return conn
+    """Connect to SQLite with shared WAL, busy_timeout, and row_factory settings."""
+    from app.database import open_sqlite_connection
+
+    return open_sqlite_connection(DATABASE_URL)
 
 
 def init_content_quality_tables():

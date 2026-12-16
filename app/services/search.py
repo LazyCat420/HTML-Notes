@@ -399,7 +399,7 @@ async def _enrich_news(items: list, timeout: float = 5.0) -> None:
         has_desc = bool(item.get("snippet")) and not _is_generic_news_desc(item.get("snippet", ""))
         return not (has_desc and item.get("image"))
 
-    async def one(client: httpx.AsyncClient, item: dict) -> None:
+    async def enrich_single_og_metadata(client: httpx.AsyncClient, item: dict) -> None:
         if not _worth_fetching(item):
             return
         try:
@@ -409,28 +409,28 @@ async def _enrich_news(items: list, timeout: float = 5.0) -> None:
             stats["fail"] += 1
             return
         if not item.get("snippet") or _is_generic_news_desc(item.get("snippet", "")):
-            m = _OG_DESC_RE.search(html)
-            if m:
-                cand = _html_unescape(m.group(1)).strip()[:400]
-                item["snippet"] = "" if _is_generic_news_desc(cand) else cand
+            meta_match = _OG_DESC_RE.search(html)
+            if meta_match:
+                description_candidate = _html_unescape(meta_match.group(1)).strip()[:400]
+                item["snippet"] = "" if _is_generic_news_desc(description_candidate) else description_candidate
         if not item.get("image"):
-            m = _OG_IMAGE_RE.search(html)
-            if m:
-                raw = _html_unescape(m.group(1)).strip()
+            meta_match = _OG_IMAGE_RE.search(html)
+            if meta_match:
+                raw_image_url = _html_unescape(meta_match.group(1)).strip()
                 # og:image is routinely protocol-relative ("//cdn/x.jpg") or
                 # site-relative ("/img/x.jpg"). Handed to <img src> as-is those
                 # render broken, which looks identical to having no image at
                 # all. Resolve against the page URL — urljoin leaves absolute
                 # URLs untouched, so this only ever repairs.
                 try:
-                    resolved = urllib.parse.urljoin(str(resp.url), raw) if raw else ""
+                    resolved = urllib.parse.urljoin(str(resp.url), raw_image_url) if raw_image_url else ""
                 except Exception:
-                    resolved = raw
+                    resolved = raw_image_url
                 item["image"] = "" if _is_generic_news_thumb(resolved) else resolved
         stats["ok"] += 1
 
     async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
-        await asyncio.gather(*(one(client, it) for it in items),
+        await asyncio.gather(*(enrich_single_og_metadata(client, item) for item in items),
                              return_exceptions=True)
     # Filter any surviving generic descriptions across all items
     for it in items:
@@ -609,15 +609,18 @@ async def read_web_page(url: str, max_chars: int = 6000) -> dict:
     return {"url": url, "content": content[:max_chars]}
 
 
-async def _fetch_news_page_text(n):
-    url = n.get("url", "")
+async def _fetch_news_page_text(result_item: dict, max_chars: int = 4000) -> str:
+    url = result_item.get("url", "")
     if not url:
         return ""
     try:
-        page = await read_web_page(url, max_chars=4000)
+        page = await read_web_page(url, max_chars=max_chars)
         return "" if page.get("is_error") else (page.get("content") or "")
     except Exception:
         return ""
+
+
+from app.services.page_fetch import fetch_top_result_page_texts  # noqa: E402,F401
 
 
 @app.get("/search")

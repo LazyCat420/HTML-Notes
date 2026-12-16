@@ -713,6 +713,7 @@ body::after {
 }
 .app-rail .rail-dot {
     border-color: var(--hud-panel-solid, #071222);
+    z-index: 4;
 }
 .app-rail.icon-style-hud .rail-img {
     filter: drop-shadow(0 0 5px rgba(var(--hud-accent-rgb), 0.45));
@@ -959,9 +960,6 @@ body.rail-expanded .rail-settings-drawer {
     width: 100%;
     height: 100%;
     filter: grayscale(1) contrast(1.25);
-}
-.app-rail .rail-dot {
-    z-index: 4;
 }
 
 /* ─── BRUTE INK: Structural, Readability & Monochrome Rail Overrides ────── */

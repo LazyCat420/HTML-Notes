@@ -137,9 +137,9 @@ def _when(iso: str, fmt: str = "%b %d %H:%M UTC") -> str:
         return str(iso or "")[:16]
 
 
-def _num(v: Any, default: float = 0.0) -> float:
+def _coerce_float(raw_value: Any, default: float = 0.0) -> float:
     try:
-        return float(v)
+        return float(raw_value)
     except (TypeError, ValueError):
         return default
 
@@ -150,35 +150,35 @@ def _subject(value: str) -> dict:
 
 # ── mappers: payload → (widget_type, id_prefix, config) ─────────────────────
 
-def _map_earthquakes(d: Any):
-    quakes = [q for q in (d if isinstance(d, list) else (d or {}).get("earthquakes") or []) if isinstance(q, dict)]
-    quakes.sort(key=lambda q: _num(q.get("magnitude")), reverse=True)
+def _map_earthquakes(raw_payload: Any):
+    quakes = [q for q in (raw_payload if isinstance(raw_payload, list) else (raw_payload or {}).get("earthquakes") or []) if isinstance(q, dict)]
+    quakes.sort(key=lambda quake: _coerce_float(quake.get("magnitude")), reverse=True)
     markers = []
-    for q in quakes[:40]:
-        mag = _num(q.get("magnitude"))
+    for quake in quakes[:40]:
+        mag = _coerce_float(quake.get("magnitude"))
         color = "#ef4444" if mag >= 5 else "#f59e0b" if mag >= 3 else "#38bdf8"
-        markers.append({"lat": q.get("latitude"), "lon": q.get("longitude"),
-                        "label": f"M{mag:.1f} · {q.get('place') or q.get('title') or 'unknown'}",
-                        "detail": f"{_when(q.get('time'))} · depth {_num(q.get('depth')):.0f} km",
+        markers.append({"lat": quake.get("latitude"), "lon": quake.get("longitude"),
+                        "label": f"M{mag:.1f} · {quake.get('place') or quake.get('title') or 'unknown'}",
+                        "detail": f"{_when(quake.get('time'))} · depth {_coerce_float(quake.get('depth')):.0f} km",
                         "color": color})
     if not markers:
         return None
     biggest = quakes[0]
     return ("map", "earthquakes", {
         "title": "Recent earthquakes",
-        "subtitle": f"{len(quakes)} in the USGS feed · biggest M{_num(biggest.get('magnitude')):.1f} {biggest.get('place') or ''}".strip(),
+        "subtitle": f"{len(quakes)} in the USGS feed · biggest M{_coerce_float(biggest.get('magnitude')):.1f} {biggest.get('place') or ''}".strip(),
         "markers": markers, "zoom": 2, "subject": _subject("earthquakes")})
 
 
-def _map_wildfires(d: Any):
-    events = [e for e in ((d or {}).get("events") or []) if isinstance(e, dict)]
+def _map_wildfires(raw_payload: Any):
+    events = [event for event in ((raw_payload or {}).get("events") or []) if isinstance(event, dict)]
     markers = []
-    for e in events[:40]:
-        c = e.get("coordinates") or {}
-        size = _num(e.get("magnitudeValue"))
-        markers.append({"lat": c.get("lat"), "lon": c.get("lng", c.get("lon")),
-                        "label": e.get("title") or "Wildfire",
-                        "detail": f"{size:,.0f} {e.get('magnitudeUnit') or 'acres'} · {_when(e.get('date'), '%b %d')}",
+    for event in events[:40]:
+        coords = event.get("coordinates") or {}
+        size = _coerce_float(event.get("magnitudeValue"))
+        markers.append({"lat": coords.get("lat"), "lon": coords.get("lng", coords.get("lon")),
+                        "label": event.get("title") or "Wildfire",
+                        "detail": f"{size:,.0f} {event.get('magnitudeUnit') or 'acres'} · {_when(event.get('date'), '%b %d')}",
                         "emoji": "🔥", "color": "#f97316"})
     if not markers:
         return None
@@ -187,34 +187,34 @@ def _map_wildfires(d: Any):
                                  "markers": markers, "zoom": 4, "subject": _subject("wildfires")})
 
 
-def _map_iss(d: Any):
-    pos = (d or {}).get("position") or {}
-    if pos.get("latitude") is None:
+def _map_iss(raw_payload: Any):
+    position = (raw_payload or {}).get("position") or {}
+    if position.get("latitude") is None:
         return None
-    astro = (d or {}).get("astronauts") or {}
-    people = [p.get("name") for p in (astro.get("people") or []) if isinstance(p, dict) and p.get("name")]
+    astro = (raw_payload or {}).get("astronauts") or {}
+    people = [person.get("name") for person in (astro.get("people") or []) if isinstance(person, dict) and person.get("name")]
     total = astro.get("total") or len(people)
     return ("map", "iss", {
         "title": "International Space Station",
-        "subtitle": f"{total} people in space · {_when(pos.get('timestamp'), '%H:%M UTC')}",
-        "markers": [{"lat": pos.get("latitude"), "lon": pos.get("longitude"), "label": "ISS",
+        "subtitle": f"{total} people in space · {_when(position.get('timestamp'), '%H:%M UTC')}",
+        "markers": [{"lat": position.get("latitude"), "lon": position.get("longitude"), "label": "ISS",
                      "detail": f"{total} people in space: " + ", ".join(people[:6]) + (" …" if len(people) > 6 else ""),
                      "emoji": "🛰️", "color": "#a78bfa"}],
         "zoom": 3, "subject": _subject("the ISS")})
 
 
-def _map_launches(d: Any):
-    launches = [l for l in ((d or {}).get("launches") or []) if isinstance(l, dict)]
+def _map_launches(raw_payload: Any):
+    launches = [launch for launch in ((raw_payload or {}).get("launches") or []) if isinstance(launch, dict)]
     items = []
-    for l in launches[:8]:
-        bits = [l.get("status") or "", _when(l.get("net"))]
-        who = " · ".join(x for x in (l.get("provider"), l.get("padLocation")) if x)
-        desc = " · ".join(b for b in bits if b)
-        if l.get("missionDescription"):
-            desc += f" — {str(l['missionDescription'])[:220]}"
-        items.append({"title": l.get("name") or "Launch", "description": desc,
-                      "url": l.get("webcastUrl") or "", "image": l.get("imageUrl") or "",
-                      "meta": who, "badge": l.get("statusAbbrev") or ""})
+    for launch in launches[:8]:
+        bits = [launch.get("status") or "", _when(launch.get("net"))]
+        who = " · ".join(part for part in (launch.get("provider"), launch.get("padLocation")) if part)
+        desc = " · ".join(bit for bit in bits if bit)
+        if launch.get("missionDescription"):
+            desc += f" — {str(launch['missionDescription'])[:220]}"
+        items.append({"title": launch.get("name") or "Launch", "description": desc,
+                      "url": launch.get("webcastUrl") or "", "image": launch.get("imageUrl") or "",
+                      "meta": who, "badge": launch.get("statusAbbrev") or ""})
     if not items:
         return None
     return ("data_card", "launches", {"title": "Rocket launches", "icon": "🚀",
@@ -222,62 +222,62 @@ def _map_launches(d: Any):
                                       "items": items, "subject": _subject("rocket launches")})
 
 
-def _map_apod(d: Any):
-    d = d or {}
-    url = d.get("url") or d.get("hdurl") or ""
-    if d.get("status") == "no_data" or not url:
+def _map_apod(raw_payload: Any):
+    payload = raw_payload or {}
+    url = payload.get("url") or payload.get("hdurl") or ""
+    if payload.get("status") == "no_data" or not url:
         return ("data_card", "apod", {
             "title": "Astronomy picture of the day", "icon": "🔭",
             "answer": "NASA has not published today's picture yet — try again later in the day.",
             "items": [], "subject": _subject("NASA picture of the day")})
-    title = d.get("title") or "Astronomy picture of the day"
-    if str(d.get("mediaType") or d.get("media_type") or "").lower() == "video":
-        return ("data_card", "apod", {"title": title, "icon": "🔭", "answer": str(d.get("explanation") or "")[:600],
+    title = payload.get("title") or "Astronomy picture of the day"
+    if str(payload.get("mediaType") or payload.get("media_type") or "").lower() == "video":
+        return ("data_card", "apod", {"title": title, "icon": "🔭", "answer": str(payload.get("explanation") or "")[:600],
                                       "items": [{"title": "Watch today's video", "url": url, "description": ""}],
                                       "subject": _subject("NASA picture of the day")})
     return ("image", "apod", {"title": title, "url": url,
-                              "caption": str(d.get("explanation") or "")[:300],
+                              "caption": str(payload.get("explanation") or "")[:300],
                               "subject": _subject("NASA picture of the day")})
 
 
-def _map_moon(d: Any):
-    d = d or {}
-    if not d.get("phaseName"):
+def _map_moon(raw_payload: Any):
+    payload = raw_payload or {}
+    if not payload.get("phaseName"):
         return None
     return ("kpi_row", "moon", {
         "title": "The moon tonight",
         "metrics": [
-            {"label": "Phase", "value": f"{d.get('phaseEmoji') or ''} {d.get('phaseName')}".strip()},
-            {"label": "Illumination", "value": f"{_num(d.get('illuminationPercent')):.0f}", "unit": "%"},
-            {"label": "Age", "value": f"{_num(d.get('ageInDays')):.1f}", "unit": "days"},
-            {"label": "Next new moon", "value": _when(d.get("nextNewMoonUtc"), "%b %d")},
-            {"label": "Next full moon", "value": _when(d.get("nextFullMoonUtc"), "%b %d")},
+            {"label": "Phase", "value": f"{payload.get('phaseEmoji') or ''} {payload.get('phaseName')}".strip()},
+            {"label": "Illumination", "value": f"{_coerce_float(payload.get('illuminationPercent')):.0f}", "unit": "%"},
+            {"label": "Age", "value": f"{_coerce_float(payload.get('ageInDays')):.1f}", "unit": "days"},
+            {"label": "Next new moon", "value": _when(payload.get("nextNewMoonUtc"), "%b %d")},
+            {"label": "Next full moon", "value": _when(payload.get("nextFullMoonUtc"), "%b %d")},
         ], "subject": _subject("the moon")})
 
 
-def _map_tides(d: Any):
-    preds = [p for p in ((d or {}).get("predictions") or []) if isinstance(p, dict)]
-    if not preds:
+def _map_tides(raw_payload: Any):
+    predictions = [pred for pred in ((raw_payload or {}).get("predictions") or []) if isinstance(pred, dict)]
+    if not predictions:
         return None
     metrics = []
-    for p in preds[:6]:
-        kind = str(p.get("type") or "").lower()
-        t = str(p.get("time") or "")
+    for pred in predictions[:6]:
+        kind = str(pred.get("type") or "").lower()
+        timestamp = str(pred.get("time") or "")
         metrics.append({"label": f"{'High' if kind == 'high' else 'Low'} tide",
-                        "value": f"{_num(p.get('height')):.2f}", "unit": "m",
-                        "delta": f"at {t[-5:] if len(t) >= 5 else t}",
+                        "value": f"{_coerce_float(pred.get('height')):.2f}", "unit": "m",
+                        "delta": f"at {timestamp[-5:] if len(timestamp) >= 5 else timestamp}",
                         "good": "up" if kind == "high" else "down"})
-    station = preds[0].get("stationId") or ""
+    station = predictions[0].get("stationId") or ""
     return ("kpi_row", "tides", {"title": "Tides today",
                                  "subtitle": f"NOAA station {station} (San Francisco)" if station else "NOAA",
                                  "metrics": metrics, "subject": _subject("tides")})
 
 
-def _map_space_weather(d: Any):
-    flares = [f for f in ((d or {}).get("flares") or []) if isinstance(f, dict)]
-    rows = [{"classType": f.get("classType") or "", "peakTime": _when(f.get("peakTime")),
-             "region": f.get("sourceLocation") or (f"AR{f['activeRegionNumber']}" if f.get("activeRegionNumber") else "—"),
-             "link": f"[DONKI]({f['link']})" if f.get("link") else ""} for f in flares[-20:]]
+def _map_space_weather(raw_payload: Any):
+    flares = [flare for flare in ((raw_payload or {}).get("flares") or []) if isinstance(flare, dict)]
+    rows = [{"classType": flare.get("classType") or "", "peakTime": _when(flare.get("peakTime")),
+             "region": flare.get("sourceLocation") or (f"AR{flare['activeRegionNumber']}" if flare.get("activeRegionNumber") else "—"),
+             "link": f"[DONKI]({flare['link']})" if flare.get("link") else ""} for flare in flares[-20:]]
     rows.reverse()
     if not rows:
         return ("data_card", "space-weather", {"title": "Space weather", "icon": "☀️",
@@ -290,20 +290,20 @@ def _map_space_weather(d: Any):
         "rows": rows, "subject": _subject("space weather")})
 
 
-def _map_commodities(d: Any):
-    d = d or {}
+def _map_commodities(raw_payload: Any):
+    payload = raw_payload or {}
     rows = []
     for side in ("gainers", "losers"):
-        for r in (d.get(side) or []):
-            if isinstance(r, dict):
-                rows.append({"ticker": r.get("ticker") or "", "name": r.get("name") or "",
-                             "price": r.get("price"), "changePercent": r.get("changePercent"),
-                             "unit": r.get("unit") or ""})
+        for row in (payload.get(side) or []):
+            if isinstance(row, dict):
+                rows.append({"ticker": row.get("ticker") or "", "name": row.get("name") or "",
+                             "price": row.get("price"), "changePercent": row.get("changePercent"),
+                             "unit": row.get("unit") or ""})
     if not rows:
         return None
     return ("table", "commodities", {
         "title": "Commodities & indices — movers",
-        "subtitle": f"{d.get('total') or len(rows)} instruments tracked",
+        "subtitle": f"{payload.get('total') or len(rows)} instruments tracked",
         "columns": [{"key": "ticker", "label": "Ticker"}, {"key": "name", "label": "Name"},
                     {"key": "price", "label": "Price", "format": "number"},
                     {"key": "changePercent", "label": "Change", "format": "percent"},
@@ -312,21 +312,21 @@ def _map_commodities(d: Any):
         "subject": _subject("commodities")})
 
 
-def _map_trends(d: Any):
-    trends = [t for t in ((d or {}).get("trends") or []) if isinstance(t, dict)]
-    trends.sort(key=lambda t: _num(t.get("volume")), reverse=True)
+def _map_trends(raw_payload: Any):
+    trends = [trend for trend in ((raw_payload or {}).get("trends") or []) if isinstance(trend, dict)]
+    trends.sort(key=lambda trend: _coerce_float(trend.get("volume")), reverse=True)
     rows = []
-    for t in trends[:25]:
-        name = str(t.get("name") or "").strip()
-        url = t.get("url") or ""
-        rows.append({"name": f"[{name}]({url})" if url else name, "source": t.get("source") or "",
-                     "volume": t.get("volume")})
+    for trend in trends[:25]:
+        name = str(trend.get("name") or "").strip()
+        url = trend.get("url") or ""
+        rows.append({"name": f"[{name}]({url})" if url else name, "source": trend.get("source") or "",
+                     "volume": trend.get("volume")})
     if not rows:
         return ("data_card", "trends", {"title": "Trending now", "icon": "📈",
                                         "answer": "Nothing is trending in the feeds right now.",
                                         "items": [], "subject": _subject("trending topics")})
-    srcs = (d or {}).get("sources") or {}
-    live = [k for k, v in srcs.items() if isinstance(v, dict) and (v.get("count") or 0) > 0]
+    sources = (raw_payload or {}).get("sources") or {}
+    live = [src_name for src_name, meta in sources.items() if isinstance(meta, dict) and (meta.get("count") or 0) > 0]
     return ("table", "trends", {
         "title": "Trending right now", "icon": "📈",
         "subtitle": f"{len(trends)} items · " + ", ".join(live[:6]) if live else f"{len(trends)} items",
@@ -335,72 +335,72 @@ def _map_trends(d: Any):
         "rows": rows, "subject": _subject("trending topics")})
 
 
-def _map_spark(d: Any):
-    d = d or {}
+def _map_spark(raw_payload: Any):
+    payload = raw_payload or {}
     metrics, subtitle = [], []
-    for name, box in d.items():
+    for name, box in payload.items():
         if not isinstance(box, dict):
             continue
-        act = box.get("activity") if isinstance(box.get("activity"), dict) else None
-        if act:
+        activity = box.get("activity") if isinstance(box.get("activity"), dict) else None
+        if activity:
             model = str(box.get("id") or name)
-            metrics.append({"label": f"{model[:22]} tok/s", "value": f"{_num(act.get('tok_s')):.1f}", "unit": "tok/s", "good": "up"})
-            metrics.append({"label": "Running / waiting", "value": f"{int(_num(act.get('running')))} / {int(_num(act.get('waiting')))}"})
-            metrics.append({"label": "KV cache", "value": f"{_num(act.get('kv_pct')):.0f}", "unit": "%"})
-            metrics.append({"label": "Prefix hit", "value": f"{_num(act.get('prefix_hit_pct')):.0f}", "unit": "%", "good": "up"})
-            metrics.append({"label": "TTFT", "value": f"{_num(act.get('ttft_avg_s')):.1f}", "unit": "s", "good": "down"})
+            metrics.append({"label": f"{model[:22]} tok/s", "value": f"{_coerce_float(activity.get('tok_s')):.1f}", "unit": "tok/s", "good": "up"})
+            metrics.append({"label": "Running / waiting", "value": f"{int(_coerce_float(activity.get('running')))} / {int(_coerce_float(activity.get('waiting')))}"})
+            metrics.append({"label": "KV cache", "value": f"{_coerce_float(activity.get('kv_pct')):.0f}", "unit": "%"})
+            metrics.append({"label": "Prefix hit", "value": f"{_coerce_float(activity.get('prefix_hit_pct')):.0f}", "unit": "%", "good": "up"})
+            metrics.append({"label": "TTFT", "value": f"{_coerce_float(activity.get('ttft_avg_s')):.1f}", "unit": "s", "good": "down"})
             subtitle.append(f"{model} {box.get('phase') or ''} · {box.get('health') or ''}".strip(" ·"))
         elif name.startswith("comfy"):
-            q = box.get("queue")
+            queue_len = box.get("queue")
             metrics.append({"label": name.replace("_", " "), "value": "on" if box.get("active") else "off",
-                            "delta": f"queue {q}" if q is not None else ""})
+                            "delta": f"queue {queue_len}" if queue_len is not None else ""})
     if not metrics:
         return None
     return ("kpi_row", "spark", {"title": "DGX Sparks", "subtitle": " · ".join(subtitle)[:140],
                                  "metrics": metrics[:8], "subject": _subject("the sparks")})
 
 
-def _map_portfolio(d: Any):
-    d = d or {}
-    if d.get("current_value") is None:
+def _map_portfolio(raw_payload: Any):
+    payload = raw_payload or {}
+    if payload.get("current_value") is None:
         return None
-    pnl = _num(d.get("pnl")); pct = _num(d.get("pnl_pct"))
+    pnl = _coerce_float(payload.get("pnl")); pct = _coerce_float(payload.get("pnl_pct"))
     return ("kpi_row", "portfolio", {
-        "title": "Portfolio", "subtitle": f"bot {d.get('bot_id') or ''} · {int(_num(d.get('total_trades')))} trades",
+        "title": "Portfolio", "subtitle": f"bot {payload.get('bot_id') or ''} · {int(_coerce_float(payload.get('total_trades')))} trades",
         "metrics": [
-            {"label": "Value", "value": f"{_num(d.get('current_value')):,.0f}", "unit": "$"},
+            {"label": "Value", "value": f"{_coerce_float(payload.get('current_value')):,.0f}", "unit": "$"},
             {"label": "P&L", "value": f"{pnl:+,.0f}", "unit": "$", "delta": f"{pct:+.2f}%", "good": "up"},
-            {"label": "Realized", "value": f"{_num(d.get('realized_pnl')):+,.0f}", "unit": "$", "good": "up"},
-            {"label": "Win rate", "value": f"{_num(d.get('win_rate')):.0f}", "unit": "%", "good": "up"},
-            {"label": "Open positions", "value": f"{int(_num(d.get('open_positions')))}"},
-            {"label": "Cash", "value": f"{_num(d.get('cash')):,.0f}", "unit": "$"},
+            {"label": "Realized", "value": f"{_coerce_float(payload.get('realized_pnl')):+,.0f}", "unit": "$", "good": "up"},
+            {"label": "Win rate", "value": f"{_coerce_float(payload.get('win_rate')):.0f}", "unit": "%", "good": "up"},
+            {"label": "Open positions", "value": f"{int(_coerce_float(payload.get('open_positions')))}"},
+            {"label": "Cash", "value": f"{_coerce_float(payload.get('cash')):,.0f}", "unit": "$"},
         ], "subject": _subject("my portfolio")})
 
 
-def _map_positions(d: Any):
+def _map_positions(raw_payload: Any):
     rows = []
-    for p in ((d or {}).get("positions") or []):
-        if not isinstance(p, dict):
+    for position in ((raw_payload or {}).get("positions") or []):
+        if not isinstance(position, dict):
             continue
-        entry, cur = _num(p.get("avg_entry_price")), _num(p.get("current_price"))
+        entry, cur = _coerce_float(position.get("avg_entry_price")), _coerce_float(position.get("current_price"))
         pnl_pct = ((cur - entry) / entry * 100.0) if entry else 0.0
-        rows.append({"ticker": p.get("ticker") or "", "qty": round(_num(p.get("qty")), 2),
+        rows.append({"ticker": position.get("ticker") or "", "qty": round(_coerce_float(position.get("qty")), 2),
                      "entry": round(entry, 2), "price": round(cur, 2), "pnl_pct": round(pnl_pct, 2),
-                     "sector": p.get("sector") or "—"})
+                     "sector": position.get("sector") or "—"})
     if not rows:
         return None
     return ("table", "positions", {
-        "title": "Open positions", "subtitle": f"{len(rows)} positions · ${_num((d or {}).get('total_value')):,.0f} total",
+        "title": "Open positions", "subtitle": f"{len(rows)} positions · ${_coerce_float((raw_payload or {}).get('total_value')):,.0f} total",
         "columns": [{"key": "ticker", "label": "Ticker"}, {"key": "qty", "label": "Qty", "format": "number"},
                     {"key": "entry", "label": "Entry", "format": "currency"}, {"key": "price", "label": "Price", "format": "currency"},
                     {"key": "pnl_pct", "label": "P&L", "format": "percent"}, {"key": "sector", "label": "Sector"}],
         "rows": rows, "sort": {"key": "pnl_pct", "dir": "desc"}, "subject": _subject("my positions")})
 
 
-def _map_watchlist(d: Any):
-    rows = [{"ticker": w.get("ticker") or "", "source": w.get("source") or "",
-             "added": str(w.get("added_at") or "")[:10], "health": w.get("health_score")}
-            for w in (d if isinstance(d, list) else []) if isinstance(w, dict)]
+def _map_watchlist(raw_payload: Any):
+    rows = [{"ticker": entry.get("ticker") or "", "source": entry.get("source") or "",
+             "added": str(entry.get("added_at") or "")[:10], "health": entry.get("health_score")}
+            for entry in (raw_payload if isinstance(raw_payload, list) else []) if isinstance(entry, dict)]
     if not rows:
         return None
     return ("table", "watchlist", {
@@ -410,33 +410,33 @@ def _map_watchlist(d: Any):
         "rows": rows, "subject": _subject("my watchlist")})
 
 
-def _map_market_regime(d: Any):
-    r = (d or {}).get("regime") or {}
-    if not r.get("regime_label"):
+def _map_market_regime(raw_payload: Any):
+    regime = (raw_payload or {}).get("regime") or {}
+    if not regime.get("regime_label"):
         return None
     return ("kpi_row", "regime", {
-        "title": "Market regime", "subtitle": f"as of {str(r.get('date') or '')[:10]}",
+        "title": "Market regime", "subtitle": f"as of {str(regime.get('date') or '')[:10]}",
         "metrics": [
-            {"label": "Regime", "value": str(r.get("regime_label"))},
-            {"label": "S&P breadth", "value": f"{_num(r.get('breadth_sp500')):.0f}", "unit": "%"},
-            {"label": "Dollar index", "value": f"{_num(r.get('dollar_index')):.2f}", "delta": f"{_num(r.get('dollar_change_5d')):+.2f}% 5d"},
-            {"label": "VIX", "value": str(r.get("vix_signal") or "—"), "delta": f"term {r.get('vix_term_signal') or '—'}"},
-            {"label": "Yields", "value": str(r.get("yield_signal") or "—"), "delta": f"2y10y {_num(r.get('yield_2y10y_spread')):+.2f}"},
+            {"label": "Regime", "value": str(regime.get("regime_label"))},
+            {"label": "S&P breadth", "value": f"{_coerce_float(regime.get('breadth_sp500')):.0f}", "unit": "%"},
+            {"label": "Dollar index", "value": f"{_coerce_float(regime.get('dollar_index')):.2f}", "delta": f"{_coerce_float(regime.get('dollar_change_5d')):+.2f}% 5d"},
+            {"label": "VIX", "value": str(regime.get("vix_signal") or "—"), "delta": f"term {regime.get('vix_term_signal') or '—'}"},
+            {"label": "Yields", "value": str(regime.get("yield_signal") or "—"), "delta": f"2y10y {_coerce_float(regime.get('yield_2y10y_spread')):+.2f}"},
         ], "subject": _subject("the market regime")})
 
 
-def _map_garden(d: Any):
-    d = d or {}
-    if "active_plants" not in d:
+def _map_garden(raw_payload: Any):
+    payload = raw_payload or {}
+    if "active_plants" not in payload:
         return None
     return ("kpi_row", "garden", {
         "title": "SmartGarden",
         "metrics": [
-            {"label": "Active plants", "value": f"{int(_num(d.get('active_plants')))}"},
-            {"label": "Pending tasks", "value": f"{int(_num(d.get('pending_tasks')))}", "good": "down"},
-            {"label": "Due soon", "value": f"{int(_num(d.get('tasks_due_soon')))}", "good": "down"},
-            {"label": "Active pests", "value": f"{int(_num(d.get('active_pests')))}", "good": "down"},
-            {"label": "Recent harvests", "value": f"{int(_num(d.get('recent_harvests')))}", "good": "up"},
+            {"label": "Active plants", "value": f"{int(_coerce_float(payload.get('active_plants')))}"},
+            {"label": "Pending tasks", "value": f"{int(_coerce_float(payload.get('pending_tasks')))}", "good": "down"},
+            {"label": "Due soon", "value": f"{int(_coerce_float(payload.get('tasks_due_soon')))}", "good": "down"},
+            {"label": "Active pests", "value": f"{int(_coerce_float(payload.get('active_pests')))}", "good": "down"},
+            {"label": "Recent harvests", "value": f"{int(_coerce_float(payload.get('recent_harvests')))}", "good": "up"},
         ], "subject": _subject("my garden")})
 
 

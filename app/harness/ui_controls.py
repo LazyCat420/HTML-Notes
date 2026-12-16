@@ -34,8 +34,9 @@ _APP_THEME_NOUN_RE = re.compile(
 _MEDIA_GUARD_RE = re.compile(r"\b(music|radio|song|playlist|video|watch)\b")
 
 
-def _sse(payload: dict) -> str:
-    return f"data: {json.dumps(payload)}\n\n"
+from app.presentation.sse.formatter import SSEFormatter
+
+_sse = SSEFormatter.format_event
 
 
 def _persist_ui_reply(session_id: str, reply: str, include_canvas: bool = True) -> None:

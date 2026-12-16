@@ -39,17 +39,17 @@ function createThreeToneGradient() {
         120, 120, 120, 255,
         248, 248, 248, 255,
     ]);
-    const tex = new THREE.DataTexture(data, 3, 1, THREE.RGBAFormat);
-    tex.minFilter = THREE.NearestFilter;
-    tex.magFilter = THREE.NearestFilter;
-    tex.generateMipmaps = false;
-    tex.needsUpdate = true;
-    return tex;
+    const gradientTexture = new THREE.DataTexture(data, 3, 1, THREE.RGBAFormat);
+    gradientTexture.minFilter = THREE.NearestFilter;
+    gradientTexture.magFilter = THREE.NearestFilter;
+    gradientTexture.generateMipmaps = false;
+    gradientTexture.needsUpdate = true;
+    return gradientTexture;
 }
 
-function addPart(group, geo, toonMat, edgeMat, pos, rot) {
-    const mesh = new THREE.Mesh(geo, toonMat);
-    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 24), edgeMat);
+function addPart(group, geometry, toonMaterial, edgeMaterial, pos, rot) {
+    const mesh = new THREE.Mesh(geometry, toonMaterial);
+    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geometry, 24), edgeMaterial);
     mesh.add(edges);
     if (pos) mesh.position.set(pos[0], pos[1], pos[2]);
     if (rot) mesh.rotation.set(rot[0], rot[1], rot[2]);
@@ -64,151 +64,151 @@ function buildExtrudedShape(points, depth) {
         else shape.lineTo(x, y);
     });
     shape.closePath();
-    const geo = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false });
-    geo.translate(0, 0, -depth / 2);
-    return geo;
+    const extrudedGeometry = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false });
+    extrudedGeometry.translate(0, 0, -depth / 2);
+    return extrudedGeometry;
 }
 
-function buildNotesGroup(tm, em) {
-    const g = new THREE.Group();
+function buildNotesGroup(toonMaterial, edgeMaterial) {
+    const iconGroup = new THREE.Group();
     const slab = new THREE.BoxGeometry(1.12, 0.14, 0.86);
-    addPart(g, slab, tm, em, [-0.16, -0.34, -0.18], [0, -0.14, 0.06]);
-    addPart(g, slab.clone(), tm, em, [0, 0, 0], [0, 0, 0]);
-    addPart(g, slab.clone(), tm, em, [0.16, 0.34, 0.18], [0, 0.14, -0.06]);
-    return g;
+    addPart(iconGroup, slab, toonMaterial, edgeMaterial, [-0.16, -0.34, -0.18], [0, -0.14, 0.06]);
+    addPart(iconGroup, slab.clone(), toonMaterial, edgeMaterial, [0, 0, 0], [0, 0, 0]);
+    addPart(iconGroup, slab.clone(), toonMaterial, edgeMaterial, [0.16, 0.34, 0.18], [0, 0.14, -0.06]);
+    return iconGroup;
 }
 
-function buildBookGroup(tm, em) {
-    const g = new THREE.Group();
-    addPart(g, new THREE.BoxGeometry(0.18, 1.18, 0.92), tm, em, [-0.46, 0, 0]);
-    addPart(g, new THREE.BoxGeometry(0.92, 0.14, 0.86), tm, em, [0.06, -0.50, 0]);
-    addPart(g, new THREE.BoxGeometry(0.84, 0.72, 0.76), tm, em, [0.04, -0.04, 0]);
-    addPart(g, new THREE.BoxGeometry(0.92, 0.14, 0.86), tm, em, [0.06, 0.44, 0], [0, 0, 0.12]);
-    return g;
+function buildBookGroup(toonMaterial, edgeMaterial) {
+    const iconGroup = new THREE.Group();
+    addPart(iconGroup, new THREE.BoxGeometry(0.18, 1.18, 0.92), toonMaterial, edgeMaterial, [-0.46, 0, 0]);
+    addPart(iconGroup, new THREE.BoxGeometry(0.92, 0.14, 0.86), toonMaterial, edgeMaterial, [0.06, -0.50, 0]);
+    addPart(iconGroup, new THREE.BoxGeometry(0.84, 0.72, 0.76), toonMaterial, edgeMaterial, [0.04, -0.04, 0]);
+    addPart(iconGroup, new THREE.BoxGeometry(0.92, 0.14, 0.86), toonMaterial, edgeMaterial, [0.06, 0.44, 0], [0, 0, 0.12]);
+    return iconGroup;
 }
 
-function buildTradingGroup(tm, em) {
-    const g = new THREE.Group();
-    addPart(g, new THREE.BoxGeometry(1.52, 0.16, 0.56), tm, em, [0, -0.62, 0]);
-    addPart(g, new THREE.BoxGeometry(0.32, 0.58, 0.34), tm, em, [-0.46, -0.25, 0]);
-    addPart(g, new THREE.BoxGeometry(0.32, 0.96, 0.34), tm, em, [0, -0.06, 0]);
-    addPart(g, new THREE.BoxGeometry(0.32, 1.40, 0.34), tm, em, [0.46, 0.16, 0]);
-    return g;
+function buildTradingGroup(toonMaterial, edgeMaterial) {
+    const iconGroup = new THREE.Group();
+    addPart(iconGroup, new THREE.BoxGeometry(1.52, 0.16, 0.56), toonMaterial, edgeMaterial, [0, -0.62, 0]);
+    addPart(iconGroup, new THREE.BoxGeometry(0.32, 0.58, 0.34), toonMaterial, edgeMaterial, [-0.46, -0.25, 0]);
+    addPart(iconGroup, new THREE.BoxGeometry(0.32, 0.96, 0.34), toonMaterial, edgeMaterial, [0, -0.06, 0]);
+    addPart(iconGroup, new THREE.BoxGeometry(0.32, 1.40, 0.34), toonMaterial, edgeMaterial, [0.46, 0.16, 0]);
+    return iconGroup;
 }
 
-function buildBotGroup(tm, em) {
-    const g = new THREE.Group();
-    addPart(g, new THREE.BoxGeometry(1.12, 0.90, 0.88), tm, em, [0, -0.06, 0]);
-    addPart(g, new THREE.BoxGeometry(0.84, 0.24, 0.16), tm, em, [0, 0.06, 0.48]);
-    addPart(g, new THREE.BoxGeometry(0.16, 0.32, 0.16), tm, em, [0, 0.56, 0]);
-    addPart(g, new THREE.BoxGeometry(0.30, 0.18, 0.30), tm, em, [0, 0.78, 0]);
-    addPart(g, new THREE.BoxGeometry(0.16, 0.36, 0.30), tm, em, [-0.64, -0.06, 0]);
-    addPart(g, new THREE.BoxGeometry(0.16, 0.36, 0.30), tm, em, [0.64, -0.06, 0]);
-    return g;
+function buildBotGroup(toonMaterial, edgeMaterial) {
+    const iconGroup = new THREE.Group();
+    addPart(iconGroup, new THREE.BoxGeometry(1.12, 0.90, 0.88), toonMaterial, edgeMaterial, [0, -0.06, 0]);
+    addPart(iconGroup, new THREE.BoxGeometry(0.84, 0.24, 0.16), toonMaterial, edgeMaterial, [0, 0.06, 0.48]);
+    addPart(iconGroup, new THREE.BoxGeometry(0.16, 0.32, 0.16), toonMaterial, edgeMaterial, [0, 0.56, 0]);
+    addPart(iconGroup, new THREE.BoxGeometry(0.30, 0.18, 0.30), toonMaterial, edgeMaterial, [0, 0.78, 0]);
+    addPart(iconGroup, new THREE.BoxGeometry(0.16, 0.36, 0.30), toonMaterial, edgeMaterial, [-0.64, -0.06, 0]);
+    addPart(iconGroup, new THREE.BoxGeometry(0.16, 0.36, 0.30), toonMaterial, edgeMaterial, [0.64, -0.06, 0]);
+    return iconGroup;
 }
 
-function buildCassetteGroup(tm, em) {
-    const g = new THREE.Group();
-    addPart(g, new THREE.BoxGeometry(1.38, 0.88, 0.34), tm, em, [0, 0, 0]);
+function buildCassetteGroup(toonMaterial, edgeMaterial) {
+    const iconGroup = new THREE.Group();
+    addPart(iconGroup, new THREE.BoxGeometry(1.38, 0.88, 0.34), toonMaterial, edgeMaterial, [0, 0, 0]);
     const spool = new THREE.CylinderGeometry(0.20, 0.20, 0.44, 8);
-    addPart(g, spool, tm, em, [-0.32, 0.06, 0], [Math.PI / 2, 0, 0]);
-    addPart(g, spool.clone(), tm, em, [0.32, 0.06, 0], [Math.PI / 2, 0, 0]);
-    addPart(g, new THREE.BoxGeometry(0.86, 0.22, 0.40), tm, em, [0, -0.32, 0]);
-    return g;
+    addPart(iconGroup, spool, toonMaterial, edgeMaterial, [-0.32, 0.06, 0], [Math.PI / 2, 0, 0]);
+    addPart(iconGroup, spool.clone(), toonMaterial, edgeMaterial, [0.32, 0.06, 0], [Math.PI / 2, 0, 0]);
+    addPart(iconGroup, new THREE.BoxGeometry(0.86, 0.22, 0.40), toonMaterial, edgeMaterial, [0, -0.32, 0]);
+    return iconGroup;
 }
 
-function buildCrtGroup(tm, em) {
-    const g = new THREE.Group();
-    addPart(g, new THREE.BoxGeometry(1.24, 0.96, 0.84), tm, em, [0, 0.04, -0.06]);
-    addPart(g, new THREE.BoxGeometry(0.72, 0.18, 0.52), tm, em, [0, -0.54, -0.06]);
+function buildCrtGroup(toonMaterial, edgeMaterial) {
+    const iconGroup = new THREE.Group();
+    addPart(iconGroup, new THREE.BoxGeometry(1.24, 0.96, 0.84), toonMaterial, edgeMaterial, [0, 0.04, -0.06]);
+    addPart(iconGroup, new THREE.BoxGeometry(0.72, 0.18, 0.52), toonMaterial, edgeMaterial, [0, -0.54, -0.06]);
     const play = buildExtrudedShape([[-0.22, -0.26], [0.30, 0], [-0.22, 0.26]], 0.20);
-    addPart(g, play, tm, em, [0, 0.04, 0.46]);
-    return g;
+    addPart(iconGroup, play, toonMaterial, edgeMaterial, [0, 0.04, 0.46]);
+    return iconGroup;
 }
 
-function buildSparkGroup(tm, em) {
-    const g = new THREE.Group();
+function buildSparkGroup(toonMaterial, edgeMaterial) {
+    const iconGroup = new THREE.Group();
     const bolt = buildExtrudedShape([
         [0.10, 0.78], [-0.42, 0.02], [-0.04, 0.02],
         [-0.22, -0.78], [0.44, -0.04], [0.06, -0.04],
     ], 0.30);
-    addPart(g, bolt, tm, em, [0, 0, 0]);
-    return g;
+    addPart(iconGroup, bolt, toonMaterial, edgeMaterial, [0, 0, 0]);
+    return iconGroup;
 }
 
-function buildCarGroup(tm, em) {
-    const g = new THREE.Group();
-    addPart(g, new THREE.BoxGeometry(1.42, 0.34, 0.74), tm, em, [0, -0.14, 0]);
-    addPart(g, new THREE.BoxGeometry(0.74, 0.30, 0.64), tm, em, [-0.08, 0.18, 0]);
+function buildCarGroup(toonMaterial, edgeMaterial) {
+    const iconGroup = new THREE.Group();
+    addPart(iconGroup, new THREE.BoxGeometry(1.42, 0.34, 0.74), toonMaterial, edgeMaterial, [0, -0.14, 0]);
+    addPart(iconGroup, new THREE.BoxGeometry(0.74, 0.30, 0.64), toonMaterial, edgeMaterial, [-0.08, 0.18, 0]);
     const wheel = new THREE.CylinderGeometry(0.20, 0.20, 0.86, 8);
-    addPart(g, wheel, tm, em, [-0.42, -0.30, 0], [Math.PI / 2, 0, 0]);
-    addPart(g, wheel.clone(), tm, em, [0.42, -0.30, 0], [Math.PI / 2, 0, 0]);
-    return g;
+    addPart(iconGroup, wheel, toonMaterial, edgeMaterial, [-0.42, -0.30, 0], [Math.PI / 2, 0, 0]);
+    addPart(iconGroup, wheel.clone(), toonMaterial, edgeMaterial, [0.42, -0.30, 0], [Math.PI / 2, 0, 0]);
+    return iconGroup;
 }
 
-function buildKnightGroup(tm, em) {
-    const g = new THREE.Group();
+function buildKnightGroup(toonMaterial, edgeMaterial) {
+    const iconGroup = new THREE.Group();
     const shield = buildExtrudedShape([
         [-0.48, 0.62], [0.48, 0.62], [0.48, 0.0], [0, -0.68], [-0.48, 0.0],
     ], 0.28);
-    addPart(g, shield, tm, em, [0, 0, -0.06]);
-    addPart(g, new THREE.IcosahedronGeometry(0.26, 0), tm, em, [0, 0.08, 0.30]);
-    return g;
+    addPart(iconGroup, shield, toonMaterial, edgeMaterial, [0, 0, -0.06]);
+    addPart(iconGroup, new THREE.IcosahedronGeometry(0.26, 0), toonMaterial, edgeMaterial, [0, 0.08, 0.30]);
+    return iconGroup;
 }
 
-function buildTreeGroup(tm, em) {
-    const g = new THREE.Group();
+function buildTreeGroup(toonMaterial, edgeMaterial) {
+    const iconGroup = new THREE.Group();
     const node = new THREE.BoxGeometry(0.36, 0.36, 0.36);
-    addPart(g, node, tm, em, [0, 0.54, 0]);
-    addPart(g, node.clone(), tm, em, [-0.46, -0.38, 0.14]);
-    addPart(g, node.clone(), tm, em, [0.46, -0.38, -0.14]);
-    addPart(g, new THREE.BoxGeometry(0.12, 0.62, 0.12), tm, em, [-0.22, 0.08, 0.06], [0, 0, -0.44]);
-    addPart(g, new THREE.BoxGeometry(0.12, 0.62, 0.12), tm, em, [0.22, 0.08, -0.06], [0, 0, 0.44]);
-    return g;
+    addPart(iconGroup, node, toonMaterial, edgeMaterial, [0, 0.54, 0]);
+    addPart(iconGroup, node.clone(), toonMaterial, edgeMaterial, [-0.46, -0.38, 0.14]);
+    addPart(iconGroup, node.clone(), toonMaterial, edgeMaterial, [0.46, -0.38, -0.14]);
+    addPart(iconGroup, new THREE.BoxGeometry(0.12, 0.62, 0.12), toonMaterial, edgeMaterial, [-0.22, 0.08, 0.06], [0, 0, -0.44]);
+    addPart(iconGroup, new THREE.BoxGeometry(0.12, 0.62, 0.12), toonMaterial, edgeMaterial, [0.22, 0.08, -0.06], [0, 0, 0.44]);
+    return iconGroup;
 }
 
-function buildRepoGroup(shape, toonMat, edgeMat) {
+function buildRepoGroup(shape, toonMaterial, edgeMaterial) {
     switch (shape) {
-        case 'notes': return buildNotesGroup(toonMat, edgeMat);
-        case 'book': return buildBookGroup(toonMat, edgeMat);
-        case 'trading': return buildTradingGroup(toonMat, edgeMat);
-        case 'bot': return buildBotGroup(toonMat, edgeMat);
-        case 'cassette': return buildCassetteGroup(toonMat, edgeMat);
-        case 'crt': return buildCrtGroup(toonMat, edgeMat);
+        case 'notes': return buildNotesGroup(toonMaterial, edgeMaterial);
+        case 'book': return buildBookGroup(toonMaterial, edgeMaterial);
+        case 'trading': return buildTradingGroup(toonMaterial, edgeMaterial);
+        case 'bot': return buildBotGroup(toonMaterial, edgeMaterial);
+        case 'cassette': return buildCassetteGroup(toonMaterial, edgeMaterial);
+        case 'crt': return buildCrtGroup(toonMaterial, edgeMaterial);
         case 'portal': {
-            const g = new THREE.Group();
-            addPart(g, new THREE.TorusGeometry(0.60, 0.22, 6, 10), toonMat, edgeMat);
-            return g;
+            const iconGroup = new THREE.Group();
+            addPart(iconGroup, new THREE.TorusGeometry(0.60, 0.22, 6, 10), toonMaterial, edgeMaterial);
+            return iconGroup;
         }
         case 'prism': {
-            const g = new THREE.Group();
-            addPart(g, new THREE.CylinderGeometry(0.76, 0.76, 1.18, 3), toonMat, edgeMat);
-            return g;
+            const iconGroup = new THREE.Group();
+            addPart(iconGroup, new THREE.CylinderGeometry(0.76, 0.76, 1.18, 3), toonMaterial, edgeMaterial);
+            return iconGroup;
         }
-        case 'spark': return buildSparkGroup(toonMat, edgeMat);
-        case 'car': return buildCarGroup(toonMat, edgeMat);
-        case 'knight': return buildKnightGroup(toonMat, edgeMat);
-        case 'tree': return buildTreeGroup(toonMat, edgeMat);
+        case 'spark': return buildSparkGroup(toonMaterial, edgeMaterial);
+        case 'car': return buildCarGroup(toonMaterial, edgeMaterial);
+        case 'knight': return buildKnightGroup(toonMaterial, edgeMaterial);
+        case 'tree': return buildTreeGroup(toonMaterial, edgeMaterial);
         default: {
-            const g = new THREE.Group();
-            addPart(g, new THREE.OctahedronGeometry(0.76, 0), toonMat, edgeMat);
-            return g;
+            const iconGroup = new THREE.Group();
+            addPart(iconGroup, new THREE.OctahedronGeometry(0.76, 0), toonMaterial, edgeMaterial);
+            return iconGroup;
         }
     }
 }
 
-function createIconScene(shape, toonMat, edgeMat, phase) {
+function createIconScene(shape, toonMaterial, edgeMaterial, phase) {
     const scene = new THREE.Scene();
     // Calibrated key/ambient ratio so MeshToonMaterial spans all 3 discrete bands
     // (ink-black shadow, mid-gray side planes, pure white key facets) instead of clipping white.
-    const amb = new THREE.AmbientLight(0xffffff, 0.14);
-    const key = new THREE.DirectionalLight(0xffffff, 1.35);
-    key.position.set(-2.8, 2.4, 1.7);
-    const rim = new THREE.DirectionalLight(0xffffff, 0.22);
-    rim.position.set(2.4, -1.6, 0.8);
-    scene.add(amb, key, rim);
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.14);
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.35);
+    keyLight.position.set(-2.8, 2.4, 1.7);
+    const rimLight = new THREE.DirectionalLight(0xffffff, 0.22);
+    rimLight.position.set(2.4, -1.6, 0.8);
+    scene.add(ambientLight, keyLight, rimLight);
 
-    const group = buildRepoGroup(shape, toonMat, edgeMat);
+    const group = buildRepoGroup(shape, toonMaterial, edgeMaterial);
     group.rotation.set(0.42, phase, 0);
     scene.add(group);
     return { scene, group };
@@ -221,8 +221,8 @@ function disposeGroup(group) {
 }
 
 function isLightThemeActive() {
-    const t = document.documentElement.getAttribute('data-theme');
-    return t === 'egg' || t === 'pastel';
+    const activeTheme = document.documentElement.getAttribute('data-theme');
+    return activeTheme === 'egg' || activeTheme === 'pastel';
 }
 
 class Rail3DManager {

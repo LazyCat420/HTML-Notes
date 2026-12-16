@@ -246,34 +246,34 @@ async def _ensure_data_card_quality(config: dict, query_hint: str = "") -> dict:
     # entirely and rendered as a column of monogram letters.
     if not gap:
         if _items_missing_images(config):
-            n = await _backfill_item_images(_items_of(config))
-            if n:
-                logger.info(f"[QUALITY] backfilled {n} item image(s) on an otherwise-fine card")
+            backfilled_count = await _backfill_item_images(_items_of(config))
+            if backfilled_count:
+                logger.info(f"[QUALITY] backfilled {backfilled_count} item image(s) on an otherwise-fine card")
         return config
     try:
         if gap == "bare_links":
             items = config.get("items") or config.get("sources") or []
             if isinstance(items, dict):
                 items = [items]
-            bare = [it for it in items if isinstance(it, dict)
-                    and (it.get("url") or it.get("link"))
-                    and not (it.get("description") or it.get("summary") or it.get("snippet"))]
-            enrich = [{"url": it.get("url") or it.get("link"), "snippet": "",
-                       "image": it.get("image", "")} for it in bare]
+            bare_items = [card_item for card_item in items if isinstance(card_item, dict)
+                          and (card_item.get("url") or card_item.get("link"))
+                          and not (card_item.get("description") or card_item.get("summary") or card_item.get("snippet"))]
+            enrichment_entries = [{"url": card_item.get("url") or card_item.get("link"), "snippet": "",
+                                   "image": card_item.get("image", "")} for card_item in bare_items]
             try:
                 enrich_fn = getattr(main, "_enrich_news", None) or _fallback_enrich_news
                 if enrich_fn:
-                    await asyncio.wait_for(enrich_fn(enrich, timeout=6.0), timeout=7.0)
+                    await asyncio.wait_for(enrich_fn(enrichment_entries, timeout=6.0), timeout=7.0)
             except asyncio.TimeoutError:
                 pass
-            for it, e in zip(bare, enrich):
-                if e.get("snippet"):
-                    it["description"] = e["snippet"][:400]
-                if not it.get("image") and e.get("image"):
-                    it["image"] = e["image"]
-            still = [it for it in bare if not it.get("description")]
-            if still:
-                lines = "\n".join(f'[{i}] {it.get("title","")}' for i, it in enumerate(still))
+            for card_item, enrichment_entry in zip(bare_items, enrichment_entries):
+                if enrichment_entry.get("snippet"):
+                    card_item["description"] = enrichment_entry["snippet"][:400]
+                if not card_item.get("image") and enrichment_entry.get("image"):
+                    card_item["image"] = enrichment_entry["image"]
+            still_bare = [card_item for card_item in bare_items if not card_item.get("description")]
+            if still_bare:
+                lines = "\n".join(f'[{idx}] {card_item.get("title","")}' for idx, card_item in enumerate(still_bare))
                 llm_fn = getattr(main, "fast_llm_json", None) or _fallback_fast_llm_json
                 data = None
                 if llm_fn:
@@ -284,11 +284,11 @@ async def _ensure_data_card_quality(config: dict, query_hint: str = "") -> dict:
                         '{"items":[{"index":<N>,"summary":"..."}]}\n\nHEADLINES:\n' + lines,
                         max_tokens=600)
                 if data and isinstance(data.get("items"), list):
-                    by_i = {d.get("index"): (d.get("summary") or "").strip()
-                            for d in data["items"] if isinstance(d.get("index"), int)}
-                    for i, it in enumerate(still):
-                        if by_i.get(i):
-                            it["description"] = by_i[i][:300]
+                    summary_by_index = {entry.get("index"): (entry.get("summary") or "").strip()
+                                        for entry in data["items"] if isinstance(entry.get("index"), int)}
+                    for idx, card_item in enumerate(still_bare):
+                        if summary_by_index.get(idx):
+                            card_item["description"] = summary_by_index[idx][:300]
             config["items"] = items
             # Backstop: if any row is STILL bare (enrichment + editor both failed),
             # synthesize a top-level answer so the card is prose-over-sources, never
