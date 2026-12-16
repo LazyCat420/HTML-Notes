@@ -39,6 +39,7 @@
     font:11px/1 ui-monospace,monospace; letter-spacing:.06em; color:#5d6a74}
   model-viewer{width:100%; height:100%; display:block; --poster-color:transparent;
     cursor:nwse-resize; position:relative; z-index:1;}
+  model-viewer:not([data-loaded]) > *{visibility:hidden}
   .card-poster{position:absolute; inset:0; width:100%; height:100%;
     object-fit:contain; pointer-events:none; z-index:0; display:block}
   .card-poster.hidden{display:none}
@@ -71,7 +72,7 @@
     border-radius:4px}
   #volTrack:focus-visible{box-shadow:0 0 0 1px rgba(255,214,136,.65)}
   .lamp{position:absolute; pointer-events:none; border-radius:4px; opacity:0;
-    transition:opacity .3s ease;
+    z-index:2; transition:opacity .3s ease;
     box-shadow:0 0 0 1px rgba(255,214,136,.5),
                0 0 7px 1px rgba(255,176,62,.3),
                0 0 17px 4px rgba(255,146,36,.13)}
@@ -586,6 +587,7 @@ function scheduleSyncScreen(){
 }
 mv.addEventListener('camera-change', scheduleSyncScreen);
 mv.addEventListener('load', () => {
+  mv.setAttribute('data-loaded', '1');
   cachedKnob = null; cachedScene = null;
   syncVolume3D();
   syncScreen();
@@ -808,6 +810,7 @@ function load(i){
     state.duration = t.duration || state.duration;
     state.position = 0;
     drawScreen();
+    ensureTick();
   }
   if (queueOpen) renderQueue();
   emit({ action: 'select', index: i, state: { ...state } });
@@ -1054,18 +1057,25 @@ function boot3d(){
       if (settled) return;
       settled = true;
       clearTimeout(guard);
+      window.removeEventListener('pagehide', finish);
       if (done) done();
     };
     const guard = setTimeout(finish, 8000);
+    window.addEventListener('pagehide', finish, { once: true });
     mv.addEventListener('load', finish, { once: true });
     mv.addEventListener('error', finish, { once: true });
     import('/static/vendor/model-viewer.min.js')
       .then(() => {
+        if (settled || !mv.isConnected) return;
+        mv.setAttribute('loading', 'eager');
         if (mv.dataset && mv.dataset.src && !mv.getAttribute('src')) {
           mv.setAttribute('src', mv.dataset.src);
         }
       })
-      .catch(finish);
+      .catch((err) => {
+        console.error('[walkman] model-viewer import failed:', err);
+        finish();
+      });
   };
   let q = null;
   try {

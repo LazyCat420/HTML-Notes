@@ -151,3 +151,50 @@ test("SpeechRecognition wake-word guards isSecureContext and backs off instead o
   assert.ok(indexJs.includes("recognition.onerror"), "must stop on fatal SpeechRecognition errors");
   assert.ok(indexJs.includes("wakeWordRapidFails"), "must back off and cap rapid consecutive restarts");
 });
+
+test("Round 1 cross-review fixes: lamps z-index, eager boot guard, CRT import fallback, volume push skips library scan", async () => {
+  // R1-F3: Walkman lamps must sit above model-viewer (z-index:1)
+  assert.match(walkmanHtml, /\.lamp\{[^}]*z-index:\s*2/, "Walkman .lamp overlays must paint above model-viewer");
+  // R1-F4: Both cards set loading=eager inside boot slot and guard against late import after timeout/disconnect
+  for (const [name, html] of [["walkman", walkmanHtml], ["crt", crtHtml]]) {
+    assert.ok(html.includes("mv.setAttribute('loading', 'eager')"), `${name} must force eager load while owning boot slot`);
+    assert.ok(html.includes("if (settled || !mv.isConnected) return;"), `${name} must ignore late import resolution after timeout/disconnect`);
+  }
+  // R1-F5: CRT import failure triggers fallback + ready handshake
+  assert.ok(crtHtml.includes("handleModelFailure('model-viewer import failed'"), "CRT must route import failures through fallback + emitReadyOnce");
+  // R1-F7: Walkman load() restarts standalone tick
+  assert.match(walkmanHtml, /function load\(i\)\{[\s\S]*?ensureTick\(\);/, "Walkman load() must call ensureTick()");
+
+  // R1-F2 & R1-F6: volume drag does NOT force library scan; recordPlayHistory & toggleShuffle DO mark dirty
+  const { factory } = loadFactory();
+  const w = factory({ genre: "", autoplay: false });
+  w.$el = { dataset: {} };
+  await w.init();
+  w.closeStream();
+  const win = { postMessage: () => {} };
+  w.$refs = { walkman: { contentWindow: win } };
+  w.enqueue([
+    { id: "a1", title: "One", artist: "Art1", duration: 100 },
+    { id: "a2", title: "Two", artist: "Art2", duration: 120 },
+  ]);
+  w.onWalkmanLoad();
+
+  let libCalls = 0;
+  const origLib = w.walkmanLibrary.bind(w);
+  w.walkmanLibrary = () => { libCalls++; return origLib(); };
+
+  // Volume drag calls pushWalkmanState(true) without forcing library scan
+  w.onWalkmanMessage({ source: win, data: { type: "walkman", action: "volume", volume: 0.5 } });
+  assert.equal(libCalls, 0, "volume drag must not force a full walkmanLibrary() scan");
+
+  // recordPlayHistory marks dirty so history drawer updates
+  w.recordPlayHistory({ id: "a1", title: "One", artist: "Art1", isYoutube: true });
+  w.pushWalkmanState();
+  assert.equal(libCalls, 1, "recordPlayHistory must invalidate walkmanLibDirty");
+
+  // toggleShuffle marks dirty
+  w.toggleShuffle();
+  w.pushWalkmanState();
+  assert.equal(libCalls, 2, "toggleShuffle must invalidate walkmanLibDirty");
+  w.destroy();
+});

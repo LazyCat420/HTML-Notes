@@ -29,6 +29,7 @@
     font:11px/1 ui-monospace,monospace; letter-spacing:.06em; color:#5d6a74}
   model-viewer{width:100%; height:100%; display:block; --poster-color:transparent;
     cursor:nwse-resize; position:relative; z-index:1}
+  model-viewer:not([data-loaded]) > *{visibility:hidden}
   .card-poster{position:absolute; inset:0; width:100%; height:100%;
     object-fit:contain; pointer-events:none; z-index:0; display:block}
   .card-poster.hidden{display:none}
@@ -592,6 +593,16 @@ addEventListener('message', e => {
 });
 
 /* ---- coordinated 3D boot (poster paints immediately; model-viewer boots in turn) ---- */
+let readySent = false;
+function emitReadyOnce(){
+  if (!readySent){ readySent = true; emit({ action: 'ready' }); }
+}
+function handleModelFailure(reason, err){
+  if (err) console.error('[crt] ' + reason + ':', err);
+  syncScreen();
+  startNoise();
+  emitReadyOnce();
+}
 function boot3d(){
   const start = (done) => {
     let settled = false;
@@ -599,18 +610,25 @@ function boot3d(){
       if (settled) return;
       settled = true;
       clearTimeout(guard);
+      window.removeEventListener('pagehide', finish);
       if (done) done();
     };
     const guard = setTimeout(finish, 8000);
+    window.addEventListener('pagehide', finish, { once: true });
     mv.addEventListener('load', finish, { once: true });
     mv.addEventListener('error', finish, { once: true });
     import('/static/vendor/model-viewer.min.js')
       .then(() => {
+        if (settled || !mv.isConnected) return;
+        mv.setAttribute('loading', 'eager');
         if (mv.dataset && mv.dataset.src && !mv.getAttribute('src')) {
           mv.setAttribute('src', mv.dataset.src);
         }
       })
-      .catch(finish);
+      .catch((err) => {
+        handleModelFailure('model-viewer import failed', err);
+        finish();
+      });
   };
   let q = null;
   try {
@@ -627,8 +645,8 @@ function boot3d(){
 
 /* ---- boot ------------------------------------------------------------------*/
 if (window.self === window.top) document.documentElement.classList.add('standalone');
-let readySent = false;
 mv.addEventListener('load', () => {
+  mv.setAttribute('data-loaded', '1');
   knobCache = null;
   syncScreen();
   requestAnimationFrame(() => {
@@ -636,14 +654,10 @@ mv.addEventListener('load', () => {
     if (poster) poster.classList.add('hidden');
     syncScreen();
   });
-  if (!readySent){ readySent = true; emit({ action: 'ready' }); }
+  emitReadyOnce();
 });
 // GLB missing/broken: never blank the page — the tube shows snow instead.
-mv.addEventListener('error', () => {
-  syncScreen();
-  startNoise();
-  if (!readySent){ readySent = true; emit({ action: 'ready' }); }
-});
+mv.addEventListener('error', () => handleModelFailure('model load error'));
 syncScreen();
 boot3d();
 

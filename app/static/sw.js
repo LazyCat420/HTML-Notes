@@ -19,7 +19,7 @@ if (
     const CACHE_NAME = 'html-notes-v2';
     const APP_SHELL = [
         '/',
-        '/manifest.json',
+        '/static/manifest.json',
     ];
     const BYPASS_PREFIXES = ['/api/', '/session/', '/health', '/models', '/execute/'];
     const IMMUTABLE_STATIC_PREFIXES = [

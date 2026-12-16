@@ -1567,6 +1567,7 @@ document.addEventListener('alpine:init', () => {
                 .map(t => ({ id: t.path || t.id, title: t.title, artist: t.artist, path: t.path, isYoutube: false }));
             if (local.length) {
                 this.queue.push(...local);
+                this.walkmanLibDirty = true;
                 this.playAt(0, { auto: true });
             } else {
                 this.error = 'No tracks found. Music service may be offline.';
@@ -1816,6 +1817,7 @@ document.addEventListener('alpine:init', () => {
                 if (await this.probePlayable(t.id)) return i;
                 if (this.queue[i] === t) {
                     this.queue.splice(i, 1);   // dead: the next slides into i
+                    this.walkmanLibDirty = true;
                     this.streamStatus = 'Skipping tracks the source refused...';
                 } else {
                     i++;                        // queue moved under us
@@ -1846,6 +1848,7 @@ document.addEventListener('alpine:init', () => {
                     const playable = await this.probePlayable(t.id);
                     if (!playable && this.queue[i] === t) {
                         this.queue.splice(i, 1);
+                        this.walkmanLibDirty = true;
                         n--;  // the next track slid into this slot
                     }
                 }
@@ -1960,6 +1963,7 @@ document.addEventListener('alpine:init', () => {
                 history = [historyItem, ...history.filter(h => h.id !== track.id)].slice(0, 50);
                 localStorage.setItem('hn_music_history', JSON.stringify(history));
                 this.recentHistory = history;
+                this.walkmanLibDirty = true;
             } catch (e) {
                 console.warn('[MusicPlayer] LocalStorage history error:', e);
             }
@@ -2085,6 +2089,7 @@ document.addEventListener('alpine:init', () => {
             } else {
                 const t = this.asTrack(track);
                 this.queue.splice(this.currentIndex + 1, 0, t);
+                this.walkmanLibDirty = true;
                 this.playAt(this.currentIndex + 1);
             }
         },
@@ -2516,6 +2521,7 @@ document.addEventListener('alpine:init', () => {
                 [tail[i], tail[j]] = [tail[j], tail[i]];
             }
             this.queue = [...head, ...tail];
+            this.walkmanLibDirty = true;
         },
 
         toggleRepeat() {
@@ -2588,9 +2594,9 @@ document.addEventListener('alpine:init', () => {
             return `${artist} — ${title}`;
         },
 
-        pushWalkmanState(force = false) {
+        pushWalkmanState(force = false, { forceLibrary = false } = {}) {
             if (!this.walkmanReady) return;
-            this.pushWalkmanLibrary(force);
+            this.pushWalkmanLibrary(forceLibrary);
             const t = this.currentTrack;
             const title = this.lcdLabel(t);
             const sig = [
