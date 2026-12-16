@@ -155,13 +155,15 @@ test("SpeechRecognition wake-word guards isSecureContext and backs off instead o
 test("Round 1 cross-review fixes: lamps z-index, eager boot guard, CRT import fallback, volume push skips library scan", async () => {
   // R1-F3: Walkman lamps must sit above model-viewer (z-index:1)
   assert.match(walkmanHtml, /\.lamp\{[^}]*z-index:\s*2/, "Walkman .lamp overlays must paint above model-viewer");
-  // R1-F4: Both cards set loading=eager inside boot slot and guard against late import after timeout/disconnect
+  // R1-F4 & R2-F1: Both cards set loading=eager inside boot slot, guard disconnect/pagehide, and re-enqueue on slow import
   for (const [name, html] of [["walkman", walkmanHtml], ["crt", crtHtml]]) {
     assert.ok(html.includes("mv.setAttribute('loading', 'eager')"), `${name} must force eager load while owning boot slot`);
-    assert.ok(html.includes("if (settled || !mv.isConnected) return;"), `${name} must ignore late import resolution after timeout/disconnect`);
+    assert.ok(html.includes("if (abandoned || !mv.isConnected) return;"), `${name} must ignore late import resolution after pagehide/disconnect`);
+    assert.ok(html.includes("slotExpired && q"), `${name} must re-enqueue on late import after slot expiry instead of stranding on poster`);
   }
-  // R1-F5: CRT import failure triggers fallback + ready handshake
+  // R1-F5 & R2-F2: CRT import failure triggers fallback + ready handshake without covering visible standalone video
   assert.ok(crtHtml.includes("handleModelFailure('model-viewer import failed'"), "CRT must route import failures through fallback + emitReadyOnce");
+  assert.ok(crtHtml.includes("if (!ytShowing) startNoise();"), "CRT failure handler must not cover an already visible video with snow");
   // R1-F7: Walkman load() restarts standalone tick
   assert.match(walkmanHtml, /function load\(i\)\{[\s\S]*?ensureTick\(\);/, "Walkman load() must call ensureTick()");
 

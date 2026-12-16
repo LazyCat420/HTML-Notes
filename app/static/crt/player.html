@@ -600,47 +600,62 @@ function emitReadyOnce(){
 function handleModelFailure(reason, err){
   if (err) console.error('[crt] ' + reason + ':', err);
   syncScreen();
-  startNoise();
+  const yt = $('yt');
+  const ytShowing = !!(yt && yt.style.visibility !== 'hidden');
+  if (!ytShowing) startNoise();
   emitReadyOnce();
 }
 function boot3d(){
-  const start = (done) => {
-    let settled = false;
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(guard);
-      window.removeEventListener('pagehide', finish);
-      if (done) done();
-    };
-    const guard = setTimeout(finish, 8000);
-    window.addEventListener('pagehide', finish, { once: true });
-    mv.addEventListener('load', finish, { once: true });
-    mv.addEventListener('error', finish, { once: true });
-    import('/static/vendor/model-viewer.min.js')
-      .then(() => {
-        if (settled || !mv.isConnected) return;
-        mv.setAttribute('loading', 'eager');
-        if (mv.dataset && mv.dataset.src && !mv.getAttribute('src')) {
-          mv.setAttribute('src', mv.dataset.src);
-        }
-      })
-      .catch((err) => {
-        handleModelFailure('model-viewer import failed', err);
-        finish();
-      });
-  };
   let q = null;
   try {
     if (window.self !== window.top && window.parent && window.parent.HN) {
       q = window.parent.HN.media3dQueue || null;
     }
   } catch (e) {}
-  if (q && typeof q.enqueue === 'function') {
-    q.enqueue('crt', start);
-  } else {
-    start();
-  }
+  let abandoned = false;
+  window.addEventListener('pagehide', () => { abandoned = true; }, { once: true });
+  const assignSrc = (release) => {
+    if (abandoned || !mv.isConnected) { if (release) release(); return; }
+    let doneOnce = false;
+    const end = () => {
+      if (doneOnce) return;
+      doneOnce = true;
+      clearTimeout(t);
+      if (release) release();
+    };
+    const t = release ? setTimeout(() => { emitReadyOnce(); end(); }, 8000) : 0;
+    mv.addEventListener('load', end, { once: true });
+    mv.addEventListener('error', end, { once: true });
+    mv.setAttribute('loading', 'eager');
+    if (mv.dataset && mv.dataset.src && !mv.getAttribute('src')) {
+      mv.setAttribute('src', mv.dataset.src);
+    }
+  };
+  const start = (done) => {
+    let settled = false, slotExpired = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(guard);
+      window.removeEventListener('pagehide', onHide);
+      if (done) done();
+    };
+    const onHide = () => { abandoned = true; finish(); };
+    const guard = done ? setTimeout(() => { slotExpired = true; emitReadyOnce(); finish(); }, 8000) : 0;
+    window.addEventListener('pagehide', onHide, { once: true });
+    import('/static/vendor/model-viewer.min.js')
+      .then(() => {
+        if (abandoned || !mv.isConnected) return;
+        if (slotExpired && q && typeof q.enqueue === 'function') q.enqueue('crt-src', assignSrc);
+        else assignSrc(finish);
+      })
+      .catch((err) => {
+        handleModelFailure('model-viewer import failed', err);
+        finish();
+      });
+  };
+  if (q && typeof q.enqueue === 'function') q.enqueue('crt', start);
+  else start();
 }
 
 /* ---- boot ------------------------------------------------------------------*/
