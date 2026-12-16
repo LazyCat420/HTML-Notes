@@ -4,9 +4,13 @@ from __future__ import annotations
 import asyncio
 import datetime
 import json
+import pathlib
+import httpx
 import pytest
+import respx
 
 from app import content_quality, main, schemas, youtube_search
+from app import canvas_manager
 from app.harness import loop as harness_loop, ui_controls
 from app.harness.registry import EmptyToolArgs
 from app.harness.tools import canvas_tools, notes_apps_tools, trading_tools
@@ -16,12 +20,13 @@ from app.services.hub import BaseHubClient, MusicHub, TradingHub, WallgardenHub
 
 
 def test_empty_tool_args_is_consolidated_across_tool_modules():
-    assert not hasattr(canvas_tools, "EmptyCanvasArgs")
-    assert not hasattr(notes_apps_tools, "EmptyArgs")
-    assert not hasattr(trading_tools, "EmptyTradingArgs")
     assert canvas_tools.EmptyToolArgs is EmptyToolArgs
     assert notes_apps_tools.EmptyToolArgs is EmptyToolArgs
     assert trading_tools.EmptyToolArgs is EmptyToolArgs
+    # Backwards-compatible import aliases must point to the shared EmptyToolArgs class
+    assert canvas_tools.EmptyCanvasArgs is EmptyToolArgs
+    assert notes_apps_tools.EmptyArgs is EmptyToolArgs
+    assert trading_tools.EmptyTradingArgs is EmptyToolArgs
 
 
 def test_request_schemas_reexported_with_identity():
@@ -97,3 +102,42 @@ def test_duration_parsers_are_disambiguated():
     assert not hasattr(youtube_search, "_parse_duration_seconds")
     assert youtube_search._parse_video_duration_seconds('"lengthText":{"simpleText":"1:02:03"}') == 3723
     assert youtube_search._parse_video_duration_seconds('"lengthText":{"simpleText":"6:51"}') == 411
+
+
+def test_public_keyword_parameter_compatibility():
+    video = youtube_search.Video(video_id="abc12345678", id="abc12345678", title="Python Tutorial", views=50000, duration_sec=600)
+    intent = youtube_search.Intent(query="Python Tutorial")
+    weights = youtube_search.Weights()
+    scored = youtube_search.score_video(v=video, intent=intent, w=weights)
+    assert scored is video and scored.score > 0
+    ranked = youtube_search.score_videos(videos=[video], intent=intent, w=weights)
+    assert ranked == [video]
+    assert youtube_search.hit_is_short(h={"duration_sec": 45}) is True
+    queue: asyncio.Queue = asyncio.Queue()
+    canvas_manager._session_event_queues.setdefault("kw-test-session", set()).add(queue)
+    canvas_manager.unsubscribe_session_events(session_id="kw-test-session", q=queue)
+    assert "kw-test-session" not in canvas_manager._session_event_queues
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_wallgarden_empty_200_clears_stale_cache():
+    hub = WallgardenHub(base_url="http://wallgarden.test:8007")
+    hub._state_cache = {"watched": {"vid1": True}}
+    hub._state_fetched_at = 0.0
+    respx.get("http://wallgarden.test:8007/sync/global").mock(
+        return_value=httpx.Response(200, content=b"null", headers={"content-type": "application/json"})
+    )
+    state = await hub.get_state(force=True)
+    assert state == {}
+    assert hub._state_cache == {}
+
+
+def test_css_theme_variables_and_selectors_retained():
+    css = (pathlib.Path(__file__).resolve().parent.parent / "app" / "static" / "index.css").read_text()
+    for token in (
+        "--bg-color:", "--glow:", "--panel-bg:", "--border-color:",
+        ".loading-indicator", ".streaming-indicator", ".text-gradient",
+        ".chat-history-panel", ".dragging-widget", ".drag-over-widget",
+    ):
+        assert token in css, f"Retained CSS contract missing: {token}"

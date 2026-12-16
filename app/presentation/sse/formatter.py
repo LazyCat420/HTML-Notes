@@ -1,7 +1,6 @@
 import json
 from typing import Any, AsyncGenerator, Dict, Optional
 from bs4 import BeautifulSoup
-from app.canvas_manager import commit_canvas
 
 
 def _find_upsert_target(soup: BeautifulSoup, widget_id: str, payload: dict):
@@ -101,6 +100,8 @@ class SSEFormatter:
             widget_id = payload.get("widget_id", "")
 
             if session_id:
+                from app.canvas_manager import commit_canvas
+
                 def _mutate_upsert(soup):
                     existing = _find_upsert_target(soup, widget_id, payload)
                     if existing:
@@ -121,6 +122,8 @@ class SSEFormatter:
         elif isinstance(payload, dict) and "canvas_html" in payload and payload.get("canvas_html"):
             canvas_html = payload["canvas_html"]
             if session_id:
+                from app.canvas_manager import commit_canvas
+
                 def _mutate_replace(soup):
                     soup.clear()
                     soup.append(BeautifulSoup(canvas_html, "html.parser"))

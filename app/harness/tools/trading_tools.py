@@ -41,6 +41,9 @@ class MarketScreenerArgs(BaseModel):
     limit: int = Field(default=12, ge=3, le=25)
 
 
+EmptyTradingArgs = EmptyToolArgs
+
+
 class SmartMoneyMacroArgs(BaseModel):
     ticker: Optional[str] = Field(default=None, description="Optional ticker to filter Congress trades and institutional signals.")
 

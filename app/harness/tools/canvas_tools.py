@@ -74,6 +74,9 @@ class CanvasReadArgs(BaseModel):
     selector: Optional[str] = Field(default=None, description="Optional CSS selector to inspect a single widget.")
 
 
+EmptyCanvasArgs = EmptyToolArgs
+
+
 async def _canvas_upsert_widget(args: CanvasUpsertWidgetArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
     rid, evt, wtype, cfg = await commit_widget_to_canvas(
         ctx.session_id,

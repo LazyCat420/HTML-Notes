@@ -149,6 +149,9 @@ def _build_feedback_patch(
 from app.services.hub.base import BaseHubClient, resolve_service_url
 
 
+_REQUEST_FAILED = object()
+
+
 class WallgardenHub(BaseHubClient):
     """Read/write hub connector for `youtube-wallgarden` (`:8007`)."""
 
@@ -178,8 +181,9 @@ class WallgardenHub(BaseHubClient):
         now = time.time()
         if not force and self._state_cache is not None and (now - self._state_fetched_at) < _STATE_CACHE_TTL_S:
             return self._state_cache
-        payload = await self._get_json("/sync/global", timeout=6.0, connect_timeout=2.5)
-        if isinstance(payload, dict):
+        raw_payload = await self._get_json("/sync/global", timeout=6.0, connect_timeout=2.5, default=_REQUEST_FAILED)
+        if raw_payload is not _REQUEST_FAILED:
+            payload = raw_payload if isinstance(raw_payload, dict) else {}
             fields = payload.get("fields") if isinstance(payload.get("fields"), dict) else payload
             self._state_cache = fields
             self._state_fetched_at = now

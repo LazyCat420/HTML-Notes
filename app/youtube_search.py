@@ -228,12 +228,13 @@ def parse_video_form(text: str) -> Optional[str]:
     return None
 
 
-def hit_is_short(search_hit) -> bool:
+def hit_is_short(h) -> bool:
     """Is this hit a Short? The `is_short` flag when something authoritative set
     it (the search parser, the channel Shorts feed), else the duration tell.
     Reading duration here too means a hit that arrived from a path which never
     computed the flag is still classified rather than silently passing as a
     video. Live streams are never Shorts."""
+    search_hit = h
     if _hit_get(search_hit, "is_short"):
         return True
     if _hit_get(search_hit, "is_live"):
@@ -577,8 +578,9 @@ def _token_overlap(query: str, title: str) -> float:
     return len(q & t) / len(q)
 
 
-def score_video(video: Video, intent: Intent, weights: Weights = Weights()) -> Video:
+def score_video(v: Video, intent: Intent, w: Weights = Weights()) -> Video:
     """Fill video.score and video.score_breakdown on the four axes in [0,1] each."""
+    video, weights = v, w
     score_breakdown: dict[str, float] = {}
 
     # 1. INTENT MATCH — title overlap, plus a small bonus for YouTube's own rank
@@ -644,8 +646,9 @@ def score_video(video: Video, intent: Intent, weights: Weights = Weights()) -> V
     return video
 
 
-def score_videos(videos: list[Video], intent: Intent, weights: Weights = Weights()) -> list[Video]:
+def score_videos(videos: list[Video], intent: Intent, w: Weights = Weights()) -> list[Video]:
     """Score and return sorted best-first."""
+    weights = w
     for video in videos:
         score_video(video, intent, weights)
     return sorted(videos, key=lambda item: item.score, reverse=True)

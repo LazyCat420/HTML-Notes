@@ -10,6 +10,9 @@ from app.harness.hydration import commit_widget_to_canvas
 from app.harness.registry import EmptyToolArgs, ToolRegistry, ToolSpec, tool_registry
 
 
+EmptyArgs = EmptyToolArgs
+
+
 class NotesCreateArgs(BaseModel):
     title: str = Field(..., description="Note title.")
     rendered_html: str = Field(..., description="Semantic HTML fragment (<article>, <p>, <ul>, <li>, <table>, etc.; no <script> or on*=).")

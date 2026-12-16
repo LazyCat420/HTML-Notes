@@ -3,6 +3,7 @@ import app.main as main
 sys.modules[__name__].__dict__.update(main.__dict__)
 from app.utils import _fetch_secret
 from app.config import execute_post_kwargs, scraper_headers
+from app.services.page_fetch import fetch_top_result_page_texts as fetch_top_result_page_texts
 
 async def _scrape(url: str, engine: str = "crawl4ai", timeout: float = 90.0) -> str:
     """Fetch a URL through scraper-service. Returns page content ('' on failure)."""
@@ -618,9 +619,6 @@ async def _fetch_news_page_text(result_item: dict, max_chars: int = 4000) -> str
         return "" if page.get("is_error") else (page.get("content") or "")
     except Exception:
         return ""
-
-
-from app.services.page_fetch import fetch_top_result_page_texts  # noqa: E402,F401
 
 
 @app.get("/search")

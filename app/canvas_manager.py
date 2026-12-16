@@ -384,8 +384,8 @@ def subscribe_session_events(session_id: str) -> "asyncio.Queue":
     return q
 
 
-def unsubscribe_session_events(session_id: str, subscriber_queue: "asyncio.Queue") -> None:
-    subs = _session_event_queues.get(session_id)
+def unsubscribe_session_events(session_id: str, q: "asyncio.Queue") -> None:
+    subscriber_queue, subs = q, _session_event_queues.get(session_id)
     if subs:
         subs.discard(subscriber_queue)
         if not subs:

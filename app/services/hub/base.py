@@ -58,8 +58,9 @@ class BaseHubClient:
         headers: Optional[Dict[str, str]] = None,
         timeout: float = 8.0,
         connect_timeout: float = 3.0,
-    ) -> Optional[Any]:
-        """Perform a fail-open GET request returning parsed JSON or None with uniform debug logs."""
+        default: Any = None,
+    ) -> Any:
+        """Perform a fail-open GET request returning parsed JSON or `default` with uniform debug logs."""
         try:
             async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=connect_timeout)) as client:
                 response = await client.get(f"{self.base_url}{path}", params=params, headers=headers)
@@ -68,4 +69,4 @@ class BaseHubClient:
                 logger.debug("[%s] GET %s -> HTTP %s", self.service_name, path, response.status_code)
         except Exception as exc:
             logger.debug("[%s] GET %s failed (%s): %s", self.service_name, path, type(exc).__name__, exc)
-        return None
+        return default
