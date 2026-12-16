@@ -7,12 +7,19 @@
 # Run this after every change to the doc-client card, then rebuild/deploy.
 set -euo pipefail
 SRC="${DOC_CLIENT_STATIC:-$(cd "$(dirname "$0")/../../doc-client/static" && pwd)}"
-DST="$(cd "$(dirname "$0")/.." && pwd)/app/static/walkman"
-mkdir -p "$DST/models"
-cp "$SRC/model-viewer.min.js" "$DST/"
-cp "$SRC/models/player-body-v3-lite.glb" "$SRC/models/studio.hdr" "$DST/models/"
-sed -e 's#src="/static/model-viewer.min.js"#src="/static/walkman/model-viewer.min.js"#' \
-    -e 's#src="/static/models/player-body-v3-lite.glb"#src="/static/walkman/models/player-body-v3-lite.glb"#' \
-    -e 's#environment-image="/static/models/studio.hdr"#environment-image="/static/walkman/models/studio.hdr"#' \
+STATIC="$(cd "$(dirname "$0")/.." && pwd)/app/static"
+DST="$STATIC/walkman"
+VENDOR="$STATIC/vendor"
+mkdir -p "$DST/models" "$VENDOR"
+cp "$SRC/model-viewer.min.js" "$VENDOR/"
+cp "$SRC/models/studio.hdr" "$VENDOR/"
+cp "$SRC/models/player-body-v3-lite.glb" "$DST/models/"
+if [ -f "$SRC/models/walkman-poster.webp" ]; then
+  cp "$SRC/models/walkman-poster.webp" "$DST/poster.webp"
+fi
+sed -e 's#/static/model-viewer.min.js#/static/vendor/model-viewer.min.js#g' \
+    -e 's#/static/models/player-body-v3-lite.glb#/static/walkman/models/player-body-v3-lite.glb#g' \
+    -e 's#/static/models/studio.hdr#/static/vendor/studio.hdr#g' \
+    -e 's#/static/models/walkman-poster.webp#/static/walkman/poster.webp#g' \
     "$SRC/walkman-player.html" > "$DST/player.html"
 echo "synced walkman card → $DST/player.html"

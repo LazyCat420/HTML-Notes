@@ -1,0 +1,40 @@
+from fastapi.testclient import TestClient
+
+from app.main import app
+
+
+client = TestClient(app)
+
+
+def test_shared_vendor_and_poster_static_assets_serve_with_cache_control():
+    for path in (
+        "/static/vendor/model-viewer.min.js",
+        "/static/vendor/studio.hdr",
+        "/static/walkman/poster.webp",
+        "/static/crt/poster.webp",
+    ):
+        res = client.get(path)
+        assert res.status_code == 200, f"expected 200 for {path}, got {res.status_code}"
+        cc = res.headers.get("cache-control", "")
+        assert "public" in cc and "max-age=86400" in cc, f"unexpected Cache-Control for {path}: {cc!r}"
+
+
+def test_static_js_is_gzip_compressed_when_accepted():
+    res = client.get("/static/vendor/model-viewer.min.js", headers={"Accept-Encoding": "gzip"})
+    assert res.status_code == 200
+    assert res.headers.get("content-encoding") == "gzip"
+    assert "accept-encoding" in res.headers.get("vary", "").lower()
+    assert len(res.content) > 500_000
+
+
+def test_webp_posters_skip_gzip_overhead():
+    res = client.get("/static/walkman/poster.webp", headers={"Accept-Encoding": "gzip"})
+    assert res.status_code == 200
+    assert res.headers.get("content-encoding") is None
+
+
+def test_sse_accept_header_bypasses_gzip():
+    # Any request carrying Accept: text/event-stream must bypass _SafeGZipMiddleware
+    res = client.get("/static/index.js", headers={"Accept-Encoding": "gzip", "Accept": "text/event-stream"})
+    assert res.status_code == 200
+    assert res.headers.get("content-encoding") is None

@@ -240,12 +240,19 @@ class Rail3DManager {
         this.lastTs = 0;
         this.webglFailed = false;
         this.resizeObserver = null;
+        this._pauseTokens = new Set();
+        this._rectsDirty = true;
+        this._cachedRailRect = null;
+        this._cachedClipRect = null;
+        this._cachedListEl = null;
+        this._sizeVec = new THREE.Vector2();
         this.reducedMotion = window.matchMedia
             ? window.matchMedia('(prefers-reduced-motion: reduce)')
             : null;
         this._boundTick = (ts) => this._tick(ts);
         this._boundTheme = () => this._syncTheme();
         this._boundVis = () => this._syncRunning();
+        this._boundInvalidateRects = () => { this._rectsDirty = true; };
     }
 
     _ensureRenderer(rail) {
@@ -282,13 +289,18 @@ class Rail3DManager {
                 });
                 window.addEventListener('hn:theme', this._boundTheme);
                 document.addEventListener('visibilitychange', this._boundVis);
+                window.addEventListener('resize', this._boundInvalidateRects, { passive: true });
             } catch {
                 this._fallbackTo2D();
                 return false;
             }
         }
         if (!this.resizeObserver && typeof ResizeObserver !== 'undefined') {
-            this.resizeObserver = new ResizeObserver(() => this._renderFrame(0));
+            this.resizeObserver = new ResizeObserver(() => {
+                this._rectsDirty = true;
+                this._renderFrame(0);
+                this._syncRunning();
+            });
             this.resizeObserver.observe(rail);
         }
         return true;
@@ -344,15 +356,32 @@ class Rail3DManager {
             this.items.push(item);
         });
 
+        const listEl = rail.querySelector('.rail-list');
+        if (this._cachedListEl && this._cachedListEl !== listEl) {
+            this._cachedListEl.removeEventListener('scroll', this._boundInvalidateRects);
+        }
+        this._cachedListEl = listEl;
+        if (listEl) {
+            listEl.addEventListener('scroll', this._boundInvalidateRects, { passive: true });
+        }
+        this._rectsDirty = true;
+
         this._renderFrame(0);
+        this._syncRunning();
+    }
+
+    setPaused(paused, token = 'default') {
+        if (paused) this._pauseTokens.add(token);
+        else this._pauseTokens.delete(token);
         this._syncRunning();
     }
 
     _syncRunning() {
         const reduce = !!(this.reducedMotion && this.reducedMotion.matches);
-        if (document.hidden || reduce || !this.items.length || this.webglFailed) {
+        const collapsed = !!(this._cachedRailRect && (this._cachedRailRect.width < 4 || this._cachedRailRect.height < 4));
+        if (document.hidden || reduce || !this.items.length || this.webglFailed || this._pauseTokens.size > 0 || collapsed) {
             this._stopLoop();
-            if (reduce && this.items.length && !this.webglFailed) this._renderFrame(0);
+            if (reduce && this.items.length && !this.webglFailed && this._pauseTokens.size === 0 && !collapsed) this._renderFrame(0);
             return;
         }
         if (!this.rafId) {
@@ -388,37 +417,71 @@ class Rail3DManager {
             this._renderFrame(hovered ? dt : this._idleAcc);
             this._idleAcc = 0;
         }
-        if (!document.hidden && this.items.length && !this.webglFailed) {
+        if (!document.hidden && this.items.length && !this.webglFailed && this._pauseTokens.size === 0) {
             this.rafId = requestAnimationFrame(this._boundTick);
         }
     }
 
+    _measureRects() {
+        const railRect = this.rail.getBoundingClientRect();
+        this._cachedRailRect = railRect;
+        const listEl = this._cachedListEl && this._cachedListEl.isConnected
+            ? this._cachedListEl
+            : this.rail.querySelector('.rail-list');
+        this._cachedListEl = listEl;
+        const clipRect = listEl ? listEl.getBoundingClientRect() : railRect;
+        this._cachedClipRect = clipRect;
+        for (const it of this.items) {
+            if (!it.slot.isConnected) {
+                it.box = null;
+                continue;
+            }
+            const r = it.slot.getBoundingClientRect();
+            if (r.width < 4 || r.height < 4 || r.bottom < clipRect.top || r.top > clipRect.bottom) {
+                it.box = null;
+                continue;
+            }
+            const clipTop = Math.max(r.top, clipRect.top);
+            const clipBot = Math.min(r.bottom, clipRect.bottom);
+            const scH = Math.max(0, Math.round(clipBot - clipTop));
+            if (scH < 2) {
+                it.box = null;
+                continue;
+            }
+            it.box = {
+                left: Math.round(r.left - railRect.left),
+                bottom: Math.round(railRect.bottom - r.bottom),
+                w: Math.round(r.width),
+                h: Math.round(r.height),
+                scBot: Math.round(railRect.bottom - clipBot),
+                scH,
+            };
+        }
+        this._rectsDirty = false;
+    }
+
     _renderFrame(dt) {
         if (!this.renderer || !this.rail || !this.items.length || this.webglFailed) return;
-        const railRect = this.rail.getBoundingClientRect();
+        if (this._rectsDirty || !this._cachedRailRect) this._measureRects();
+        const railRect = this._cachedRailRect;
         const rw = Math.floor(railRect.width);
         const rh = Math.floor(railRect.height);
         if (rw < 4 || rh < 4) return;
 
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
         if (this.renderer.getPixelRatio() !== dpr) this.renderer.setPixelRatio(dpr);
-        const sz = this.renderer.getSize(new THREE.Vector2());
+        const sz = this.renderer.getSize(this._sizeVec);
         if (Math.round(sz.x) !== rw || Math.round(sz.y) !== rh) {
             this.renderer.setSize(rw, rh, false);
         }
-
-        const listEl = this.rail.querySelector('.rail-list');
-        const clipRect = listEl ? listEl.getBoundingClientRect() : railRect;
 
         this.renderer.setScissorTest(false);
         this.renderer.clear();
         this.renderer.setScissorTest(true);
 
         for (const it of this.items) {
-            if (!it.slot.isConnected) continue;
-            const r = it.slot.getBoundingClientRect();
-            if (r.width < 4 || r.height < 4) continue;
-            if (r.bottom < clipRect.top || r.top > clipRect.bottom) continue;
+            const b = it.box;
+            if (!b || !it.slot.isConnected) continue;
 
             if (dt > 0) {
                 const spinSpeed = it.hovered ? 2.25 : 0.55;
@@ -427,18 +490,8 @@ class Rail3DManager {
                 it.group.rotation.x += (targetX - it.group.rotation.x) * Math.min(1, dt * 8);
             }
 
-            const left = Math.round(r.left - railRect.left);
-            const bottom = Math.round(railRect.bottom - r.bottom);
-            const w = Math.round(r.width);
-            const h = Math.round(r.height);
-            const clipTop = Math.max(r.top, clipRect.top);
-            const clipBot = Math.min(r.bottom, clipRect.bottom);
-            const scH = Math.max(0, Math.round(clipBot - clipTop));
-            const scBot = Math.round(railRect.bottom - clipBot);
-            if (scH < 2) continue;
-
-            this.renderer.setViewport(left, bottom, w, h);
-            this.renderer.setScissor(left, scBot, w, scH);
+            this.renderer.setViewport(b.left, b.bottom, b.w, b.h);
+            this.renderer.setScissor(b.left, b.scBot, b.w, b.scH);
             this.renderer.render(it.scene, this.camera);
         }
         this.renderer.setScissorTest(false);
@@ -451,6 +504,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     window.HN.Rail3D = {
         sync: (rail) => manager.sync(rail),
         stop: () => manager.stop(),
+        setPaused: (paused, token) => manager.setPaused(paused, token),
         resolveRepoShape,
         REPO_SHAPES,
     };

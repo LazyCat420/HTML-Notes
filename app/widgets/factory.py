@@ -1358,7 +1358,7 @@ def render_youtube_player(widget_id: str, config: dict) -> str:
              only the aspect-locked box, the hover close chip and the hover
              title chip. No rounded/backdrop/border — the 3D cabinet is the
              surface. -->
-        <iframe x-ref="crt" :src="'/static/crt/player.html?v=1'" class="w-full h-full border-none block" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen title="YouTube on a CRT"></iframe>
+        <iframe x-ref="crt" :src="'/static/crt/player.html?v=2'" class="w-full h-full border-none block" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen title="YouTube on a CRT"></iframe>
 
         <div class="absolute top-2 left-2 z-20 max-w-[55%] truncate bg-black/60 text-emerald-300 font-mono text-[11px] px-2 py-0.5 rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none" x-text="title"></div>
         <div class="absolute top-2 right-9 z-20 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">

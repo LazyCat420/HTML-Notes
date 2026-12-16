@@ -4,7 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Walkman player — embeddable card</title>
-<script type="module" src="/static/walkman/model-viewer.min.js"></script>
 <style>
   /* Dark form controls only when the card is opened on its own. In an iframe
      the root must stay light-scheme: Chrome paints the document's base
@@ -39,13 +38,17 @@
     position:fixed; bottom:12px; left:0; right:0; text-align:center;
     font:11px/1 ui-monospace,monospace; letter-spacing:.06em; color:#5d6a74}
   model-viewer{width:100%; height:100%; display:block; --poster-color:transparent;
-    cursor:nwse-resize;}
+    cursor:nwse-resize; position:relative; z-index:1;}
+  .card-poster{position:absolute; inset:0; width:100%; height:100%;
+    object-fit:contain; pointer-events:none; z-index:0; display:block}
+  .card-poster.hidden{display:none}
   /* model-viewer fades hotspots to 25% by default — the LCD must stay fully lit */
   .hs-screen{width:186px; height:50px; pointer-events:auto; cursor:pointer;
     --min-hotspot-opacity:1;
     border-radius:3px; overflow:hidden; background:#0a1009;
     box-shadow:inset 0 0 8px rgba(255,179,71,.07)}
-  .hs-screen canvas{width:100%; height:100%; display:block}
+  .hs-screen canvas{width:100%; height:100%; display:block;
+    image-rendering:pixelated; filter:drop-shadow(0 0 2px rgba(255,190,90,.42))}
   /* hotspots are position:static by default, which parked the glow behind the
      WebGL canvas — anchor it to the key and keep it lit while selected */
   .hs-key{position:relative; width:38px; height:16px; border-radius:4px; cursor:pointer;
@@ -118,10 +121,11 @@
 <body>
 <div id="card">
   <div id="stage">
-  <model-viewer id="mv" src="/static/walkman/models/player-body-v3-lite.glb"
+  <img id="poster" class="card-poster" src="/static/walkman/poster.webp" alt="" aria-hidden="true">
+  <model-viewer id="mv" data-src="/static/walkman/models/player-body-v3-lite.glb"
     camera-orbit="0deg 90deg 0.4275m" min-camera-orbit="auto 78deg 0.2m" max-camera-orbit="auto 102deg 2m"
-    field-of-view="20deg" environment-image="/static/walkman/models/studio.hdr"
-    tone-mapping="aces" exposure="1" shadow-intensity="1" shadow-softness="1"
+    field-of-view="20deg" environment-image="/static/vendor/studio.hdr"
+    tone-mapping="aces" exposure="1" shadow-intensity="0"
     interaction-prompt="none" disable-tap disable-pan disable-rotate alt="3D cassette music player">
     <div class="hs-screen" slot="hotspot-screen" data-position="0 0.0275 0.0155">
       <canvas id="scr" width="740" height="198"></canvas>
@@ -189,8 +193,9 @@
 const $ = id => document.getElementById(id);
 const mv = $('mv');
 const CW = 6, CH = 7;
-const GLASS_W = 0.232, GLASS_H = 0.062, BACKING = 4;
-const MARGIN = 10;   // backing px of padding inside the glass
+const GLASS_W = 0.232, GLASS_H = 0.062;
+const BACKING = Math.min(Math.max(Math.ceil(window.devicePixelRatio || 1), 1), 2);
+const MARGIN = 6;   // backing px of padding inside the glass
 const BG = [10, 16, 9], INK = [255, 210, 118];
 
 // 3D Volume Fader track endpoints in glTF metres (matches build_body.py)
@@ -247,6 +252,8 @@ const FONT = {
   '*':'00000/00000/01110/01110/01110/00000/00000',
   'o':'00000/01110/01010/01010/01110/00000/00000'
 };
+const FONT_ROWS = Object.fromEntries(Object.entries(FONT).map(([k, v]) => [k, v.split('/')]));
+const SCRAMBLE_POOL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#%&*+'.split('').map(c => FONT_ROWS[c] || FONT_ROWS['-']);
 const DEFAULTS = {
   title: 'Buckethead — Soothsayer',
   artist: 'Buckethead',
@@ -276,33 +283,33 @@ let last = performance.now(), queueOpen = false;
 
 function glyphs(str){
   const out = [];
-  for (const ch of str) out.push(FONT[ch] || FONT[ch.toUpperCase()] || FONT['-']);
+  for (const ch of str) out.push(FONT_ROWS[ch] || FONT_ROWS[ch.toUpperCase()] || FONT_ROWS['-']);
   return out;
 }
 function textWidth(str, s = 1){ return str.length * CW * s - s; }
-function drawText(ctx, str, x, y, color, s = 1, glow = false){
+function drawText(ctx, str, x, y, color, s = 1){
   ctx.fillStyle = color;
-  if (glow){ ctx.shadowColor = 'rgba(255,190,90,.55)'; ctx.shadowBlur = 3; }
   const list = glyphs(str);
   for (let i = 0; i < list.length; i++){
-    const rows = list[i].split('/');
+    const rows = list[i];
     for (let r = 0; r < CH; r++)
       for (let c = 0; c < 5; c++)
         if (rows[r][c] === '1') ctx.fillRect(x + i * CW * s + c * s, y + r * s, s, s);
   }
-  ctx.shadowBlur = 0;
 }
 function fitScale(W, H, strings){
   const n = Math.max(1, ...strings.map(t => t.length));
   const byWidth = Math.floor((W - 2 * MARGIN) / (CW * n));
   const byHeight = Math.floor((H - 2 * MARGIN) / 33);
-  return Math.max(2, Math.min(8, byWidth, byHeight));
+  return Math.max(1, Math.min(6, byWidth, byHeight));
 }
 
 /* ---- title change: the LCD dissolves into the new title ---- */
 const SCRAMBLE_MS = 620;
 let scramble = null;   // { from, to, t0 }
 let lastLabel = null;
+let lastDrawKey = '';
+let cachedWashH = 0, cachedWash = null;
 
 function scrambleHash(i, r, c, frame){
   let h = (i * 73856093) ^ (r * 19349663) ^ (c * 83492791) ^ (frame * 2654435761);
@@ -315,15 +322,12 @@ function drawScramble(ctx, from, to, x, y, color, s, p, frame){
   const n = Math.max(from.length, to.length);
   const a = glyphs(from.padEnd(n, ' '));
   const b = glyphs(to.padEnd(n, ' '));
-  const pool = glyphs('ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#%&*+');
   ctx.fillStyle = color;
-  ctx.shadowColor = 'rgba(255,190,90,.55)';
-  ctx.shadowBlur = 3;
   for (let i = 0; i < n; i++){
     const local = Math.min(1, Math.max(0, (p - (i / Math.max(1, n)) * 0.5) / 0.5));
     const mid = 1 - Math.abs(2 * local - 1);
-    const rowsA = a[i].split('/'), rowsB = b[i].split('/');
-    const rowsN = pool[Math.floor(scrambleHash(i, 0, 0, frame) * pool.length)].split('/');
+    const rowsA = a[i], rowsB = b[i];
+    const rowsN = SCRAMBLE_POOL[Math.floor(scrambleHash(i, 0, 0, frame) * SCRAMBLE_POOL.length)];
     for (let r = 0; r < CH; r++){
       for (let c = 0; c < 5; c++){
         const h = scrambleHash(i, r, c, frame);
@@ -338,21 +342,12 @@ function drawScramble(ctx, from, to, x, y, color, s, p, frame){
       }
     }
   }
-  ctx.shadowBlur = 0;
 }
 
-function drawScreen(){
+function drawScreen(force = false){
   const scr = $('scr');
   const W = scr.width, H = scr.height;
   if (!W || !H) return;
-  const ctx = scr.getContext('2d');
-  ctx.fillStyle = `rgb(${BG})`;
-  ctx.fillRect(0, 0, W, H);
-  const wash = ctx.createLinearGradient(0, 0, 0, H);
-  wash.addColorStop(0, 'rgba(255,190,90,.09)');
-  wash.addColorStop(1, 'rgba(255,190,90,.02)');
-  ctx.fillStyle = wash;
-  ctx.fillRect(0, 0, W, H);
 
   const f = v => `${Math.floor(v / 60)}:${String(Math.floor(v % 60)).padStart(2, '0')}`;
   const time = `${f(state.position)} / ${f(state.duration)}`;
@@ -360,14 +355,39 @@ function drawScreen(){
   const st = state.playing ? 'PLAY' : 'PAUSE';
   let label = state.title.toUpperCase();
 
-  if (lastLabel !== null && label !== lastLabel) scramble = { from: lastLabel, to: label, t0: performance.now() };
+  if (lastLabel !== null && label !== lastLabel) {
+    scramble = { from: lastLabel, to: label, t0: performance.now() };
+    ensureTick();
+  }
   lastLabel = label;
 
   let p = 1;
+  let scrambleFrame = -1;
   if (scramble){
-    p = Math.min(1, (performance.now() - scramble.t0) / SCRAMBLE_MS);
-    if (p >= 1) scramble = null;
+    const now = performance.now();
+    p = Math.min(1, (now - scramble.t0) / SCRAMBLE_MS);
+    scrambleFrame = Math.floor(now / 55);
+    if (p >= 1) { scramble = null; scrambleFrame = -1; }
   }
+
+  const cells = 43;
+  const filled = Math.round(Math.min(1, state.position / Math.max(1, state.duration)) * cells);
+  const bottomRight = state.muted ? 'MUTE' : `VOL ${effVol}%`;
+  const drawKey = `${W}|${H}|${label}|${time}|${st}|${filled}|${bottomRight}|${scrambleFrame}`;
+  if (!force && drawKey === lastDrawKey) return;
+  lastDrawKey = drawKey;
+
+  const ctx = scr.getContext('2d');
+  ctx.fillStyle = `rgb(${BG})`;
+  ctx.fillRect(0, 0, W, H);
+  if (cachedWashH !== H || !cachedWash){
+    cachedWashH = H;
+    cachedWash = ctx.createLinearGradient(0, 0, 0, H);
+    cachedWash.addColorStop(0, 'rgba(255,190,90,.09)');
+    cachedWash.addColorStop(1, 'rgba(255,190,90,.02)');
+  }
+  ctx.fillStyle = cachedWash;
+  ctx.fillRect(0, 0, W, H);
 
   const s = fitScale(W, H, [label, time, st, scramble ? scramble.from : label]);
   if (textWidth(label, s) > W - 2 * MARGIN){
@@ -380,22 +400,19 @@ function drawScreen(){
   const top = Math.floor((H - 33 * s) / 2);
 
   if (scramble){
-    drawScramble(ctx, scramble.from, scramble.to, MARGIN, top, ink, s, p, Math.floor(performance.now() / 55));
+    drawScramble(ctx, scramble.from, scramble.to, MARGIN, top, ink, s, p, scrambleFrame);
   } else {
-    drawText(ctx, label, MARGIN, top, ink, s, true);
+    drawText(ctx, label, MARGIN, top, ink, s);
   }
-  drawText(ctx, time, MARGIN, top + 10 * s, ink, s, true);
-  drawText(ctx, st, W - MARGIN - textWidth(st, s), top + 10 * s, ink, s, true);
+  drawText(ctx, time, MARGIN, top + 10 * s, ink, s);
+  drawText(ctx, st, W - MARGIN - textWidth(st, s), top + 10 * s, ink, s);
 
-  const cells = 43;
   const pitch = Math.floor((W - 2 * MARGIN) / cells);
   const cw = Math.max(1, pitch - Math.max(1, Math.round(pitch * 0.25)));
-  const filled = Math.round(Math.min(1, state.position / Math.max(1, state.duration)) * cells);
   for (let i = 0; i < cells; i++){
     ctx.fillStyle = i < filled ? ink : 'rgba(255,210,118,.20)';
     ctx.fillRect(MARGIN + i * pitch, top + 20 * s, cw, 3 * s);
   }
-  const bottomRight = state.muted ? 'MUTE' : `VOL ${effVol}%`;
   drawText(ctx, 'SIDE A', MARGIN, top + 26 * s, 'rgba(255,210,118,.85)', s);
   drawText(ctx, bottomRight, W - MARGIN - textWidth(bottomRight, s), top + 26 * s, 'rgba(255,210,118,.85)', s);
 }
@@ -430,59 +447,99 @@ function syncVolume3D(){
 }
 
 /* hotspots keep a fixed CSS size; the glass is 0.232 x 0.062 m of a 0.216 m key span,
-   so the overlay is sized from the projected keys and supersampled 4x */
+   so the overlay is sized from the projected keys and supersampled up to 2x.
+   All DOM reads are batched before any style writes to avoid layout thrashing. */
 const KEY_SPAN = 0.216;
+const DOM = {
+  stage: $('stage'),
+  hsScreen: document.querySelector('.hs-screen'),
+  scr: $('scr'),
+  keys: [...document.querySelectorAll('.hs-key')],
+  aux: [...document.querySelectorAll('.hs-aux')],
+  lamps: [...document.querySelectorAll('.lamp')],
+  anchors: Array.from({ length: 5 }, (_, i) => [
+    document.querySelector(`[slot="hotspot-a${i}t"]`),
+    document.querySelector(`[slot="hotspot-a${i}b"]`),
+  ]),
+  v0: document.querySelector('[slot="hotspot-v0"]'),
+  v1: document.querySelector('[slot="hotspot-v1"]'),
+  vt: document.querySelector('[slot="hotspot-vt"]'),
+  vb: document.querySelector('[slot="hotspot-vb"]'),
+  volTrack: $('volTrack'),
+};
+
+function setBoxStyle(el, l, t, w, h, br){
+  const ls = l + 'px', ts = t + 'px', ws = w + 'px', hs = h + 'px';
+  if (el.style.left !== ls) el.style.left = ls;
+  if (el.style.top !== ts) el.style.top = ts;
+  if (el.style.width !== ws) el.style.width = ws;
+  if (el.style.height !== hs) el.style.height = hs;
+  if (br !== undefined){
+    const brs = br + 'px';
+    if (el.style.borderRadius !== brs) el.style.borderRadius = brs;
+  }
+}
+
 function syncScreen(){
-  const el = document.querySelector('.hs-screen');
-  const scr = $('scr');
-  const ks = [...document.querySelectorAll('.hs-key')];
-  if (!el || !scr || ks.length < 2) return;
-  const cx = ks.map(k => { const r = k.getBoundingClientRect(); return r.left + r.width / 2; });
+  const { hsScreen: el, scr, keys: ks, aux, lamps: lampEls, anchors, v0, v1, vt, vb, volTrack: trackEl, stage } = DOM;
+  if (!el || !scr || ks.length < 2 || !stage) return;
+
+  // Pass 1: READ all layout rects before any DOM mutation.
+  const card = stage.getBoundingClientRect();
+  const keyRects = ks.map(k => k.getBoundingClientRect());
+  const cx = keyRects.map(r => r.left + r.width / 2);
   const span = Math.max(...cx) - Math.min(...cx);
   if (span <= 0) return;
   const pxPerM = span / KEY_SPAN;
-  // All 5 bottom transport keys are now uniform at 0.048 x 0.019 m
-  ks.forEach((k) => {
-    const kh = Math.max(8, Math.round(0.019 * pxPerM));
-    const kw = Math.max(12, Math.round(0.048 * pxPerM));
-    if (k.style.width !== kw + 'px'){
-      k.style.width = kw + 'px';
-      k.style.height = kh + 'px';
-      k.style.setProperty('--key-h', kh + 'px');
+
+  const anchorRects = anchors.map(([a, b]) => (a && b ? [a.getBoundingClientRect(), b.getBoundingClientRect()] : null));
+  const auxRects = aux.map(x => x.getBoundingClientRect());
+  const r0 = v0 ? v0.getBoundingClientRect() : null;
+  const r1 = v1 ? v1.getBoundingClientRect() : null;
+  const rt = vt ? vt.getBoundingClientRect() : null;
+  const rb = vb ? vb.getBoundingClientRect() : null;
+
+  // Pass 2: WRITE only changed styles.
+  // All 5 bottom transport keys are uniform at 0.048 x 0.019 m
+  const kh = Math.max(8, Math.round(0.019 * pxPerM));
+  const kw = Math.max(12, Math.round(0.048 * pxPerM));
+  const kwPx = kw + 'px', khPx = kh + 'px';
+  for (let i = 0; i < ks.length; i++){
+    const k = ks[i];
+    if (k.style.width !== kwPx || k.style.height !== khPx){
+      k.style.width = kwPx;
+      k.style.height = khPx;
+      k.style.setProperty('--key-h', khPx);
     }
-  });
+  }
   // Secondary utility caps are 0.021 x 0.0125 m
-  document.querySelectorAll('.hs-aux').forEach(a => {
-    const aw = Math.max(14, Math.round(0.021 * pxPerM));
-    const ah = Math.max(11, Math.round(0.0125 * pxPerM));
-    if (a.style.width !== aw + 'px'){
-      a.style.width = aw + 'px';
-      a.style.height = ah + 'px';
+  const aw = Math.max(14, Math.round(0.021 * pxPerM));
+  const ah = Math.max(11, Math.round(0.0125 * pxPerM));
+  const awPx = aw + 'px', ahPx = ah + 'px';
+  for (let i = 0; i < aux.length; i++){
+    const a = aux[i];
+    if (a.style.width !== awPx || a.style.height !== ahPx){
+      a.style.width = awPx;
+      a.style.height = ahPx;
     }
-  });
-  const card = document.getElementById('stage').getBoundingClientRect();
-  const lamps = [...document.querySelectorAll('.lamp')];
-  lamps.forEach((lamp, i) => {
+  }
+
+  for (let i = 0; i < lampEls.length; i++){
+    const lamp = lampEls[i];
     let l, t, w, h;
     if (i < 5){
-      const a = document.querySelector(`[slot="hotspot-a${i}t"]`);
-      const b = document.querySelector(`[slot="hotspot-a${i}b"]`);
-      if (!a || !b) return;
-      const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+      const pair = anchorRects[i];
+      if (!pair) continue;
+      const [ra, rbA] = pair;
       l = Math.round(ra.left - card.left); t = Math.round(ra.top - card.top);
-      w = Math.round(rb.left - ra.left); h = Math.round(rb.top - ra.top);
+      w = Math.round(rbA.left - ra.left); h = Math.round(rbA.top - ra.top);
     } else if (i < 11){
-      const x = document.querySelector(`[slot="hotspot-x${i - 5}"]`);
-      if (!x) return;
-      const r = x.getBoundingClientRect();
+      const r = auxRects[i - 5];
+      if (!r) continue;
       l = Math.round(r.left - card.left); t = Math.round(r.top - card.top);
       w = Math.round(r.width); h = Math.round(r.height);
     } else {
-      // Lamp 11: under-knob halo for the 3D silver volume fader
-      const v0 = document.querySelector('[slot="hotspot-v0"]');
-      const v1 = document.querySelector('[slot="hotspot-v1"]');
-      if (!v0 || !v1) return;
-      const r0 = v0.getBoundingClientRect(), r1 = v1.getBoundingClientRect();
+      if (!r0 || !r1) continue;
       const eff = state.muted ? 0 : Math.max(0, Math.min(1, state.volume ?? 0.78));
       const knobCx = r0.left + eff * (r1.left - r0.left);
       const knobCy = r0.top + eff * (r1.top - r0.top);
@@ -491,55 +548,59 @@ function syncScreen(){
       l = Math.round(knobCx - card.left - w / 2);
       t = Math.round(knobCy - card.top - h / 2);
     }
-    if (w <= 0 || h <= 0) return;
-    lamp.style.left = l + 'px';
-    lamp.style.top = t + 'px';
-    lamp.style.width = w + 'px';
-    lamp.style.height = h + 'px';
-    lamp.style.borderRadius = Math.max(2, Math.round(h * 0.18)) + 'px';
-  });
+    if (w <= 0 || h <= 0) continue;
+    setBoxStyle(lamp, l, t, w, h, Math.max(2, Math.round(h * 0.18)));
+  }
 
-  // Position the interactive volume drag rail over the projected 3D plate
-  const v0 = document.querySelector('[slot="hotspot-v0"]');
-  const v1 = document.querySelector('[slot="hotspot-v1"]');
-  const vt = document.querySelector('[slot="hotspot-vt"]');
-  const vb = document.querySelector('[slot="hotspot-vb"]');
-  const trackEl = $('volTrack');
-  if (v0 && v1 && vt && vb && trackEl){
-    const r0 = v0.getBoundingClientRect(), r1 = v1.getBoundingClientRect();
-    const rt = vt.getBoundingClientRect(), rb = vb.getBoundingClientRect();
+  if (r0 && r1 && rt && rb && trackEl){
     const padX = Math.round(0.009 * pxPerM);
     const left = Math.round(Math.min(r0.left, r1.left) - card.left - padX);
     const right = Math.round(Math.max(r0.left, r1.left) - card.left + padX);
     const top = Math.round(Math.min(rt.top, rb.top) - card.top - 2);
     const bottom = Math.round(Math.max(rt.top, rb.top) - card.top + 2);
-    trackEl.style.left = left + 'px';
-    trackEl.style.top = top + 'px';
-    trackEl.style.width = Math.max(24, right - left) + 'px';
-    trackEl.style.height = Math.max(12, bottom - top) + 'px';
+    setBoxStyle(trackEl, left, top, Math.max(24, right - left), Math.max(12, bottom - top));
   }
 
   const w = Math.max(40, Math.round(GLASS_W * pxPerM));
   const h = Math.max(20, Math.round(GLASS_H * pxPerM));
-  if (el.style.width !== w + 'px'){
-    el.style.width = w + 'px';
-    el.style.height = h + 'px';
+  const wPx = w + 'px', hPx = h + 'px';
+  if (el.style.width !== wPx || el.style.height !== hPx){
+    el.style.width = wPx;
+    el.style.height = hPx;
   }
   const bw = w * BACKING, bh = h * BACKING;
   if (scr.width !== bw || scr.height !== bh){
     scr.width = bw;
     scr.height = bh;
-    drawScreen();
+    drawScreen(true);
   }
 }
-mv.addEventListener('camera-change', syncScreen);
+
+let syncRaf = 0;
+function scheduleSyncScreen(){
+  if (syncRaf) return;
+  syncRaf = requestAnimationFrame(() => {
+    syncRaf = 0;
+    syncScreen();
+  });
+}
+mv.addEventListener('camera-change', scheduleSyncScreen);
 mv.addEventListener('load', () => {
   cachedKnob = null; cachedScene = null;
   syncVolume3D();
-  setTimeout(() => { syncVolume3D(); syncScreen(); }, 60);
+  syncScreen();
+  requestAnimationFrame(() => {
+    const poster = $('poster');
+    if (poster) poster.classList.add('hidden');
+    syncScreen();
+    drawScreen(true);
+  });
+  setTimeout(() => { syncVolume3D(); syncScreen(); }, 80);
 });
-addEventListener('resize', syncScreen);
-setTimeout(syncScreen, 400);
+addEventListener('resize', scheduleSyncScreen);
+if (typeof ResizeObserver !== 'undefined' && DOM.stage) {
+  new ResizeObserver(scheduleSyncScreen).observe(DOM.stage);
+}
 
 /* ---- audio ---- */
 let ac = null;
@@ -765,6 +826,7 @@ function press(i){
   if (action === 'play'){
     state.playing = !state.playing;
     lampOn(1, state.playing ? Infinity : FLASH_MS);
+    if (state.playing) ensureTick();
   } else if (action === 'stop'){
     state.playing = false;
     state.position = 0;
@@ -921,7 +983,10 @@ window.walkmanPlayer = {
       syncScreen();
     }
     if (t.library || t.endless !== undefined) renderQueue();
-    if (state.playing !== wasPlaying) lampOn(state.playing ? 1 : -1, Infinity);
+    if (state.playing !== wasPlaying) {
+      lampOn(state.playing ? 1 : -1, Infinity);
+      if (state.playing) ensureTick();
+    }
     drawScreen();
     if (queueOpen) renderQueue();
   },
@@ -946,9 +1011,24 @@ addEventListener('message', e => {
   if (d.openQueue !== undefined) toggleQueue(!!d.openQueue);
 });
 
-/* ---- clock ---- */
+/* ---- clock (demand-driven: 0 rAF/sec when DRIVEN and idle) ---- */
+let tickRaf = 0;
+function needsTick(){
+  if (document.hidden) return false;
+  return !!(scramble || (!DRIVEN && state.playing));
+}
+function stopTick(){
+  if (tickRaf){ cancelAnimationFrame(tickRaf); tickRaf = 0; }
+}
+function ensureTick(){
+  if (tickRaf || !needsTick()) return;
+  last = performance.now();
+  tickRaf = requestAnimationFrame(tick);
+}
 function tick(now){
-  const dt = (now - last) / 1000; last = now;
+  tickRaf = 0;
+  const dt = Math.min(0.25, Math.max(0, (now - last) / 1000));
+  last = now;
   if (state.playing && !DRIVEN){
     state.position += dt;
     if (state.position >= state.duration){
@@ -959,8 +1039,45 @@ function tick(now){
     }
   }
   drawScreen();
-  syncScreen();
-  requestAnimationFrame(tick);
+  if (needsTick()) tickRaf = requestAnimationFrame(tick);
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) stopTick();
+  else { drawScreen(); ensureTick(); }
+});
+
+/* ---- coordinated 3D boot (poster paints immediately; model-viewer boots in turn) ---- */
+function boot3d(){
+  const start = (done) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(guard);
+      if (done) done();
+    };
+    const guard = setTimeout(finish, 8000);
+    mv.addEventListener('load', finish, { once: true });
+    mv.addEventListener('error', finish, { once: true });
+    import('/static/vendor/model-viewer.min.js')
+      .then(() => {
+        if (mv.dataset && mv.dataset.src && !mv.getAttribute('src')) {
+          mv.setAttribute('src', mv.dataset.src);
+        }
+      })
+      .catch(finish);
+  };
+  let q = null;
+  try {
+    if (window.self !== window.top && window.parent && window.parent.HN) {
+      q = window.parent.HN.media3dQueue || null;
+    }
+  } catch (e) {}
+  if (q && typeof q.enqueue === 'function') {
+    q.enqueue('walkman', start);
+  } else {
+    start();
+  }
 }
 
 /* ---- boot ---- */
@@ -975,8 +1092,9 @@ if (q.get('playing') !== '0' && q.get('paused') !== '1') lampOn(1, Infinity);
 if (q.get('queue') === '1'){ toggleQueue(); lampOn(4, FLASH_MS); }
 syncAux();
 syncVolume3D();
-drawScreen();
-requestAnimationFrame(tick);
+drawScreen(true);
+ensureTick();
+boot3d();
 </script>
 </body>
 </html>

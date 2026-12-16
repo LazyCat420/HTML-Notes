@@ -1,6 +1,7 @@
 // ═══════════════════════════════════════════════════════════
 // HTML Notes PWA — Service Worker
-// Caches the app shell; network-first for everything else.
+// Cache-first for heavy immutable static assets (3D models, vendor libs,
+// posters); network-first for app shell; bypasses API/SSE endpoints.
 // ═══════════════════════════════════════════════════════════
 
 // DEV GUARD: Self-destruct on localhost to prevent stale cache issues
@@ -15,10 +16,19 @@ if (
     // Block ALL fetch interception in dev mode
     self.addEventListener('fetch', () => {});
 } else {
-    const CACHE_NAME = 'html-notes-v1';
+    const CACHE_NAME = 'html-notes-v2';
     const APP_SHELL = [
         '/',
         '/manifest.json',
+    ];
+    const BYPASS_PREFIXES = ['/api/', '/session/', '/health', '/models', '/execute/'];
+    const IMMUTABLE_STATIC_PREFIXES = [
+        '/static/vendor/',
+        '/static/lib/',
+        '/static/walkman/models/',
+        '/static/crt/models/',
+        '/static/walkman/poster.webp',
+        '/static/crt/poster.webp',
     ];
 
     // ── Install: Pre-cache the app shell ──
@@ -43,13 +53,36 @@ if (
         self.clients.claim();
     });
 
-    // ── Fetch: network-first for everything; fall back to cache offline ──
+    // ── Fetch: cache-first for heavy 3D/vendor assets; network-first for shell ──
     self.addEventListener('fetch', (event) => {
         if (event.request.method !== 'GET') return;
+        const url = new URL(event.request.url);
+        if (url.origin !== self.location.origin) return;
+        const accept = event.request.headers.get('accept') || '';
+        if (accept.includes('text/event-stream')) return;
+        if (BYPASS_PREFIXES.some((p) => url.pathname.startsWith(p))) return;
+
+        if (IMMUTABLE_STATIC_PREFIXES.some((p) => url.pathname.startsWith(p))) {
+            event.respondWith(
+                caches.open(CACHE_NAME).then((cache) =>
+                    cache.match(event.request).then((cached) => {
+                        if (cached) return cached;
+                        return fetch(event.request).then((response) => {
+                            if (response && response.ok) {
+                                cache.put(event.request, response.clone());
+                            }
+                            return response;
+                        });
+                    })
+                )
+            );
+            return;
+        }
+
         event.respondWith(
             fetch(event.request)
                 .then((response) => {
-                    if (response && response.ok && new URL(event.request.url).origin === self.location.origin) {
+                    if (response && response.ok) {
                         const clone = response.clone();
                         caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
                     }

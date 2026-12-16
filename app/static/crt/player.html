@@ -4,7 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CRT TV player — embeddable card</title>
-<script type="module" src="/static/crt/model-viewer.min.js"></script>
 <style>
   /* Dark form controls only when the card is opened on its own. In an iframe
      the root must stay light-scheme: Chrome paints the document's base
@@ -29,7 +28,10 @@
     position:fixed; bottom:12px; left:0; right:0; text-align:center;
     font:11px/1 ui-monospace,monospace; letter-spacing:.06em; color:#5d6a74}
   model-viewer{width:100%; height:100%; display:block; --poster-color:transparent;
-    cursor:nwse-resize}
+    cursor:nwse-resize; position:relative; z-index:1}
+  .card-poster{position:absolute; inset:0; width:100%; height:100%;
+    object-fit:contain; pointer-events:none; z-index:0; display:block}
+  .card-poster.hidden{display:none}
   /* the resize cursor is a widget affordance only; standalone has no drag */
   html.standalone model-viewer{cursor:default}
   /* zero-size projected points at the tube corners (glTF coords, y-up).
@@ -75,7 +77,7 @@
   /* snow: a tiny 220×124 noise bitmap scaled up blocky — a tube's snow is
      coarse, and it keeps the regeneration cheap at any card size. */
   #static{position:absolute; inset:0; width:100%; height:100%; z-index:4;
-    display:none; image-rendering:pixelated; background:#000}
+    display:none; image-rendering:pixelated; background:#000; will-change:transform}
   #static.on{display:block}
   /* power-on flash: a bright line at the tube centre that expands to full
      height and fades — driven by the Web Animations API in JS. */
@@ -95,10 +97,11 @@
 <body>
 <div id="card">
   <div id="stage">
-  <model-viewer id="mv" src="/static/crt/models/crt-tv-v1-lite.glb"
+  <img id="poster" class="card-poster" src="/static/crt/poster.webp" alt="" aria-hidden="true">
+  <model-viewer id="mv" data-src="/static/crt/models/crt-tv-v1-lite.glb"
     camera-orbit="0deg 90deg 1.0658m" camera-target="0m -0.005m 0m" field-of-view="20deg"
-    environment-image="/static/crt/models/studio.hdr"
-    tone-mapping="aces" exposure="1" shadow-intensity="1" shadow-softness="1"
+    environment-image="/static/vendor/studio.hdr"
+    tone-mapping="aces" exposure="1" shadow-intensity="0"
     interaction-prompt="none" disable-tap disable-pan disable-rotate alt="3D CRT television">
     <!-- tube corners (glTF x, y-up, z; the front face sits at z ≈ 0.1405) -->
     <div class="hs-anchor" id="sc-tl" slot="hotspot-sc-tl" data-position="-0.244 0.0935 0.1405"></div>
@@ -116,7 +119,7 @@
     <div id="glass"></div>
     <div id="nosig"><div>NO SIGNAL</div><div class="msg"></div><div>PLEASE STAND BY</div>
       <a id="nosig-link" target="_blank" rel="noopener" href="#">WATCH ON YOUTUBE &#8599;</a></div>
-    <canvas id="static" width="220" height="124"></canvas>
+    <canvas id="static" width="160" height="90"></canvas>
     <div id="flash"></div>
     <div id="osd"></div>
   </div>
@@ -145,11 +148,15 @@ function emit(msg){
    corner anchors are projected every frame, and #screen becomes exactly the
    rect they span. The iframe then *is* the glass at any widget width, with no
    rounding between the video edges and the drawn bezel. */
+const ANCHORS = [$('sc-tl'), $('sc-tr'), $('sc-bl'), $('sc-br')];
+const HOT_CH = $('hot-ch');
+const HOT_VOL = $('hot-vol');
+
 function syncScreen(){
-  const anchors = [$('sc-tl'), $('sc-tr'), $('sc-bl'), $('sc-br')];
-  if (!anchors.every(Boolean)) return;
+  if (!ANCHORS.every(Boolean)) return;
+  // Pass 1: READ all bounding rects before any style writes.
   const stageR = stage.getBoundingClientRect();
-  const r = anchors.map(el => el.getBoundingClientRect());
+  const r = ANCHORS.map(el => el.getBoundingClientRect());
   const stageW = stageR.width || 1, stageH = stageR.height || 1;
   // Before the GLB loads (or if it fails) the anchors never project: all four
   // sit on the same zero point. Detect that and fall back to the nominal rect.
@@ -169,39 +176,41 @@ function syncScreen(){
     h = TUBE_H * pxPerM;
   }
   if (w <= 0 || h <= 0) return;
-  screenEl.style.left = Math.round(l) + 'px';
-  screenEl.style.top = Math.round(t) + 'px';
-  screenEl.style.width = Math.round(w) + 'px';
-  screenEl.style.height = Math.round(h) + 'px';
-  // Trinitron tube corners have a 0.022 m radius on the 0.207 m tall aperture (22 * h / 207 px).
-  screenEl.style.borderRadius = Math.max(4, Math.round(22 * h / 207)) + 'px';
+
+  // Pass 2: WRITE only changed styles.
+  const lp = Math.round(l) + 'px', tp = Math.round(t) + 'px';
+  const wp = Math.round(w) + 'px', hp = Math.round(h) + 'px';
+  const br = Math.max(4, Math.round(22 * h / 207)) + 'px';
+  if (screenEl.style.left !== lp) screenEl.style.left = lp;
+  if (screenEl.style.top !== tp) screenEl.style.top = tp;
+  if (screenEl.style.width !== wp) screenEl.style.width = wp;
+  if (screenEl.style.height !== hp) screenEl.style.height = hp;
+  if (screenEl.style.borderRadius !== br) screenEl.style.borderRadius = br;
 
   // knob pick targets follow the projection too (square VHF/UHF wells = 0.055 m)
-  const setSize = (el, m) => {
-    if (!el) return;
-    const s = Math.max(10, Math.round(m * pxPerM));
-    if (el.style.width !== s + 'px'){ el.style.width = s + 'px'; el.style.height = s + 'px'; }
-  };
-  setSize($('hot-ch'), 0.055);
-  setSize($('hot-vol'), 0.055);
+  const knobPx = Math.max(10, Math.round(0.055 * pxPerM)) + 'px';
+  if (HOT_CH && HOT_CH.style.width !== knobPx){ HOT_CH.style.width = knobPx; HOT_CH.style.height = knobPx; }
+  if (HOT_VOL && HOT_VOL.style.width !== knobPx){ HOT_VOL.style.width = knobPx; HOT_VOL.style.height = knobPx; }
 }
 mv.addEventListener('camera-change', syncScreen);
 // A resize does not fire camera-change, and model-viewer re-projects the
-// hotspot anchors only on its next rendered frame — syncing synchronously
-// reads the old corners, leaving the video at its previous size. Re-sync
-// across the following frames and once more after the drag settles.
-let resyncTimer = 0;
+// hotspot anchors only on its next rendered frame — coalesce resize +
+// ResizeObserver into one rAF burst and a single settle pass.
+let resyncTimer = 0, resyncRaf = 0;
 function syncAfterResize(){
-  syncScreen();
-  let frames = 4;
-  const tick = () => { syncScreen(); if (--frames > 0) requestAnimationFrame(tick); };
-  requestAnimationFrame(tick);
+  if (resyncRaf) cancelAnimationFrame(resyncRaf);
+  let frames = 3;
+  const tick = () => {
+    resyncRaf = 0;
+    syncScreen();
+    if (--frames > 0) resyncRaf = requestAnimationFrame(tick);
+  };
+  resyncRaf = requestAnimationFrame(tick);
   clearTimeout(resyncTimer);
-  resyncTimer = setTimeout(syncScreen, 200);
+  resyncTimer = setTimeout(syncScreen, 180);
 }
 addEventListener('resize', syncAfterResize);
 new ResizeObserver(syncAfterResize).observe(stage);
-setTimeout(syncScreen, 400);
 // cqh units in #osd/#nosig need the screen element as their query container.
 screenEl.style.containerType = 'size';
 
@@ -245,45 +254,87 @@ function rotateChKnob(targetRad){
   })();
 }
 
-/* ---- snow ----------------------------------------------------------------/
-   A 220 × 124 ImageData is re-randomised every ~40 ms and shown blocky
-   (image-rendering:pixelated). Pixels carry a random alpha so the NO SIGNAL
-   text stacked underneath stays readable; a brighter band scrolls down (the
-   rolling vertical-sync band) and the whole canvas jitters 1–2 px (vertical
-   hold), with a faint tear line drifting slower than the band. */
+/* ---- snow (pre-baked 8-frame ring buffer, rAF-throttled ~16fps, visibility-gated) ----/
+   A 160 × 90 ring of 8 ImageData frames is generated once lazily with xorshift32
+   and blitted at ~16 fps while visible — eliminating 1.36M Math.random()/s. */
 const noise = $('static');
 const nctx = noise.getContext('2d');
-const nimg = nctx.createImageData(noise.width, noise.height);
-let noiseTimer = 0, bandY = -12, tearY = 30;
-function drawNoise(){
-  const d = nimg.data;
-  for (let i = 0; i < d.length; i += 4){
-    const v = (Math.random() * 255) | 0;
-    d[i] = d[i + 1] = d[i + 2] = v;
-    d[i + 3] = 64 + ((Math.random() * 191) | 0);
+let noiseFrames = null, noiseIdx = 0;
+let noiseActive = false, noiseRaf = 0, noiseLastTs = 0, noiseVisible = true;
+let bandY = -12, tearY = 30;
+
+function ensureNoiseFrames(){
+  if (noiseFrames) return noiseFrames;
+  noiseFrames = [];
+  let seed = 0x9e3779b9;
+  for (let f = 0; f < 8; f++){
+    const img = nctx.createImageData(noise.width, noise.height);
+    const d = img.data;
+    for (let i = 0; i < d.length; i += 4){
+      seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
+      const v = seed & 255;
+      d[i] = d[i + 1] = d[i + 2] = v;
+      d[i + 3] = 64 + ((seed >>> 8) % 191);
+    }
+    noiseFrames.push(img);
   }
-  nctx.putImageData(nimg, 0, 0);
+  return noiseFrames;
+}
+function drawNoise(){
+  const frames = ensureNoiseFrames();
+  nctx.putImageData(frames[noiseIdx], 0, 0);
+  noiseIdx = (noiseIdx + 1) % frames.length;
   bandY = (bandY + 2.5) % (noise.height + 24) - 12;
   nctx.fillStyle = 'rgba(255,255,255,.28)';
-  nctx.fillRect(0, bandY, noise.width, 10);
+  nctx.fillRect(0, bandY, noise.width, 8);
   nctx.fillStyle = 'rgba(255,255,255,.45)';
   nctx.fillRect(0, tearY | 0, noise.width, 1);
   tearY = tearY + 0.35 > noise.height ? 0 : tearY + 0.35;
-  // vertical hold: snap the whole plate 1–2 px up/down a fraction of frames
-  noise.style.transform = Math.random() < 0.35
-    ? `translateY(${(Math.random() < 0.5 ? -1 : 1) * (1 + Math.round(Math.random()))}px)`
-    : 'translateY(0)';
+  const jitter = (noiseIdx & 1) ? ((noiseIdx & 2) ? 'translateY(1px)' : 'translateY(-1px)') : 'translateY(0)';
+  if (noise.style.transform !== jitter) noise.style.transform = jitter;
+}
+function noiseLoop(ts){
+  noiseRaf = 0;
+  if (!noiseActive || document.hidden || !noiseVisible) return;
+  if (!noiseLastTs || ts - noiseLastTs >= 60){
+    noiseLastTs = ts;
+    drawNoise();
+  }
+  noiseRaf = requestAnimationFrame(noiseLoop);
 }
 function startNoise(){
-  if (noiseTimer) return;
+  if (noiseActive) return;
+  noiseActive = true;
   noise.classList.add('on');
-  noiseTimer = setInterval(drawNoise, 40);
-  drawNoise();
+  noiseLastTs = 0;
+  if (!document.hidden && noiseVisible){
+    drawNoise();
+    noiseRaf = requestAnimationFrame(noiseLoop);
+  }
 }
 function stopNoise(){
-  clearInterval(noiseTimer); noiseTimer = 0;
+  noiseActive = false;
+  if (noiseRaf){ cancelAnimationFrame(noiseRaf); noiseRaf = 0; }
   noise.classList.remove('on');
   noise.style.transform = 'translateY(0)';
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden){
+    if (noiseRaf){ cancelAnimationFrame(noiseRaf); noiseRaf = 0; }
+  } else if (noiseActive && noiseVisible && !noiseRaf){
+    noiseLastTs = 0;
+    noiseRaf = requestAnimationFrame(noiseLoop);
+  }
+});
+if (typeof IntersectionObserver !== 'undefined'){
+  new IntersectionObserver((entries) => {
+    noiseVisible = entries.some(e => e.isIntersecting);
+    if (!noiseVisible && noiseRaf){ cancelAnimationFrame(noiseRaf); noiseRaf = 0; }
+    else if (noiseVisible && noiseActive && !document.hidden && !noiseRaf){
+      noiseLastTs = 0;
+      noiseRaf = requestAnimationFrame(noiseLoop);
+    }
+  }).observe(stage);
 }
 
 /* ---- on-screen display + power-on flash ----------------------------------*/
@@ -540,17 +591,61 @@ addEventListener('message', e => {
   }
 });
 
+/* ---- coordinated 3D boot (poster paints immediately; model-viewer boots in turn) ---- */
+function boot3d(){
+  const start = (done) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(guard);
+      if (done) done();
+    };
+    const guard = setTimeout(finish, 8000);
+    mv.addEventListener('load', finish, { once: true });
+    mv.addEventListener('error', finish, { once: true });
+    import('/static/vendor/model-viewer.min.js')
+      .then(() => {
+        if (mv.dataset && mv.dataset.src && !mv.getAttribute('src')) {
+          mv.setAttribute('src', mv.dataset.src);
+        }
+      })
+      .catch(finish);
+  };
+  let q = null;
+  try {
+    if (window.self !== window.top && window.parent && window.parent.HN) {
+      q = window.parent.HN.media3dQueue || null;
+    }
+  } catch (e) {}
+  if (q && typeof q.enqueue === 'function') {
+    q.enqueue('crt', start);
+  } else {
+    start();
+  }
+}
+
 /* ---- boot ------------------------------------------------------------------*/
 if (window.self === window.top) document.documentElement.classList.add('standalone');
 let readySent = false;
 mv.addEventListener('load', () => {
   knobCache = null;
   syncScreen();
+  requestAnimationFrame(() => {
+    const poster = $('poster');
+    if (poster) poster.classList.add('hidden');
+    syncScreen();
+  });
   if (!readySent){ readySent = true; emit({ action: 'ready' }); }
 });
 // GLB missing/broken: never blank the page — the tube shows snow instead.
-mv.addEventListener('error', () => { syncScreen(); startNoise(); });
+mv.addEventListener('error', () => {
+  syncScreen();
+  startNoise();
+  if (!readySent){ readySent = true; emit({ action: 'ready' }); }
+});
 syncScreen();
+boot3d();
 
 // standalone demo helpers: ?video=…&title=…&channel=… tunes without a parent
 const q = new URLSearchParams(location.search);

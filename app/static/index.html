@@ -186,20 +186,42 @@
     <script>
     (function () {
         var GAP = 20; // px vertical gap between stacked widgets
+        var writes = [];
         function spanFor(el) {
-            // Measure offsetHeight (immune to CRT transform: scaleY entrance) first
-            // so initial layout reserves full height instead of collapsing cards.
+            if (!el || !el.isConnected) return;
             var h = Math.ceil(el.offsetHeight || el.getBoundingClientRect().height);
-            if (h > 0) el.style.gridRowEnd = 'span ' + (h + GAP);
+            if (h > 0) writes.push([el, 'span ' + (h + GAP)]);
+        }
+        function flushSpans() {
+            for (var j = 0; j < writes.length; j++) {
+                var item = writes[j][0], span = writes[j][1];
+                if (item.style.gridRowEnd !== span) item.style.gridRowEnd = span;
+            }
+            writes.length = 0;
         }
         function layout() {
             var grid = document.querySelector('#dashboard-grid');
             if (!grid) return;
+            writes.length = 0;
             grid.querySelectorAll('.widget-container, .glass-card, .turn-envelope').forEach(spanFor);
+            flushSpans();
         }
         window.__masonryLayout = layout;
+        var dirtyResize = new Set();
+        var resizeRaf = 0;
+        function flushResize() {
+            resizeRaf = 0;
+            if (!dirtyResize.size) return;
+            writes.length = 0;
+            dirtyResize.forEach(spanFor);
+            dirtyResize.clear();
+            flushSpans();
+        }
         var ro = (typeof ResizeObserver !== 'undefined')
-            ? new ResizeObserver(function (entries) { entries.forEach(function (e) { spanFor(e.target); }); })
+            ? new ResizeObserver(function (entries) {
+                for (var i = 0; i < entries.length; i++) dirtyResize.add(entries[i].target);
+                if (!resizeRaf) resizeRaf = requestAnimationFrame(flushResize);
+            })
             : null;
         function observeAll() {
             var grid = document.querySelector('#dashboard-grid');
@@ -221,11 +243,16 @@
             grid.addEventListener('transitionend', schedule);
         }
         var pending = null;
+        var settleTimer = 0;
         function schedule() {
             if (pending) return;
             pending = requestAnimationFrame(function () {
                 pending = null; bindGrid(); observeAll(); layout();
-                setTimeout(function () { bindGrid(); observeAll(); layout(); }, 180);
+                var grid = document.querySelector('#dashboard-grid');
+                if (grid && grid.querySelector('.crt-on, .is-entering')) {
+                    clearTimeout(settleTimer);
+                    settleTimer = setTimeout(function () { bindGrid(); observeAll(); layout(); }, 180);
+                }
             });
         }
         function start() {

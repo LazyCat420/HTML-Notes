@@ -5,13 +5,20 @@
 # walkman card: run this after every change to the doc-client card or the
 # crt-tv glTF, then rebuild/deploy.
 set -euo pipefail
-SRC="$(cd "$(dirname "$0")/../../doc-client/static" && pwd)"
-DST="$(cd "$(dirname "$0")/.." && pwd)/app/static/crt"
-mkdir -p "$DST/models"
-cp "$SRC/model-viewer.min.js" "$DST/"
-cp "$SRC/models/crt-tv-v1-lite.glb" "$SRC/models/studio.hdr" "$DST/models/"
-sed -e 's#src="/static/model-viewer.min.js"#src="/static/crt/model-viewer.min.js"#' \
-    -e 's#src="/static/models/crt-tv-v1-lite.glb"#src="/static/crt/models/crt-tv-v1-lite.glb"#' \
-    -e 's#environment-image="/static/models/studio.hdr"#environment-image="/static/crt/models/studio.hdr"#' \
+SRC="${DOC_CLIENT_STATIC:-$(cd "$(dirname "$0")/../../doc-client/static" && pwd)}"
+STATIC="$(cd "$(dirname "$0")/.." && pwd)/app/static"
+DST="$STATIC/crt"
+VENDOR="$STATIC/vendor"
+mkdir -p "$DST/models" "$VENDOR"
+cp "$SRC/model-viewer.min.js" "$VENDOR/"
+cp "$SRC/models/studio.hdr" "$VENDOR/"
+cp "$SRC/models/crt-tv-v1-lite.glb" "$DST/models/"
+if [ -f "$SRC/models/crt-poster.webp" ]; then
+  cp "$SRC/models/crt-poster.webp" "$DST/poster.webp"
+fi
+sed -e 's#/static/model-viewer.min.js#/static/vendor/model-viewer.min.js#g' \
+    -e 's#/static/models/crt-tv-v1-lite.glb#/static/crt/models/crt-tv-v1-lite.glb#g' \
+    -e 's#/static/models/studio.hdr#/static/vendor/studio.hdr#g' \
+    -e 's#/static/models/crt-poster.webp#/static/crt/poster.webp#g' \
     "$SRC/crt-tv-player.html" > "$DST/player.html"
 echo "synced CRT card → $DST/player.html"

@@ -752,6 +752,74 @@ document.addEventListener("DOMContentLoaded", () => {
     window.HN = window.HN || {};
     window.__hnCharts = window.__hnCharts || new Set();
 
+    // Serialize heavy 3D <model-viewer> iframe boots (Walkman + CRT) one at a
+    // time so their WebGL2 shader compiles never stack back-to-back on the
+    // shared same-origin main thread, and pause Rail3D while a 3D card boots.
+    window.HN.media3dQueue = (function () {
+        const pending = [];
+        let active = false;
+        const SAFETY_MS = 10000;
+        const YIELD_MS = 120;
+
+        function setRailPaused(paused) {
+            try { window.HN.Rail3D?.setPaused?.(paused, 'media3d'); } catch {}
+        }
+
+        function afterFrames(n, cb) {
+            if (n <= 0 || typeof requestAnimationFrame !== 'function') {
+                setTimeout(cb, YIELD_MS);
+                return;
+            }
+            requestAnimationFrame(() => afterFrames(n - 1, cb));
+        }
+
+        function pump() {
+            if (active) return;
+            const job = pending.shift();
+            if (!job) {
+                setRailPaused(false);
+                return;
+            }
+            active = true;
+            setRailPaused(true);
+            let finished = false;
+            const timer = setTimeout(finish, SAFETY_MS);
+            function finish() {
+                if (finished) return;
+                finished = true;
+                clearTimeout(timer);
+                job.resolve();
+                if (pending.length > 0) {
+                    afterFrames(2, () => {
+                        active = false;
+                        pump();
+                    });
+                } else {
+                    active = false;
+                    setRailPaused(false);
+                }
+            }
+            try {
+                const ret = job.bootFn(finish);
+                if (ret && typeof ret.then === 'function') {
+                    ret.then(finish, finish);
+                }
+            } catch {
+                finish();
+            }
+        }
+
+        return {
+            enqueue(label, bootFn) {
+                return new Promise((resolve) => {
+                    pending.push({ label: String(label || 'card'), bootFn, resolve });
+                    pump();
+                });
+            },
+            isBusy() { return active || pending.length > 0; },
+        };
+    })();
+
     window.HN.THEMES = [
         { name: "brute", label: "Brute Ink", swatch: ["#000000", "#111111", "#ffffff"] },
         { name: "hud", label: "HUD Cyan", swatch: ["#050a12", "#0a1626", "#55d6ff"] },
@@ -1573,13 +1641,25 @@ document.addEventListener("DOMContentLoaded", () => {
 
     // ─── WAKE WORD ─────────────────────────────────────────
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (SpeechRecognition) {
+    if (SpeechRecognition && window.isSecureContext) {
         const recognition = new SpeechRecognition();
         recognition.continuous = true;
         recognition.interimResults = false;
         recognition.lang = 'en-US';
+        const FATAL_SR_ERRORS = new Set(['not-allowed', 'service-not-allowed', 'audio-capture', 'language-not-supported']);
+        let wakeWordDisabled = false;
+        let wakeWordStartedAt = 0;
+        let wakeWordRapidFails = 0;
+        let wakeWordRetryTimer = 0;
+
+        const startWakeWord = () => {
+            if (wakeWordDisabled || state.isRecording || document.hidden) return;
+            wakeWordStartedAt = Date.now();
+            try { recognition.start(); } catch (e) {}
+        };
 
         recognition.onresult = (event) => {
+            wakeWordRapidFails = 0;
             if (state.isMuted || state.isRecording) return;
             const transcript = event.results[event.results.length - 1][0].transcript.trim().toLowerCase();
             console.log("[WakeWord] Heard:", transcript);
@@ -1601,14 +1681,39 @@ document.addEventListener("DOMContentLoaded", () => {
             }
         };
 
-        recognition.onend = () => {
-            if (!state.isRecording) {
-                try { recognition.start(); } catch (e) {}
+        recognition.onerror = (event) => {
+            if (event && FATAL_SR_ERRORS.has(event.error)) {
+                wakeWordDisabled = true;
+                clearTimeout(wakeWordRetryTimer);
             }
         };
-        
-        try { recognition.start(); } catch (e) {}
-    } else {
+
+        recognition.onend = () => {
+            if (wakeWordDisabled || state.isRecording || document.hidden) return;
+            const ranMs = Date.now() - wakeWordStartedAt;
+            if (ranMs < 2000) {
+                wakeWordRapidFails++;
+                if (wakeWordRapidFails >= 5) {
+                    wakeWordDisabled = true;
+                    return;
+                }
+            } else {
+                wakeWordRapidFails = 0;
+            }
+            const delay = Math.min(5000, 500 * Math.pow(2, Math.max(0, wakeWordRapidFails - 1)));
+            clearTimeout(wakeWordRetryTimer);
+            wakeWordRetryTimer = setTimeout(startWakeWord, delay);
+        };
+
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden && !wakeWordDisabled && !state.isRecording) {
+                clearTimeout(wakeWordRetryTimer);
+                wakeWordRetryTimer = setTimeout(startWakeWord, 500);
+            }
+        });
+
+        startWakeWord();
+    } else if (!SpeechRecognition) {
         console.warn("SpeechRecognition not supported in this browser.");
     }
 
@@ -2451,10 +2556,13 @@ document.addEventListener("DOMContentLoaded", () => {
 
     function flagCanvasChange(el, cls) {
         if (!el || !el.classList) return;
-        el.classList.remove('is-entering', 'is-updating');
-        // Force a reflow so re-adding the class restarts the animation even when
-        // the node is replaced with an identical class list.
-        void el.offsetWidth;
+        const hadAnim = el.classList.contains('is-entering') || el.classList.contains('is-updating');
+        if (hadAnim) {
+            el.classList.remove('is-entering', 'is-updating');
+            // Force a reflow only when restarting an active animation on an
+            // existing node; freshly inserted nodes animate without a reflow.
+            void el.offsetWidth;
+        }
         el.classList.add(cls);
         let done = false;
         const clear = () => {
@@ -4322,7 +4430,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     // hover chips only. candidates/searchQuery keep their
                     // empty defaults — the widget re-searches via title.
                     newWidget.innerHTML = `
-                        <iframe x-ref="crt" :src="'/static/crt/player.html?v=1'" class="w-full h-full border-none block" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen title="YouTube on a CRT"></iframe>
+                        <iframe x-ref="crt" :src="'/static/crt/player.html?v=2'" class="w-full h-full border-none block" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen title="YouTube on a CRT"></iframe>
 
                         <div class="absolute top-2 left-2 z-20 max-w-[60%] truncate bg-black/60 text-emerald-300 font-mono text-[11px] px-2 py-0.5 rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none" x-text="title"></div>
                         <button title="Close Widget" @click="window.WidgetManager.dismiss($el.closest('.widget-container'))" class="close-widget-btn absolute top-2 right-2 z-20 text-white/60 hover:text-white opacity-0 group-hover:opacity-100 transition-opacity">

@@ -1092,6 +1092,8 @@ document.addEventListener('alpine:init', () => {
         walkmanTimer: null,
         walkmanLast: '',
         walkmanLibLast: '',
+        walkmanLibDirty: true,
+        walkmanLastSec: -1,
         walkmanLibraryMode: 'queue', // 'queue' | 'history' — what the drawer lists
         walkmanListener: null,
 
@@ -1101,9 +1103,8 @@ document.addEventListener('alpine:init', () => {
             const base = this.walkmanBase || '/static/walkman/player.html';
             // driven=1: the host owns the clock, so the card never advances or
             // ends a track on its own. paused=1: no light until the host says.
-            // v=2: the card gained the bezel-drag resize, which a cached copy
-            // from a previous session would not have.
-            return `${base}${base.includes('?') ? '&' : '?'}driven=1&paused=1&v=2`;
+            // v=3: shared vendor model-viewer, transparent poster, demand-driven LCD.
+            return `${base}${base.includes('?') ? '&' : '?'}driven=1&paused=1&v=3`;
         },
 
         // The widget has no frame to drag any more, so its size lives in the
@@ -1180,6 +1181,7 @@ document.addEventListener('alpine:init', () => {
                 if (this.activePlayTrack && !this.activePlayStartedAt) {
                     this.activePlayStartedAt = Date.now();
                 }
+                this.pushWalkmanState();
             });
             this.audio.addEventListener('pause', () => {
                 this.isPlaying = false;
@@ -1187,9 +1189,17 @@ document.addEventListener('alpine:init', () => {
                     this.activePlayAccumulated += Math.max(0, (Date.now() - this.activePlayStartedAt) / 1000);
                     this.activePlayStartedAt = 0;
                 }
+                this.pushWalkmanState();
             });
             this.audio.addEventListener('timeupdate', () => {
-                if (this.audio) this.currentTime = this.audio.currentTime;
+                if (this.audio) {
+                    this.currentTime = this.audio.currentTime;
+                    const sec = Math.floor(this.currentTime || 0);
+                    if (sec !== this.walkmanLastSec) {
+                        this.walkmanLastSec = sec;
+                        this.pushWalkmanState();
+                    }
+                }
             });
             this.audio.addEventListener('durationchange', () => {
                 if (this.audio) {
@@ -1199,6 +1209,7 @@ document.addEventListener('alpine:init', () => {
                         this.activePlayDuration = dur;
                         this.activePlayTrack.duration = dur;
                     }
+                    this.pushWalkmanState();
                 }
             });
             this.audio.addEventListener('error', (e) => {
@@ -1223,10 +1234,13 @@ document.addEventListener('alpine:init', () => {
             });
 
             // The card is a separate document: listen for its key presses and
-            // re-push state on a short timer (currentTime moves every frame).
+            // push state from audio events plus a lightweight 1s fallback while playing.
             this.walkmanListener = (e) => this.onWalkmanMessage(e);
             window.addEventListener('message', this.walkmanListener);
-            this.walkmanTimer = setInterval(() => this.pushWalkmanState(), 250);
+            this.walkmanTimer = setInterval(() => {
+                if (!this.walkmanReady || (!this.isPlaying && !this.walkmanLibDirty)) return;
+                this.pushWalkmanState();
+            }, 1000);
 
             // The card draws the walkman edge to edge, so the widget's frame IS
             // the device's silver bezel: the height is always the width over 2
@@ -1244,7 +1258,10 @@ document.addEventListener('alpine:init', () => {
                 // rect read there left the stage a few px short of 2:1 for good
                 // (the observer watches the border box, so it never corrected).
                 const w = el.clientWidth || el.getBoundingClientRect().width;
-                if (w > 40) this.walkmanBaseH = Math.max(120, Math.round(w / 2));
+                if (w > 40) {
+                    const next = Math.max(120, Math.round(w / 2));
+                    if (next !== this.walkmanBaseH) this.walkmanBaseH = next;
+                }
             };
             this.walkmanResizeListener = adopt;
             adopt();
@@ -1363,7 +1380,10 @@ document.addEventListener('alpine:init', () => {
                 });
             fresh.forEach(t => this.seenIds.add(t.id));
             this.queue.push(...fresh);
-            if (fresh.length) this.pruneAhead();
+            if (fresh.length) {
+                this.walkmanLibDirty = true;
+                this.pruneAhead();
+            }
             return fresh.length;
         },
 
@@ -1675,6 +1695,7 @@ document.addEventListener('alpine:init', () => {
             if (i === this.currentIndex || i < 0 || i >= this.queue.length) return;
             this.queue.splice(i, 1);
             if (i < this.currentIndex) this.currentIndex--;
+            this.walkmanLibDirty = true;
         },
 
         playPause() {
@@ -2048,6 +2069,7 @@ document.addEventListener('alpine:init', () => {
                         }
                     });
                     this.recentHistory = merged.slice(0, 50);
+                    this.walkmanLibDirty = true;
                     localStorage.setItem('hn_music_history', JSON.stringify(this.recentHistory));
                 }
             } catch (e) {
@@ -2207,6 +2229,7 @@ document.addEventListener('alpine:init', () => {
             this.queue = [];
             this.currentIndex = -1;
             this.seenIds = new Set();
+            this.walkmanLibDirty = true;
             this.startStream(q, 'genre');
         },
 
@@ -2307,6 +2330,7 @@ document.addEventListener('alpine:init', () => {
                 }),
             }).catch(() => {});
             this.queue = this.queue.filter(t => t === track || !this.isTrackBlocked(t));
+            this.walkmanLibDirty = true;
             const keptIdx = this.queue.indexOf(track);
             if (keptIdx >= 0) this.currentIndex = keptIdx;
             this.showThumbStatus(`Blocked ${artist}.`);
@@ -2505,6 +2529,7 @@ document.addEventListener('alpine:init', () => {
         // | toggle | ended.
         onWalkmanLoad() {
             this.walkmanReady = true;
+            this.walkmanLibDirty = true;
             this.pushWalkmanLibrary(true);
             this.pushWalkmanState(true);
         },
@@ -2525,6 +2550,8 @@ document.addEventListener('alpine:init', () => {
 
         pushWalkmanLibrary(force = false) {
             if (!this.walkmanReady) return;
+            if (!force && !this.walkmanLibDirty) return;
+            this.walkmanLibDirty = false;
             const lib = this.walkmanLibrary();
             const sig = this.walkmanLibraryMode + '|' + lib.map(t => `${t.artist}:${t.title}`).join('|');
             if (!force && sig === this.walkmanLibLast) return;
@@ -2728,6 +2755,7 @@ document.addEventListener('alpine:init', () => {
         // history (same drawer, same search) and opens it.
         async toggleWalkmanHistory() {
             this.walkmanLibraryMode = this.walkmanLibraryMode === 'history' ? 'queue' : 'history';
+            this.walkmanLibDirty = true;
             if (this.walkmanLibraryMode === 'history') await this.fetchHistory();
             this.pushWalkmanLibrary(true);
             this.walkmanOpen = true;
@@ -2900,7 +2928,10 @@ document.addEventListener('alpine:init', () => {
                 const el = this.$el;
                 if (!el || !el.id) return;
                 const w = el.clientWidth || el.getBoundingClientRect().width;
-                if (w > 40) this.tvBaseH = Math.max(120, Math.round(w / TV_ASPECT));
+                if (w > 40) {
+                    const next = Math.max(120, Math.round(w / TV_ASPECT));
+                    if (next !== this.tvBaseH) this.tvBaseH = next;
+                }
             };
             this.tvResizeListener = adopt;
             adopt();
