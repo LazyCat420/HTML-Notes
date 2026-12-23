@@ -17,16 +17,22 @@ sed -e 's#/static/model-viewer.min.js#/static/vendor/model-viewer.min.js#g' \
     -e 's#/static/models/studio.hdr#/static/vendor/studio.hdr#g' \
     -e 's#/static/models/walkman-poster.webp#/static/walkman/poster.webp#g' \
     "$SRC/walkman-player.html" > "$TMP"
-if ! grep -q 'id="cornerGrip"' "$TMP"; then
-  echo "refusing to sync walkman card: $SRC/walkman-player.html has no #cornerGrip" >&2
-  exit 1
-fi
-if grep -Eq "mv[[:space:]]*\.[[:space:]]*addEventListener\([[:space:]]*['\"]pointerdown['\"]" "$TMP"; then
-  echo "refusing to sync walkman card: upstream still resizes from the model-viewer body" >&2
-  exit 1
-fi
-if ! grep -Eq "(^|[^A-Za-z0-9_])(grip|cornerGrip|handle)[^=;]*\.[[:space:]]*addEventListener\([[:space:]]*['\"]pointerdown['\"]" "$TMP"; then
-  echo "refusing to sync walkman card: no pointerdown resize handler is registered on #cornerGrip" >&2
+if ! python3 - "$TMP" <<'PY'
+import re
+import sys
+
+text = open(sys.argv[1], encoding="utf-8").read()
+if 'id="cornerGrip"' not in text:
+    print("refusing to sync walkman card: upstream has no #cornerGrip", file=sys.stderr)
+    sys.exit(1)
+if re.search(r'\bmv\s*(?:\?\.|\.)\s*addEventListener\s*\(\s*[\'"]pointerdown[\'"]', text, re.S):
+    print("refusing to sync walkman card: upstream still resizes from the model-viewer body", file=sys.stderr)
+    sys.exit(1)
+if not re.search(r'\b(?:grip|cornerGrip|handle)\s*(?:\?\.|\.)\s*addEventListener\s*\(\s*[\'"]pointerdown[\'"]', text, re.S):
+    print("refusing to sync walkman card: no pointerdown resize handler is registered on #cornerGrip", file=sys.stderr)
+    sys.exit(1)
+PY
+then
   exit 1
 fi
 mkdir -p "$DST/models" "$VENDOR"
