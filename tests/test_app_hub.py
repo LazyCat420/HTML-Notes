@@ -586,6 +586,41 @@ async def test_portal_registry_icon_url_and_office_client_curation():
     assert apps["drift-king"].get("hidden") is True
     assert apps["pinball-knight"].get("hidden") is True
     assert apps["treesearch-client"].get("hidden") is True
+    assert apps["gitea"].get("hidden") is True
+    assert apps["gitea"].get("client") is False
+    assert apps["sync-hub"].get("launch_url") == "http://10.0.0.16:3005/"
+
+
+@pytest.mark.asyncio
+async def test_discovered_gitea_is_hidden_and_alias_resolves_to_sync_hub(monkeypatch):
+    async def fake_portal_raw():
+        return {
+            "services": [
+                {"id": "gitea", "name": "Gitea", "url": "http://10.0.0.16:8418",
+                 "healthy": True, "checkedAt": "2026-12-23T00:00:00Z", "projectType": "Client",
+                 "dockerProject": "gitea"},
+            ],
+            "infrastructure": [],
+        }
+    async def fake_probe(app_id, url):
+        return True
+
+    monkeypatch.setattr(portal, "_fetch_portal_raw", fake_portal_raw)
+    monkeypatch.setattr(portal, "_fetch_docker_containers_raw", lambda: _no_containers())
+    monkeypatch.setattr(portal, "_probe_serves_html", fake_probe)
+    monkeypatch.setattr(portal, "_load_portal_overrides", lambda: {})
+
+    data = await portal.get_portal_apps()
+    ids = {a["id"] for a in data["apps"]}
+    assert "gitea" not in ids
+    assert "sync-hub" in ids
+    app, cands = portal.resolve_portal_app("gitea", data["apps"], strict=True)
+    assert app and app["id"] == "sync-hub"
+    assert cands == [] or all(c["id"] == "sync-hub" for c in cands)
+
+
+async def _no_containers():
+    return []
 
 
 @pytest.mark.asyncio
