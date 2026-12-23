@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const widgetsJs = readFileSync(join(here, "..", "app", "static", "js", "widgets.js"), "utf8");
+const walkmanSizeJs = readFileSync(join(here, "..", "app", "static", "js", "walkman-size.js"), "utf8");
 
 export class FakeAudio {
   constructor() { this.listeners = {}; this.paused = true; this._src = ""; this.volume = 1; this.currentTime = 0; }
@@ -67,6 +68,7 @@ export function loadFactory(component = "musicPlayerWidget") {
       return { ok: false, json: async () => ({}) };
     },
   };
+  new Function("window", walkmanSizeJs)(fakeWindow);
   const run = new Function(...Object.keys(env), widgetsJs);
   run(...Object.values(env));
   onInit();

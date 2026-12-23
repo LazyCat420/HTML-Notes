@@ -445,7 +445,7 @@ window.WidgetResizer = {
     /** Grid geometry, so a pixel drag can be converted into a column count. */
     metrics(grid) {
         const style = getComputedStyle(grid);
-        const tracks = style.gridTemplateColumns.split(' ').filter(Boolean);
+        const tracks = style.gridTemplateColumns.split(' ').filter(t => parseFloat(t) > 0);
         const colWidth = parseFloat(tracks[0]) || 340;
         const gap = parseFloat(style.columnGap) || 0;
         return { colWidth, gap, trackCount: Math.max(tracks.length, 1) };
@@ -461,11 +461,11 @@ window.WidgetResizer = {
         if (!size) return;
         // Inline styles beat the Tailwind col-span-*/h-[380px] classes baked into
         // the widget HTML by the server factory.
-        if (size.cols) el.style.gridColumn = `span ${size.cols}`;
+        if (!window.WalkmanSize?.applySaved(el, size) && size.cols) el.style.gridColumn = `span ${size.cols}`;
         // The walkman deck is a 0.300 x 0.150 m object: its height is derived
-        // from its width by the widget itself (walkmanBaseH = width / 2). A
-        // stored height from the old corner grip would crop the deck on both
-        // sides, so a music widget never takes one. Same rule for the CRT
+        // from its width by the widget itself (walkmanBaseH = width / 2).
+        // A stored height from the old corner grip would crop the deck on
+        // both sides, so a music widget never takes one. Same for the CRT
         // cabinet (0.600 x 0.330 m): tvBaseH = width / 1.8182, derived.
         if (size.height && !el.classList.contains('music-widget-root')
                           && !el.classList.contains('youtube-player')) {
@@ -475,10 +475,10 @@ window.WidgetResizer = {
 
     decorate(el) {
         if (!el.id || el.querySelector(':scope > .widget-resize-handle')) return;
-        // The music widget has no frame box: it is resized by dragging the
-        // walkman's own silver bezel (the card posts that drag back), so it
-        // must not get the corner grip that draws a box around it. Same for
-        // the CRT cabinet — its own bezel is the grip (tvResize).
+        // The music widget has no frame box: it is resized by the deck's own
+        // bottom-right corner grip inside the iframe (the card posts that drag
+        // back), so it must not get the widget-frame corner grip. Same for the
+        // CRT cabinet — its own bezel is the grip (tvResize).
         if (el.classList.contains('music-widget-root')
             || el.classList.contains('youtube-player')) return;
         const handle = document.createElement('div');
@@ -3015,7 +3015,7 @@ document.addEventListener("DOMContentLoaded", () => {
         // styles (from server templates) are kept.
         temp.querySelectorAll('.widget-container, .glass-card').forEach(el => {
             if (!el.style) return;
-            ['grid-row-end', 'grid-row', 'grid-column', 'height'].forEach(p =>
+            ['grid-row-end', 'grid-row', 'grid-column', 'height', 'width'].forEach(p =>
                 el.style.removeProperty(p));
             if (!el.getAttribute('style')) el.removeAttribute('style');
         });
@@ -4346,7 +4346,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     newWidget.className = newWidget.className.replace(/\blg:col-span-3\b/g, '').replace(/\s+/g, ' ').trim();
                     // Object form: Alpine's string form calls setAttribute('style', ...),
                     // which REPLACES the whole inline style and wipes the
-                    // grid-column span written by a bezel drag.
+                    // grid-column span written by a corner-grip drag.
                     newWidget.setAttribute(':style', "{ height: walkmanHeight + 'px' }");
                     // The recovered config is strict JSON, which is also a valid
                     // JS object literal for the Alpine factory.
@@ -4644,7 +4644,7 @@ document.addEventListener("DOMContentLoaded", () => {
             item.style.removeProperty('position');
             item.style.removeProperty('left');
             item.style.removeProperty('top');
-            item.style.removeProperty('width');
+            if (!(item.classList.contains('music-widget-root') && item.classList.contains('is-resizing-bezel'))) item.style.removeProperty('width');
             // The walkman widget's height is an Alpine :style binding, applied
             // by Alpine when the node initializes (the observer runs on the
             // microtask after insertion); stripping it would leave the deck at

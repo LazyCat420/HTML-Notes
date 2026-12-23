@@ -18,7 +18,7 @@
     font:13px/1.3 ui-sans-serif,system-ui,sans-serif; color:#e6ebf0}
   /* No box around the device: it floats on whatever is behind the card. */
   #card{position:relative; display:flex; flex-direction:column;
-    width:100%; height:100%; min-height:150px;
+    width:100%; height:100%; min-height:0;
     border-radius:0; overflow:visible; background:transparent;}
   /* the device keeps the top; the library drawer slides in under the keys */
   #stage{position:relative; flex:1 1 auto; min-height:0}
@@ -38,7 +38,18 @@
     position:fixed; bottom:12px; left:0; right:0; text-align:center;
     font:11px/1 ui-monospace,monospace; letter-spacing:.06em; color:#5d6a74}
   model-viewer{width:100%; height:100%; display:block; --poster-color:transparent;
-    cursor:nwse-resize; position:relative; z-index:1;}
+    position:relative; z-index:1;}
+  /* Corner grip is the only resize surface. It sits above the model-viewer and
+     the hotspot overlays; hidden when the card is opened on its own. */
+  .corner-grip{position:absolute; right:0; bottom:0; width:16px; height:16px;
+    z-index:6; cursor:nwse-resize; touch-action:none; opacity:0;
+    transition:opacity .15s ease;
+    background-image:
+        linear-gradient(135deg, transparent 44%, rgba(127,212,255,.85) 44%, rgba(127,212,255,.85) 56%, transparent 56%),
+        linear-gradient(135deg, transparent 64%, rgba(127,212,255,.55) 64%, rgba(127,212,255,.55) 76%, transparent 76%);}
+  @media (max-width:280px){ .corner-grip{width:13px; height:13px} }
+  #stage:hover .corner-grip, .corner-grip.dragging{opacity:1}
+  html.standalone .corner-grip{display:none}
   model-viewer:not([data-loaded]) > *{visibility:hidden}
   .card-poster{position:absolute; inset:0; width:100%; height:100%;
     object-fit:contain; pointer-events:none; z-index:0; display:block}
@@ -163,6 +174,7 @@
   </model-viewer>
   <div id="volTrack" role="slider" tabindex="0" aria-label="Volume"
        aria-valuemin="0" aria-valuemax="100" aria-valuenow="78" title="Drag or scroll to adjust volume"></div>
+  <div id="cornerGrip" class="corner-grip" role="separator" aria-label="Drag to resize" title="Drag to resize"></div>
   <div class="lamp" data-k="0"></div>
   <div class="lamp" data-k="1"></div>
   <div class="lamp" data-k="2"></div>
@@ -633,64 +645,64 @@ function emit(msg){
   try { parent.postMessage({ type: 'walkman', ...msg }, '*'); } catch (e) {}
 }
 
-/* ---- resize from the silver bezel ----
-   The deck has no frame box of its own: its metal body is the widget's edge,
-   so dragging the metal is how the widget is made bigger or smaller. A
-   pointerdown that lands on the body (not on a key, the LCD or the volume
-   rail — those are hotspots/overlays inside #mv) starts a drag, captures the
-   pointer (capture keeps delivering moves even after the cursor leaves the
-   iframe — verified in Chromium), and posts the delta to the host widget,
-   which snaps the width to grid columns and derives the height.
+/* ---- resize from the bottom-right corner grip ----
+   The deck has no frame and the model-viewer body is not a grip: only the
+   small corner grip starts a resize. It captures the pointer (capture keeps
+   delivering moves after the cursor leaves the iframe) and posts the delta to
+   the host widget, which sets a continuous pixel width and derives height.
 
    Deltas use screenX/screenY, not clientX/clientY: a widening widget can wrap
    to another grid row and move this iframe, which would shift every clientX
    mid-drag and oscillate the size. screenX is the page coordinate (verified:
    clientX + the iframe's page offset) and does not move with layout. */
 if (window.self !== window.top){
-  let bezelDrag = null;
+  const grip = $('cornerGrip');
+  let gripDrag = null;
   let lastMovedAt = 0;
   const px = e => (typeof e.screenX === 'number' ? e.screenX : e.clientX);
   const py = e => (typeof e.screenY === 'number' ? e.screenY : e.clientY);
-  const bezelDelta = e => ({ dx: px(e) - bezelDrag.x, dy: py(e) - bezelDrag.y });
-  const endBezel = e => {
-    if (!bezelDrag || e.pointerId !== bezelDrag.id) return;
-    const d = bezelDelta(e);
-    emit({ action: 'resize', phase: 'end', dx: d.dx, dy: d.dy, moved: bezelDrag.moved });
-    bezelDrag = null;
-    try { mv.releasePointerCapture(e.pointerId); } catch (err) {}
+  const gripDelta = e => ({ dx: px(e) - gripDrag.x, dy: py(e) - gripDrag.y });
+  const endGrip = e => {
+    if (!grip || !gripDrag || e.pointerId !== gripDrag.id) return;
+    const d = gripDelta(e);
+    emit({ action: 'resize', phase: 'end', dx: d.dx, dy: d.dy, moved: gripDrag.moved });
+    gripDrag = null;
+    grip.classList.remove('dragging');
+    try { grip.releasePointerCapture(e.pointerId); } catch (err) {}
   };
-  mv.addEventListener('pointerdown', e => {
-    if (e.button !== 0 || e.target !== mv) return;
-    // clientX/clientY pick the side of the deck the drag started on, so pulling
-    // the top/left bezel outward grows the widget instead of shrinking it.
-    bezelDrag = { id: e.pointerId, x: px(e), y: py(e),
-                  cx: e.clientX, cy: e.clientY, moved: false };
-    try { mv.setPointerCapture(e.pointerId); } catch (err) {}
-    emit({ action: 'resize', phase: 'start', x: e.clientX, y: e.clientY, dx: 0, dy: 0 });
-    e.preventDefault();
-  });
-  mv.addEventListener('pointermove', e => {
-    if (!bezelDrag || e.pointerId !== bezelDrag.id) return;
-    // A pointerup that lands outside every document never reaches us; the next
-    // move with no buttons down is the end of the drag.
-    if (e.buttons === 0) { endBezel(e); return; }
-    const d = bezelDelta(e);
-    if (Math.abs(d.dx) + Math.abs(d.dy) > 3) {
-      bezelDrag.moved = true;
-      lastMovedAt = performance.now();
-    }
-    emit({ action: 'resize', phase: 'move', dx: d.dx, dy: d.dy });
-  });
-  mv.addEventListener('pointerup', endBezel);
-  mv.addEventListener('pointercancel', endBezel);
-  mv.addEventListener('lostpointercapture', endBezel);
-  // Double-click the body to drop a saved size and go back to width-derived.
-  // A drag that ends in two rapid clicks must not read as a reset.
-  mv.addEventListener('dblclick', e => {
-    if (e.target !== mv) return;
-    if (performance.now() - lastMovedAt < 400) return;
-    emit({ action: 'resize', phase: 'reset' });
-  });
+  if (grip) {
+    grip.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return;
+      gripDrag = { id: e.pointerId, x: px(e), y: py(e), moved: false };
+      try { grip.setPointerCapture(e.pointerId); } catch (err) {}
+      grip.classList.add('dragging');
+      emit({ action: 'resize', phase: 'start', dx: 0, dy: 0 });
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    grip.addEventListener('pointermove', e => {
+      if (!gripDrag || e.pointerId !== gripDrag.id) return;
+      // A pointerup that lands outside every document never reaches us; the next
+      // move with no buttons down is the end of the drag.
+      if (e.buttons === 0) { endGrip(e); return; }
+      const d = gripDelta(e);
+      if (Math.abs(d.dx) + Math.abs(d.dy) > 3) {
+        gripDrag.moved = true;
+        lastMovedAt = performance.now();
+      }
+      emit({ action: 'resize', phase: 'move', dx: d.dx, dy: d.dy });
+    });
+    grip.addEventListener('pointerup', endGrip);
+    grip.addEventListener('pointercancel', endGrip);
+    grip.addEventListener('lostpointercapture', endGrip);
+    // Double-click the grip to drop a saved size and go back to width-derived.
+    // A drag that ends in two rapid clicks must not read as a reset.
+    grip.addEventListener('dblclick', e => {
+      if (performance.now() - lastMovedAt < 400) return;
+      e.preventDefault();
+      emit({ action: 'resize', phase: 'reset' });
+    });
+  }
 }
 
 function lampOn(i, ms = Infinity){

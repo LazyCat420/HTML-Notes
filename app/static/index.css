@@ -227,11 +227,11 @@ body::after {
     border-radius: 0 !important;
     box-shadow: none !important;
 }
-/* No frame means no frame to drag by: the deck's own silver bezel IS the grip.
-   The card catches the drag on its metal body and posts it to the widget, so
-   the corner grip is never decorated onto a music widget (WidgetResizer skips
-   it) — and no box is drawn while that drag runs. The CRT cabinet works the
-   same way: its bezel is the grip (youtubePlayerWidget.tvResize). */
+/* No frame means no frame to drag by: the walkman's own bottom-right corner
+   grip inside the iframe IS the resize surface. The card posts that drag to the
+   widget, so the frame corner grip is never decorated onto a music widget
+   (WidgetResizer skips it) — and no box is drawn while that drag runs. The CRT
+   cabinet works the same way: its bezel is the grip (youtubePlayerWidget.tvResize). */
 .widget-container.music-widget-root.is-resizing-bezel,
 .widget-container.music-widget-root.is-moving {
     outline: none !important;
@@ -350,8 +350,10 @@ body::after {
     /* !important so a user's saved multi-column width (written as an inline style
        by WidgetResizer) still collapses to one column on a narrow screen — an
        author !important outranks a normal inline declaration. */
-    .widget-container.col-span-2,
-    .widget-container[style*="grid-column"] { grid-column: span 1 !important; }
+    .widget-container.col-span-2:not(.music-widget-root),
+    .widget-container[style*="grid-column"]:not(.music-widget-root),
+    .widget-container.music-widget-root:not([style*="grid-column"]),
+    .widget-container.music-widget-root[style*="grid-column"]:not([style*="width"]) { grid-column: span 1 !important; }
 }
 
 /* ─── Auto-Resize & Content-Hugging ─────────────────────────────── */
@@ -3006,6 +3008,9 @@ body.has-rail .canvas-toolbar { padding-left: calc(52px + 1.5rem); }
    as the widget narrows, text shrinks to keep max words per row instead of
    cutting off. The title marquees (slides, then returns) when it overflows
    instead of truncating — every word eventually visible. */
+.widget-container.music-widget-root {
+    max-width: 100%;
+}
 .music-widget-root {
     container-type: inline-size;
 }
