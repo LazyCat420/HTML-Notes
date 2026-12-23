@@ -189,7 +189,7 @@ function faceCornerScrews(themeKey, cfg) {
     const inset = cut => Math.max(0.07, cut - 0.01);
     return [
       [-1.88, 0.92 - inset(0.28)],
-      [1.88, 0.81 - inset(0.24)],
+      [1.91, 0.55],
       [1.88, -0.93 + inset(0.10)],
       [-1.88, -0.92 + inset(0.12)],
     ];

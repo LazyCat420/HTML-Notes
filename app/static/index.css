@@ -352,7 +352,8 @@ body::after {
        author !important outranks a normal inline declaration. */
     .widget-container.col-span-2:not(.music-widget-root),
     .widget-container[style*="grid-column"]:not(.music-widget-root),
-    .widget-container.music-widget-root:not([style*="grid-column"]) { grid-column: span 1 !important; }
+    .widget-container.music-widget-root:not([style*="grid-column"]),
+    .widget-container.music-widget-root[style*="grid-column"]:not([style*="width"]) { grid-column: span 1 !important; }
 }
 
 /* ─── Auto-Resize & Content-Hugging ─────────────────────────────── */

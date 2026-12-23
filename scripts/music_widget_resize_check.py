@@ -37,9 +37,10 @@ def check(name, ok, detail=""):
 
 
 INJECT = """
-(id) => {
+({ id, saved }) => {
   document.querySelectorAll('#' + id).forEach(n => n.remove());
-  try { const s = JSON.parse(localStorage.getItem('widget_sizes') || '{}'); delete s[id];
+  try { const s = JSON.parse(localStorage.getItem('widget_sizes') || '{}');
+        if (saved === null) delete s[id]; else s[id] = saved;
         localStorage.setItem('widget_sizes', JSON.stringify(s)); } catch (e) {}
   const grid = document.querySelector('#dashboard-grid');
   const el = document.createElement('div');
@@ -54,7 +55,7 @@ INJECT = """
     </div>`;
   grid.appendChild(el);
   window.Alpine.initTree(el);
-  if (window.WidgetResizer) window.WidgetResizer.decorate(el);
+  if (window.WidgetResizer) { window.WidgetResizer.apply(el); window.WidgetResizer.decorate(el); }
   if (window.__masonryLayout) window.__masonryLayout();
   return true;
 }
@@ -121,7 +122,7 @@ with sync_playwright() as p:
     pg = b.new_page(viewport={"width": 1600, "height": 1000})
     pg.goto(HOST, wait_until="domcontentloaded")
     pg.wait_for_function("() => window.Alpine && window.WidgetResizer")
-    pg.evaluate(INJECT, WIDGET_ID)
+    pg.evaluate(INJECT, {"id": WIDGET_ID, "saved": None})
     fr = widget_frame(pg)
     if fr is None:
         print("✗ the widget iframe never appeared")
@@ -285,6 +286,26 @@ with sync_playwright() as p:
           reset["saved"] is None and reset["gridColumn"] == ""
           and reset["widthStyle"] == "" and abs(reset["ratio"] - 0.5) < 0.01,
           str(reset))
+
+    # A legacy cols-only record must collapse to the single available phone
+    # track instead of creating implicit columns.
+    pg.set_viewport_size({"width": 360, "height": 800})
+    pg.wait_for_timeout(200)
+    pg.evaluate(INJECT, {"id": WIDGET_ID, "saved": {"cols": 3, "height": 520}})
+    pg.wait_for_timeout(700)
+    legacy = pg.evaluate("""(id) => {
+      const el = document.getElementById(id);
+      const grid = document.querySelector('#dashboard-grid');
+      const gr = grid.getBoundingClientRect();
+      const r = el.getBoundingClientRect();
+      const tracks = getComputedStyle(grid).gridTemplateColumns.split(' ').filter(t => parseFloat(t) > 0);
+      return { computedCol: getComputedStyle(el).gridColumn, tracks: tracks.length,
+               w: r.width, gridW: gr.width, overflow: r.right > gr.right + 1 };
+    }""", WIDGET_ID)
+    check("a legacy saved three-column span collapses on a single-track phone dashboard",
+          legacy["tracks"] == 1 and legacy["computedCol"] == "span 1"
+          and legacy["w"] <= legacy["gridW"] + 1 and not legacy["overflow"],
+          str(legacy))
 
     b.close()
 

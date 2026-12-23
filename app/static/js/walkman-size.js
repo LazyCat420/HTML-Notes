@@ -16,17 +16,26 @@
   }
 
   function applySaved(el, size) {
-    if (!el.classList.contains('music-widget-root') || !Number.isFinite(size.width)) return false;
-    const width = `${size.width}px`;
-    if (el.style.width !== width) el.style.width = width;
+    if (!el.classList.contains('music-widget-root')) return false;
     const grid = el.closest('.dashboard-grid');
     const resizer = window.WidgetResizer;
-    if (grid && resizer) {
-      const metrics = resizer.metrics(grid);
-      const span = `span ${colsForWidth(size.width, resizer, metrics)}`;
-      if (el.style.gridColumn !== span) el.style.gridColumn = span;
+    const metrics = grid && resizer ? resizer.metrics(grid) : null;
+    if (Number.isFinite(size.width)) {
+      const width = `${size.width}px`;
+      if (el.style.width !== width) el.style.width = width;
+      if (metrics) {
+        const span = `span ${colsForWidth(size.width, resizer, metrics)}`;
+        if (el.style.gridColumn !== span) el.style.gridColumn = span;
+      }
+      return true;
     }
-    return true;
+    if (Number.isFinite(size.cols) && metrics) {
+      const span = `span ${Math.min(Math.max(size.cols, 1),
+        Math.min(resizer.MAX_COLS, metrics.trackCount))}`;
+      if (el.style.gridColumn !== span) el.style.gridColumn = span;
+      return true;
+    }
+    return false;
   }
 
   function applyDrag(widgetContext, payload, aspectRatio) {
@@ -99,7 +108,7 @@
     document.querySelectorAll('.music-widget-root').forEach(el => {
       if (!el.id || el.classList.contains('is-resizing-bezel')) return;
       const size = sizes[el.id];
-      if (size && Number.isFinite(size.width)) applySaved(el, size);
+      if (size && (Number.isFinite(size.width) || Number.isFinite(size.cols))) applySaved(el, size);
     });
   }
 

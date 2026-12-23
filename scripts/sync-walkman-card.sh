@@ -21,8 +21,12 @@ if ! grep -q 'id="cornerGrip"' "$TMP"; then
   echo "refusing to sync walkman card: $SRC/walkman-player.html has no #cornerGrip" >&2
   exit 1
 fi
-if grep -q "mv.addEventListener('pointerdown'" "$TMP"; then
+if grep -Eq "mv[[:space:]]*\.[[:space:]]*addEventListener\([[:space:]]*['\"]pointerdown['\"]" "$TMP"; then
   echo "refusing to sync walkman card: upstream still resizes from the model-viewer body" >&2
+  exit 1
+fi
+if ! grep -Eq "(^|[^A-Za-z0-9_])(grip|cornerGrip|handle)[^=;]*\.[[:space:]]*addEventListener\([[:space:]]*['\"]pointerdown['\"]" "$TMP"; then
+  echo "refusing to sync walkman card: no pointerdown resize handler is registered on #cornerGrip" >&2
   exit 1
 fi
 mkdir -p "$DST/models" "$VENDOR"

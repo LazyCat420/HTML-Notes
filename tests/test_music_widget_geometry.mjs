@@ -234,6 +234,21 @@ test("a saved pixel width restores without snapping to a column width", async ()
   assert.equal(el.style.gridColumn, "span 3", "span still covers 733 px");
 });
 
+test("legacy column-only sizes clamp to the grid's available tracks", async () => {
+  const { window: fakeWindow } = loadFactory();
+  const stub = resizerStub();
+  stub.metrics = () => ({ colWidth: 284, gap: 20, trackCount: 1 });
+  fakeWindow.WidgetResizer = stub;
+  const el = makeEl(284);
+  el.style.gridColumn = "span 3";
+  assert.equal(fakeWindow.WalkmanSize.applySaved(el, { cols: 3, height: 520 }), true);
+  assert.equal(el.style.gridColumn, "span 1", "a legacy phone span must not create implicit columns");
+  assert.equal(el.style.width, undefined, "legacy height/cols must not write a pixel width");
+  stub.metrics = () => ({ colWidth: 356, gap: 20, trackCount: 4 });
+  assert.equal(fakeWindow.WalkmanSize.applySaved(el, { cols: 3 }), true);
+  assert.equal(el.style.gridColumn, "span 3", "the saved span returns when tracks are available");
+});
+
 test("dragging out and returning to the start reconciles the final width", async () => {
   const { w, window: fakeWindow } = await mountAt(732);
   const stub = resizerStub();
