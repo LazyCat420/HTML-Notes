@@ -25,10 +25,47 @@ text = open(sys.argv[1], encoding="utf-8").read()
 if 'id="cornerGrip"' not in text:
     print("refusing to sync walkman card: upstream has no #cornerGrip", file=sys.stderr)
     sys.exit(1)
-if re.search(r'\bmv\s*(?:\?\.|\.)\s*addEventListener\s*\(\s*[\'"]pointerdown[\'"]', text, re.S):
+
+corner_lookup = re.compile(
+    r"\$\(\s*['\"]cornerGrip['\"]\s*\)|"
+    r"document\s*\.\s*(?:getElementById|querySelector)\(\s*['\"]#?cornerGrip['\"]\s*\)",
+    re.S,
+)
+mv_lookup = re.compile(
+    r"document\s*\.\s*(?:getElementById|querySelector)\(\s*['\"]#?(?:mv|model-viewer)['\"]\s*\)|"
+    r"\bmodel-viewer\b|\bmodelViewer\b",
+    re.S,
+)
+aliases = {}
+
+def kind(expr):
+    expr = expr.strip()
+    if re.fullmatch(r"[A-Za-z_$][\w$]*", expr):
+        return aliases.get(expr, "mv" if expr == "mv" else "other")
+    if corner_lookup.search(expr):
+        return "corner"
+    if mv_lookup.search(expr) or re.search(r"^\s*mv\b", expr):
+        return "mv"
+    return "other"
+
+decls = re.findall(r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*([^;]+);", text, re.S)
+for _ in range(3):
+    for name, expr in decls:
+        aliases[name] = kind(expr)
+
+targets = []
+for match in re.finditer(
+    r"(?P<target>document\s*\.\s*(?:getElementById|querySelector)\s*\([^)]*\)|\$\([^)]*\)|[A-Za-z_$][\w$]*)"
+    r"\s*(?:\?\.|\.)\s*addEventListener\s*\(\s*['\"]pointerdown['\"]",
+    text,
+    re.S,
+):
+    targets.append(match.group("target"))
+resolved = [kind(target) for target in targets]
+if "mv" in resolved:
     print("refusing to sync walkman card: upstream still resizes from the model-viewer body", file=sys.stderr)
     sys.exit(1)
-if not re.search(r'\b(?:grip|cornerGrip|handle)\s*(?:\?\.|\.)\s*addEventListener\s*\(\s*[\'"]pointerdown[\'"]', text, re.S):
+if "corner" not in resolved:
     print("refusing to sync walkman card: no pointerdown resize handler is registered on #cornerGrip", file=sys.stderr)
     sys.exit(1)
 PY

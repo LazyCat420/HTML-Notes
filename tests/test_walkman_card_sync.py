@@ -76,6 +76,33 @@ def test_sync_accepts_multiline_corner_listener(tmp_path):
     assert 'id="cornerGrip"' in sentinel
 
 
+def test_sync_rejects_grip_alias_bound_to_model_viewer(tmp_path):
+    upstream = """
+    <div id="cornerGrip"></div>
+    <script>
+      const grip = mv;
+      grip.addEventListener('pointerdown', startBody);
+    </script>
+    """
+    result, sentinel = run_sync(tmp_path, upstream)
+    assert result.returncode != 0
+    assert "model-viewer body" in result.stderr
+    assert sentinel == "existing corner-grip card\n"
+
+
+def test_sync_accepts_direct_corner_lookup_listener(tmp_path):
+    upstream = """
+    <div id="cornerGrip"></div>
+    <script>
+      document.getElementById('cornerGrip').addEventListener(
+        'pointerdown', startCorner);
+    </script>
+    """
+    result, sentinel = run_sync(tmp_path, upstream)
+    assert result.returncode == 0
+    assert 'id="cornerGrip"' in sentinel
+
+
 def test_sync_rejects_grip_without_pointerdown_handler(tmp_path):
     upstream = """
     <div id="cornerGrip"></div>
