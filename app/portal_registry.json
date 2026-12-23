@@ -153,6 +153,22 @@
         "documentation"
       ]
     },
+    "gitea": {
+      "name": "Gitea",
+      "icon": "☕",
+      "icon_svg": "icons/gitea.svg",
+      "launch_url": "http://10.0.0.16:8418/",
+      "client": true,
+      "description": "Local Git server (NAS backup of the sun repos)",
+      "aliases": [
+        "git",
+        "gitea",
+        "git ui",
+        "nas git",
+        "git server",
+        "git backup"
+      ]
+    },
     "office-client": {
       "_why": "Access through trading-client directly; hidden from independent launcher / side panel per user instruction.",
       "hidden": true,
