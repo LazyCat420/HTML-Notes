@@ -78,6 +78,18 @@ def _apply_registry_curation(apps: Dict[str, dict], reg_apps: dict) -> None:
     for app_id, entry in reg_apps.items():
         if not isinstance(entry, dict) or entry.get("retired") is True:
             continue
+        canonical_url = (entry.get("launch_url") or "").rstrip("/")
+        if canonical_url:
+            dupes = [aid for aid, app in apps.items()
+                     if aid != app_id and (app.get("launch_url") or "").rstrip("/") == canonical_url]
+            canonical = apps.get(app_id)
+            for aid in dupes:
+                discovered = apps.pop(aid)
+                if canonical is None:
+                    canonical = dict(discovered)
+                    canonical["id"] = app_id
+            if canonical is not None:
+                apps[app_id] = canonical
         if app_id not in apps:
             # Synthetic launch target: curated but unknown to portal (a plain
             # website, a desktop link, a not-yet-registered service).

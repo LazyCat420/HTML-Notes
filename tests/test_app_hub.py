@@ -605,8 +605,12 @@ async def test_discovered_gitea_is_retired_and_alias_resolves_to_sync_hub(monkey
     async def fake_probe(app_id, url):
         return True
     async def fake_docker():
-        return [{"name": "sun-gitea-1", "state": "running", "device": "server",
-                 "ports": [{"publicPort": 8418, "type": "tcp"}]}]
+        return [
+            {"name": "sun-gitea-1", "state": "running", "device": "server",
+             "ports": [{"publicPort": 8418, "type": "tcp"}]},
+            {"name": "sun-sync-hub-1", "state": "running", "device": "server",
+             "ports": [{"publicPort": 3005, "type": "tcp"}]},
+        ]
 
     monkeypatch.setattr(portal, "_fetch_portal_raw", fake_portal_raw)
     monkeypatch.setattr(portal, "_probe_serves_html", fake_probe)
@@ -619,6 +623,10 @@ async def test_discovered_gitea_is_retired_and_alias_resolves_to_sync_hub(monkey
     assert not any("gitea" in aid for aid in ids)
     assert not any(":8418" in (a.get("launch_url") or "") for a in data["apps"])
     assert "sync-hub" in ids
+    sync_launchers = [a for a in data["apps"]
+                      if (a.get("launch_url") or "").rstrip("/") == "http://10.0.0.16:3005"]
+    assert [a["id"] for a in sync_launchers] == ["sync-hub"]
+    assert not any("sun-sync-hub" in aid for aid in ids)
     app, cands = portal.resolve_portal_app("gitea", data["apps"], strict=True)
     assert app and app["id"] == "sync-hub"
     assert cands == [] or all(c["id"] == "sync-hub" for c in cands)
@@ -631,6 +639,12 @@ async def test_discovered_gitea_is_retired_and_alias_resolves_to_sync_hub(monkey
         assert "gitea" not in by_id
         for key, value in legacy.items():
             assert by_id["sync-hub"][key] is value
+
+    # Hiding through the migrated Gitea preference also removes the canonical Sync Hub launcher.
+    monkeypatch.setattr(portal, "_load_portal_overrides", lambda: {"gitea": {"hidden": True}})
+    hidden = await portal.get_portal_apps()
+    assert not any((a.get("launch_url") or "").rstrip("/") == "http://10.0.0.16:3005"
+                   for a in hidden["apps"])
 
     # A newer Sync Hub preference wins per flag; other legacy flags still carry over.
     monkeypatch.setattr(
