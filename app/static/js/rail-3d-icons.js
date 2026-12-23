@@ -21,7 +21,7 @@ export const REPO_SHAPES = Object.freeze({
     'drift-king': 'car',
     'pinball-knight': 'knight',
     'treesearch-client': 'tree',
-    'gitea': 'git',
+    'sync-hub': 'git',
 });
 
 export function resolveRepoShape(appId) {

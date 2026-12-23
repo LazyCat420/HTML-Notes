@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="bg-sync-hub" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#08131f"/>
+      <stop offset="100%" stop-color="#132b47"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="64" height="64" rx="12" fill="url(#bg-sync-hub)"/>
+
+  <!-- centered sync ring: centered at (32,32), r=19, gap at top -->
+  <path d="M 46.55 19.79 A 19 19 0 1 1 17.45 19.79" fill="none" stroke="#38bdf8" stroke-width="2.6" stroke-linecap="round"/>
+  <!-- arrowhead at the leading (top-left) endpoint, pointing clockwise into the gap -->
+  <path d="M 20.02 16.73 L 17.95 24.78 L 12.40 20.16 Z" fill="#38bdf8"/>
+
+  <!-- git branch -->
+  <line x1="26" y1="21" x2="26" y2="43" stroke="#e0f2fe" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="M26 31 H34 Q37 31 37 34 V39.5" fill="none" stroke="#7dd3fc" stroke-width="2.4" stroke-linecap="round"/>
+  <circle cx="26" cy="21" r="3.4" fill="#e0f2fe"/>
+  <circle cx="26" cy="43" r="3.4" fill="#e0f2fe"/>
+  <circle cx="37" cy="39.5" r="3.4" fill="#7dd3fc"/>
+</svg>

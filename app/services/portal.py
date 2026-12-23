@@ -66,11 +66,64 @@ def _load_portal_overrides() -> dict:
         return {}
 
 
+def _apply_registry_curation(apps: Dict[str, dict], reg_apps: dict) -> None:
+    for app_id, entry in reg_apps.items():
+        if isinstance(entry, dict) and entry.get("retired") is True:
+            legacy_url = (entry.get("launch_url") or "").rstrip("/")
+            stale = [aid for aid, app in apps.items()
+                     if aid == app_id or aid.endswith(f"-{app_id}")
+                     or (legacy_url and (app.get("launch_url") or "").rstrip("/") == legacy_url)]
+            for aid in stale:
+                apps.pop(aid, None)
+    for app_id, entry in reg_apps.items():
+        if not isinstance(entry, dict) or entry.get("retired") is True:
+            continue
+        canonical_url = (entry.get("launch_url") or "").rstrip("/")
+        if canonical_url:
+            dupes = [aid for aid, app in apps.items()
+                     if aid != app_id and (app.get("launch_url") or "").rstrip("/") == canonical_url]
+            canonical = apps.get(app_id)
+            for aid in dupes:
+                discovered = apps.pop(aid)
+                if canonical is None:
+                    canonical = dict(discovered)
+                    canonical["id"] = app_id
+            if canonical is not None:
+                apps[app_id] = canonical
+        if app_id not in apps:
+            # Synthetic launch target: curated but unknown to portal (a plain
+            # website, a desktop link, a not-yet-registered service).
+            apps[app_id] = {
+                "id": app_id, "name": app_id, "description": "", "icon": "🌐",
+                "icon_url": "", "launch_url": "", "status": "unknown", "latency_ms": None,
+                "project_type": "Link", "device": "", "pinned": False,
+                "hidden": False, "has_container": False, "repo": "",
+                "aliases": [],
+            }
+        _apply_curation(apps[app_id], entry)
+
+
+def _portal_overrides_with_legacy_migration() -> dict:
+    """Carry legacy `gitea` pin/hide defaults to `sync-hub` per flag, with any
+    explicit sync-hub value winning."""
+    overrides = _load_portal_overrides()
+    legacy = overrides.get("gitea")
+    if isinstance(legacy, dict):
+        current = overrides.get("sync-hub")
+        merged = {k: v for k, v in legacy.items() if k in ("hidden", "pinned")}
+        if isinstance(current, dict):
+            merged.update(current)
+        if merged != current:
+            overrides = dict(overrides)
+            overrides["sync-hub"] = merged
+    return overrides
+
+
 def set_portal_override(app_id: str, hidden: Optional[bool] = None,
                         pinned: Optional[bool] = None) -> dict:
     """Merge one app's runtime curation into the DB overlay and return the
     stored overlay. Passing None leaves that flag as it was."""
-    overrides = _load_portal_overrides()
+    overrides = _portal_overrides_with_legacy_migration()
     entry = dict(overrides.get(app_id) or {})
     if hidden is not None:
         entry["hidden"] = bool(hidden)
@@ -369,22 +422,9 @@ async def get_portal_apps(include_hidden: bool = False) -> dict:
         if any(fnmatch.fnmatch(app["id"], pat) for pat in hide_patterns):
             app["hidden"] = True
 
-    for app_id, entry in reg_apps.items():
-        if not isinstance(entry, dict):
-            continue
-        if app_id not in apps:
-            # Synthetic launch target: curated but unknown to portal (a plain
-            # website, a desktop link, a not-yet-registered service).
-            apps[app_id] = {
-                "id": app_id, "name": app_id, "description": "", "icon": "🌐",
-                "icon_url": "", "launch_url": "", "status": "unknown", "latency_ms": None,
-                "project_type": "Link", "device": "", "pinned": False,
-                "hidden": False, "has_container": False, "repo": "",
-                "aliases": [],
-            }
-        _apply_curation(apps[app_id], entry)
+    _apply_registry_curation(apps, reg_apps)
 
-    for app_id, entry in _load_portal_overrides().items():
+    for app_id, entry in _portal_overrides_with_legacy_migration().items():
         if app_id in apps and isinstance(entry, dict):
             _apply_curation(apps[app_id], entry)
 

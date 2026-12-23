@@ -586,6 +586,90 @@ async def test_portal_registry_icon_url_and_office_client_curation():
     assert apps["drift-king"].get("hidden") is True
     assert apps["pinball-knight"].get("hidden") is True
     assert apps["treesearch-client"].get("hidden") is True
+    assert apps["gitea"].get("hidden") is True
+    assert apps["gitea"].get("client") is False
+    assert apps["sync-hub"].get("launch_url") == "http://10.0.0.16:3005/"
+
+
+@pytest.mark.asyncio
+async def test_discovered_gitea_is_retired_and_alias_resolves_to_sync_hub(monkeypatch):
+    async def fake_portal_raw():
+        return {
+            "services": [
+                {"id": "gitea", "name": "Gitea", "url": "http://10.0.0.16:8418",
+                 "healthy": True, "checkedAt": "2026-12-23T00:00:00Z", "projectType": "Client",
+                 "dockerProject": "gitea"},
+            ],
+            "infrastructure": [],
+        }
+    async def fake_probe(app_id, url):
+        return True
+    async def fake_docker():
+        return [
+            {"name": "sun-gitea-1", "state": "running", "device": "server",
+             "ports": [{"publicPort": 8418, "type": "tcp"}]},
+            {"name": "sun-sync-hub-1", "state": "running", "device": "server",
+             "ports": [{"publicPort": 3005, "type": "tcp"}]},
+        ]
+
+    monkeypatch.setattr(portal, "_fetch_portal_raw", fake_portal_raw)
+    monkeypatch.setattr(portal, "_probe_serves_html", fake_probe)
+    monkeypatch.setattr(portal, "_fetch_docker_containers_raw", fake_docker)
+    monkeypatch.setattr(portal, "_load_portal_overrides", lambda: {})
+
+    data = await portal.get_portal_apps(include_hidden=True)
+    ids = {a["id"] for a in data["apps"]}
+    assert "gitea" not in ids
+    assert not any("gitea" in aid for aid in ids)
+    assert not any(":8418" in (a.get("launch_url") or "") for a in data["apps"])
+    assert "sync-hub" in ids
+    sync_launchers = [a for a in data["apps"]
+                      if (a.get("launch_url") or "").rstrip("/") == "http://10.0.0.16:3005"]
+    assert [a["id"] for a in sync_launchers] == ["sync-hub"]
+    assert not any("sun-sync-hub" in aid for aid in ids)
+    app, cands = portal.resolve_portal_app("gitea", data["apps"], strict=True)
+    assert app and app["id"] == "sync-hub"
+    assert cands == [] or all(c["id"] == "sync-hub" for c in cands)
+
+    # Persisted legacy gitea pin/hide choices move to Sync Hub and never restore Gitea.
+    for legacy in ({"pinned": True}, {"hidden": True}, {"hidden": False}):
+        monkeypatch.setattr(portal, "_load_portal_overrides", lambda l=legacy: {"gitea": dict(l)})
+        migrated = await portal.get_portal_apps(include_hidden=True)
+        by_id = {a["id"]: a for a in migrated["apps"]}
+        assert "gitea" not in by_id
+        for key, value in legacy.items():
+            assert by_id["sync-hub"][key] is value
+
+    # Hiding through the migrated Gitea preference also removes the canonical Sync Hub launcher.
+    monkeypatch.setattr(portal, "_load_portal_overrides", lambda: {"gitea": {"hidden": True}})
+    hidden = await portal.get_portal_apps()
+    assert not any((a.get("launch_url") or "").rstrip("/") == "http://10.0.0.16:3005"
+                   for a in hidden["apps"])
+
+    # A newer Sync Hub preference wins per flag; other legacy flags still carry over.
+    monkeypatch.setattr(
+        portal, "_load_portal_overrides",
+        lambda: {"gitea": {"pinned": True, "hidden": True}, "sync-hub": {"pinned": False}},
+    )
+    own = await portal.get_portal_apps(include_hidden=True)
+    sync_app = {a["id"]: a for a in own["apps"]}["sync-hub"]
+    assert sync_app["pinned"] is False
+    assert sync_app["hidden"] is True
+
+    # A partial write starts from the migrated state so the other inherited flag survives.
+    for legacy, update, expected in (
+        ({"hidden": True}, {"pinned": True}, {"hidden": True, "pinned": True}),
+        ({"pinned": True}, {"hidden": False}, {"pinned": True, "hidden": False}),
+    ):
+        state = {"gitea": dict(legacy)}
+        monkeypatch.setattr(portal, "_load_portal_overrides", lambda s=state: dict(s))
+        monkeypatch.setattr(
+            portal.database, "set_widget_state",
+            lambda key, raw, s=state: (s.clear(), s.update(json.loads(raw))),
+        )
+        portal.set_portal_override("sync-hub", **update)
+        stored = portal._portal_overrides_with_legacy_migration()["sync-hub"]
+        assert stored == expected
 
 
 @pytest.mark.asyncio
@@ -644,7 +728,7 @@ async def test_offline_portal_returns_all_curated_apps(monkeypatch):
     expected_curated = [
         "trading-client", "music-player", "html-notes", "braindeadbot-client",
         "youtube-wallgarden", "portal-client",
-        "prism-client", "spark-console", "doc-client", "gitea"
+        "prism-client", "spark-console", "doc-client", "sync-hub"
     ]
     for exp in expected_curated:
         assert exp in app_ids, f"Expected {exp} in offline apps list"
@@ -767,7 +851,7 @@ def test_vector_svg_and_clean_png_icons_exist():
     expected_icons = [
         "trading-client", "music-player", "html-notes", "braindeadbot-client",
         "youtube-wallgarden", "portal-client",
-        "prism-client", "spark-console", "doc-client", "gitea"
+        "prism-client", "spark-console", "doc-client", "sync-hub"
     ]
     for name in expected_icons:
         svg_path = icons_dir / f"{name}.svg"
