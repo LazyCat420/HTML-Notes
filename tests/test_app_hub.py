@@ -592,7 +592,7 @@ async def test_portal_registry_icon_url_and_office_client_curation():
 
 
 @pytest.mark.asyncio
-async def test_discovered_gitea_is_hidden_and_alias_resolves_to_sync_hub(monkeypatch):
+async def test_discovered_gitea_is_retired_and_alias_resolves_to_sync_hub(monkeypatch):
     async def fake_portal_raw():
         return {
             "services": [
@@ -606,11 +606,10 @@ async def test_discovered_gitea_is_hidden_and_alias_resolves_to_sync_hub(monkeyp
         return True
 
     monkeypatch.setattr(portal, "_fetch_portal_raw", fake_portal_raw)
-    monkeypatch.setattr(portal, "_fetch_docker_containers_raw", lambda: _no_containers())
     monkeypatch.setattr(portal, "_probe_serves_html", fake_probe)
     monkeypatch.setattr(portal, "_load_portal_overrides", lambda: {})
 
-    data = await portal.get_portal_apps()
+    data = await portal.get_portal_apps(include_hidden=True)
     ids = {a["id"] for a in data["apps"]}
     assert "gitea" not in ids
     assert "sync-hub" in ids
@@ -618,9 +617,22 @@ async def test_discovered_gitea_is_hidden_and_alias_resolves_to_sync_hub(monkeyp
     assert app and app["id"] == "sync-hub"
     assert cands == [] or all(c["id"] == "sync-hub" for c in cands)
 
+    # Persisted legacy gitea pin/hide choices move to Sync Hub and never restore Gitea.
+    for legacy in ({"pinned": True}, {"hidden": True}, {"hidden": False}):
+        monkeypatch.setattr(portal, "_load_portal_overrides", lambda l=legacy: {"gitea": dict(l)})
+        migrated = await portal.get_portal_apps(include_hidden=True)
+        by_id = {a["id"]: a for a in migrated["apps"]}
+        assert "gitea" not in by_id
+        for key, value in legacy.items():
+            assert by_id["sync-hub"][key] is value
 
-async def _no_containers():
-    return []
+    # A newer Sync Hub preference wins over the legacy Gitea one.
+    monkeypatch.setattr(
+        portal, "_load_portal_overrides",
+        lambda: {"gitea": {"pinned": True}, "sync-hub": {"pinned": False}},
+    )
+    own = await portal.get_portal_apps(include_hidden=True)
+    assert {a["id"]: a for a in own["apps"]}["sync-hub"]["pinned"] is False
 
 
 @pytest.mark.asyncio

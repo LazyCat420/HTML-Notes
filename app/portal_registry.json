@@ -175,7 +175,8 @@
       ]
     },
     "gitea": {
-      "_why": "Replaced by self-hosted Sync Hub at :3005; hide live Gitea discovery on :8418.",
+      "_why": "Replaced by self-hosted Sync Hub at :3005; drop live Gitea discovery on :8418.",
+      "retired": true,
       "hidden": true,
       "client": false
     },
