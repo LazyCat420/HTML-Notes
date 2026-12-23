@@ -604,14 +604,20 @@ async def test_discovered_gitea_is_retired_and_alias_resolves_to_sync_hub(monkey
         }
     async def fake_probe(app_id, url):
         return True
+    async def fake_docker():
+        return [{"name": "sun-gitea-1", "state": "running", "device": "server",
+                 "ports": [{"publicPort": 8418, "type": "tcp"}]}]
 
     monkeypatch.setattr(portal, "_fetch_portal_raw", fake_portal_raw)
     monkeypatch.setattr(portal, "_probe_serves_html", fake_probe)
+    monkeypatch.setattr(portal, "_fetch_docker_containers_raw", fake_docker)
     monkeypatch.setattr(portal, "_load_portal_overrides", lambda: {})
 
     data = await portal.get_portal_apps(include_hidden=True)
     ids = {a["id"] for a in data["apps"]}
     assert "gitea" not in ids
+    assert not any("gitea" in aid for aid in ids)
+    assert not any(":8418" in (a.get("launch_url") or "") for a in data["apps"])
     assert "sync-hub" in ids
     app, cands = portal.resolve_portal_app("gitea", data["apps"], strict=True)
     assert app and app["id"] == "sync-hub"
@@ -626,13 +632,30 @@ async def test_discovered_gitea_is_retired_and_alias_resolves_to_sync_hub(monkey
         for key, value in legacy.items():
             assert by_id["sync-hub"][key] is value
 
-    # A newer Sync Hub preference wins over the legacy Gitea one.
+    # A newer Sync Hub preference wins per flag; other legacy flags still carry over.
     monkeypatch.setattr(
         portal, "_load_portal_overrides",
-        lambda: {"gitea": {"pinned": True}, "sync-hub": {"pinned": False}},
+        lambda: {"gitea": {"pinned": True, "hidden": True}, "sync-hub": {"pinned": False}},
     )
     own = await portal.get_portal_apps(include_hidden=True)
-    assert {a["id"]: a for a in own["apps"]}["sync-hub"]["pinned"] is False
+    sync_app = {a["id"]: a for a in own["apps"]}["sync-hub"]
+    assert sync_app["pinned"] is False
+    assert sync_app["hidden"] is True
+
+    # A partial write starts from the migrated state so the other inherited flag survives.
+    for legacy, update, expected in (
+        ({"hidden": True}, {"pinned": True}, {"hidden": True, "pinned": True}),
+        ({"pinned": True}, {"hidden": False}, {"pinned": True, "hidden": False}),
+    ):
+        state = {"gitea": dict(legacy)}
+        monkeypatch.setattr(portal, "_load_portal_overrides", lambda s=state: dict(s))
+        monkeypatch.setattr(
+            portal.database, "set_widget_state",
+            lambda key, raw, s=state: (s.clear(), s.update(json.loads(raw))),
+        )
+        portal.set_portal_override("sync-hub", **update)
+        stored = portal._portal_overrides_with_legacy_migration()["sync-hub"]
+        assert stored == expected
 
 
 @pytest.mark.asyncio

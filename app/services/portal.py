@@ -68,10 +68,15 @@ def _load_portal_overrides() -> dict:
 
 def _apply_registry_curation(apps: Dict[str, dict], reg_apps: dict) -> None:
     for app_id, entry in reg_apps.items():
-        if not isinstance(entry, dict):
-            continue
-        if entry.get("retired") is True:
-            apps.pop(app_id, None)
+        if isinstance(entry, dict) and entry.get("retired") is True:
+            legacy_url = (entry.get("launch_url") or "").rstrip("/")
+            stale = [aid for aid, app in apps.items()
+                     if aid == app_id or aid.endswith(f"-{app_id}")
+                     or (legacy_url and (app.get("launch_url") or "").rstrip("/") == legacy_url)]
+            for aid in stale:
+                apps.pop(aid, None)
+    for app_id, entry in reg_apps.items():
+        if not isinstance(entry, dict) or entry.get("retired") is True:
             continue
         if app_id not in apps:
             # Synthetic launch target: curated but unknown to portal (a plain
@@ -87,13 +92,18 @@ def _apply_registry_curation(apps: Dict[str, dict], reg_apps: dict) -> None:
 
 
 def _portal_overrides_with_legacy_migration() -> dict:
-    """Carry a legacy `gitea` pin/hide choice to its `sync-hub` replacement
-    unless the user already has a newer sync-hub preference."""
+    """Carry legacy `gitea` pin/hide defaults to `sync-hub` per flag, with any
+    explicit sync-hub value winning."""
     overrides = _load_portal_overrides()
     legacy = overrides.get("gitea")
-    if isinstance(legacy, dict) and "sync-hub" not in overrides:
-        overrides = dict(overrides)
-        overrides["sync-hub"] = {k: v for k, v in legacy.items() if k in ("hidden", "pinned")}
+    if isinstance(legacy, dict):
+        current = overrides.get("sync-hub")
+        merged = {k: v for k, v in legacy.items() if k in ("hidden", "pinned")}
+        if isinstance(current, dict):
+            merged.update(current)
+        if merged != current:
+            overrides = dict(overrides)
+            overrides["sync-hub"] = merged
     return overrides
 
 
@@ -101,7 +111,7 @@ def set_portal_override(app_id: str, hidden: Optional[bool] = None,
                         pinned: Optional[bool] = None) -> dict:
     """Merge one app's runtime curation into the DB overlay and return the
     stored overlay. Passing None leaves that flag as it was."""
-    overrides = _load_portal_overrides()
+    overrides = _portal_overrides_with_legacy_migration()
     entry = dict(overrides.get(app_id) or {})
     if hidden is not None:
         entry["hidden"] = bool(hidden)
