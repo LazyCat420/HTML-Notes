@@ -21,6 +21,7 @@ export const REPO_SHAPES = Object.freeze({
     'drift-king': 'car',
     'pinball-knight': 'knight',
     'treesearch-client': 'tree',
+    'gitea': 'git',
 });
 
 export function resolveRepoShape(appId) {
@@ -167,6 +168,17 @@ function buildTreeGroup(toonMaterial, edgeMaterial) {
     return iconGroup;
 }
 
+function buildGitGroup(toonMaterial, edgeMaterial) {
+    const iconGroup = new THREE.Group();
+    const node = new THREE.SphereGeometry(0.26, 8, 8);
+    addPart(iconGroup, node, toonMaterial, edgeMaterial, [-0.34, 0.46, 0]);
+    addPart(iconGroup, node.clone(), toonMaterial, edgeMaterial, [-0.34, -0.42, 0]);
+    addPart(iconGroup, node.clone(), toonMaterial, edgeMaterial, [0.42, -0.42, 0]);
+    addPart(iconGroup, new THREE.BoxGeometry(0.14, 0.88, 0.14), toonMaterial, edgeMaterial, [-0.34, 0.02, 0]);
+    addPart(iconGroup, new THREE.BoxGeometry(0.76, 0.14, 0.14), toonMaterial, edgeMaterial, [0.04, -0.42, 0]);
+    return iconGroup;
+}
+
 function buildRepoGroup(shape, toonMaterial, edgeMaterial) {
     switch (shape) {
         case 'notes': return buildNotesGroup(toonMaterial, edgeMaterial);
@@ -189,6 +201,7 @@ function buildRepoGroup(shape, toonMaterial, edgeMaterial) {
         case 'car': return buildCarGroup(toonMaterial, edgeMaterial);
         case 'knight': return buildKnightGroup(toonMaterial, edgeMaterial);
         case 'tree': return buildTreeGroup(toonMaterial, edgeMaterial);
+        case 'git': return buildGitGroup(toonMaterial, edgeMaterial);
         default: {
             const iconGroup = new THREE.Group();
             addPart(iconGroup, new THREE.OctahedronGeometry(0.76, 0), toonMaterial, edgeMaterial);
