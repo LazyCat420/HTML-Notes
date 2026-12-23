@@ -644,7 +644,7 @@ async def test_offline_portal_returns_all_curated_apps(monkeypatch):
     expected_curated = [
         "trading-client", "music-player", "html-notes", "braindeadbot-client",
         "youtube-wallgarden", "portal-client",
-        "prism-client", "spark-console", "doc-client", "gitea"
+        "prism-client", "spark-console", "doc-client", "sync-hub"
     ]
     for exp in expected_curated:
         assert exp in app_ids, f"Expected {exp} in offline apps list"
@@ -767,7 +767,7 @@ def test_vector_svg_and_clean_png_icons_exist():
     expected_icons = [
         "trading-client", "music-player", "html-notes", "braindeadbot-client",
         "youtube-wallgarden", "portal-client",
-        "prism-client", "spark-console", "doc-client", "gitea"
+        "prism-client", "spark-console", "doc-client", "sync-hub"
     ]
     for name in expected_icons:
         svg_path = icons_dir / f"{name}.svg"

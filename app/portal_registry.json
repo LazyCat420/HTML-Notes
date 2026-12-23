@@ -153,21 +153,25 @@
         "documentation"
       ]
     },
-    "gitea": {
-      "name": "Gitea",
-      "icon": "☕",
-      "icon_url": "icons/gitea.png",
-      "icon_svg": "icons/gitea.svg",
-      "launch_url": "http://10.0.0.16:8418/",
+    "sync-hub": {
+      "name": "Sync Hub",
+      "icon": "🔁",
+      "icon_url": "icons/sync-hub.png",
+      "icon_svg": "icons/sync-hub.svg",
+      "launch_url": "http://10.0.0.16:3005/",
       "client": true,
-      "description": "Local Git server (NAS backup of the sun repos)",
+      "description": "Local Git server and repository viewer (self-hosted on NAS)",
       "aliases": [
         "git",
-        "gitea",
+        "sync hub",
+        "sync",
         "git ui",
         "nas git",
         "git server",
-        "git backup"
+        "git backup",
+        "gitea",
+        "repos",
+        "repositories"
       ]
     },
     "office-client": {

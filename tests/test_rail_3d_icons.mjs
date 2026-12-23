@@ -23,7 +23,7 @@ test('every live and workspace repo maps to a distinct 3D monochrome silhouette'
         'drift-king',
         'pinball-knight',
         'treesearch-client',
-        'gitea',
+        'sync-hub',
     ];
     const resolved = liveRepos.map((id) => resolveRepoShape(id));
     assert.equal(new Set(resolved).size, liveRepos.length, `expected 13 unique shapes, got ${resolved}`);
