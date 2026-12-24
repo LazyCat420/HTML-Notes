@@ -125,11 +125,17 @@ function refreshLcd(ctl) {
 function perfAction(ctl, action, index) {
   if (action !== 'key') return;
   if (index === 1) {
+    if (ctl.state.playing) advanceClock(ctl);
     ctl.state.playing = !ctl.state.playing;
     refreshLcd(ctl);
     ctl.refs.refreshPlayGlyph();
   } else if (index === 2) {
-    if (ctl.state.playing) { ctl.state.playing = false; refreshLcd(ctl); ctl.refs.refreshPlayGlyph(); }
+    if (ctl.state.playing) {
+      advanceClock(ctl);
+      ctl.state.playing = false;
+      refreshLcd(ctl);
+      ctl.refs.refreshPlayGlyph();
+    }
   } else if (index === 0) {
     ctl.state.track = (ctl.state.track + TRACKS.length - 1) % TRACKS.length;
     ctl.state.elapsed = 0; ctl.lastSecond = 0;
@@ -356,7 +362,9 @@ function makePlayerApi(ctl) {
     render: () => render(ctl),
     get playing() { return ctl.state.playing; },
     setPlaying(next) {
-      ctl.state.playing = !!next;
+      const nextOn = !!next;
+      if (!nextOn && ctl.state.playing) advanceClock(ctl);
+      ctl.state.playing = nextOn;
       refreshLcd(ctl);
       ctl.refs.refreshPlayGlyph();
       if (ctl.reducedMotion) render(ctl);
@@ -374,12 +382,12 @@ export function createWalkman(canvas, themeKey, options = {}) {
     ? options.reducedMotion
     : (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   const interactive = options.interactive !== false;
-  let renderer;
+  let renderer, ctl;
   try {
     renderer = new THREE.WebGLRenderer({
       canvas, antialias: true, alpha: true, powerPreference: 'high-performance',
     });
-    const ctl = {
+    ctl = {
       canvas, renderer, theme, cfg, interactive, reducedMotion,
       ...setupView(renderer, theme.key, cfg),
       visible: true, pageVisible: !document.hidden, rafId: 0, lastTs: 0,
@@ -395,7 +403,9 @@ export function createWalkman(canvas, themeKey, options = {}) {
     if (!reducedMotion) { schedule(ctl); scheduleClock(ctl); }
     return makePlayerApi(ctl);
   } catch (err) {
-    if (renderer) {
+    if (ctl) {
+      try { disposeCtl(ctl); } catch (disposeErr) { /* ignore */ }
+    } else if (renderer) {
       try { renderer.dispose(); } catch (disposeErr) { /* ignore */ }
     }
     return makeFallback(canvas, theme);
