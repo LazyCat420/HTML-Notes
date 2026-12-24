@@ -1514,7 +1514,8 @@ body.rail-expanded .rail-settings-drawer {
     color: var(--pn-carbon) !important;
 }
 
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .widget-header .close-widget-btn:hover {
+:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .widget-header .close-widget-btn:hover,
+:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .glass-card-header .close-widget-btn:hover {
     color: #66645e !important;
 }
 
@@ -1545,7 +1546,7 @@ body.rail-expanded .rail-settings-drawer {
     color: var(--pn-carbon) !important;
 }
 
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .glass-card-title {
+:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .glass-card-header .glass-card-title {
     color: var(--pn-carbon) !important;
     text-shadow: none !important;
 }
@@ -1568,11 +1569,6 @@ body.rail-expanded .rail-settings-drawer {
 :root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .close-widget-btn:hover {
     color: var(--pn-bone) !important;
     text-shadow: none !important;
-}
-
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .widget-header .close-widget-btn:hover,
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .glass-card-header .close-widget-btn:hover {
-    color: #66645e !important;
 }
 
 /* News / data card details. */
@@ -1634,6 +1630,7 @@ body.rail-expanded .rail-settings-drawer {
 }
 
 :root body .widget-container.youtube-player[class] > .widget-header {
+    flex: 0 0 18px !important;
     height: 18px !important;
     min-height: 0 !important;
     padding: 0 8px !important;
@@ -1667,10 +1664,11 @@ body.rail-expanded .rail-settings-drawer {
     box-shadow: none !important;
 }
 
-:root body .widget-container.youtube-player iframe {
+:root body .widget-container.youtube-player[class] iframe {
     background: var(--pn-carbon) !important;
     border: 0 !important;
     border-radius: 0 0 14px 14px !important;
+    box-shadow: none !important;
 }
 
 /* Widget chrome controls follow the paper shell instead of cyan HUD. */

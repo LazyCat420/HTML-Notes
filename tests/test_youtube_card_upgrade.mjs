@@ -15,7 +15,9 @@ function makeElement(tag) {
     tag,
     id: "",
     className: "",
+    title: "",
     innerHTML: "",
+    get outerHTML() { return `<${this.tag} class="${this.className}" title="${this.title}">${this.innerHTML}</${this.tag}>`; },
     textContent: "",
     children: [],
     parentNode: null,
@@ -94,9 +96,21 @@ test("saved v2 cards keep their iframe and drop old overlay children in place", 
   assert.equal(iframeEl.getAttribute(":src"), "'/static/crt/player.html?v=3'");
   assert.equal(iframeEl.getAttribute("src"), "/static/crt/player.html?v=3");
   assert.equal(iframeEl.getAttribute("title"), "YouTube video widget");
+  assert.equal(iframeEl.className, "w-full flex-1 min-h-0 border-none block");
   assert.equal(widget.children.length, 2, "only the drag bar and player iframe remain");
   assert.ok(widget.children[0].className.includes("tv-drag-bar"));
   assert.equal(widget.children[1], iframeEl);
+});
+
+test("in-place upgrades and legacy rebuilds share one TV drag header", () => {
+  const helper = loadHelper();
+  const saved = makeWidget('youtubePlayerWidget("abc123DEF45", "T")');
+  helper.upgradeYoutubeWidget(saved.widget);
+  const inPlaceHeader = saved.widget.children[0];
+  const legacy = makeWidget("youtubePlayerWidget('old', 'Old')");
+  const rebuilt = helper.upgradeYoutubeWidget(legacy.widget);
+  const rebuiltHeader = rebuilt.innerHTML.match(/<div class="widget-header tv-drag-bar"[\s\S]*?<\/div>/)[0];
+  assert.equal(inPlaceHeader.outerHTML, rebuiltHeader, "both recovery paths must emit the same header");
 });
 
 test("legacy rebuilds preserve candidates, search query and drop overlays", () => {
@@ -109,6 +123,7 @@ test("legacy rebuilds preserve candidates, search query and drop overlays", () =
   assert.equal(result.getAttribute("x-data"),
     'youtubePlayerWidget("old_video_id", "Old Title", ["bbbbbbbbbbb","ccccccccccc"], "lofi, beats")');
   assert.match(result.innerHTML, /widget-header tv-drag-bar/);
+  assert.match(result.innerHTML, /tv-drag-label">TV/);
   assert.match(result.innerHTML, /\/static\/crt\/player\.html\?v=3/);
   assert.equal((result.innerHTML.match(/<iframe\b/g) || []).length, 1);
   assert.doesNotMatch(result.innerHTML, /x-text="title"|close-widget-btn|<button|ctl-vote/,

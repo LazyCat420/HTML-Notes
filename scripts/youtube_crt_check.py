@@ -16,6 +16,7 @@ import sys
 import time
 from playwright.sync_api import sync_playwright
 
+from tv_card_state import card_ready, shown_video_id, video_id_from
 from tv_geometry import (
     TV_ASPECT,
     TV_CHROME_H,
@@ -124,6 +125,7 @@ CARD = """
     nosigOn: nosig ? nosig.classList.contains('on') : false,
     nosigMsg: nosig ? (nosig.querySelector('.msg') || {}).textContent : '',
     nosigLink: nosig ? (nosig.querySelector('a') || {}).className : '',
+    nosigHref: nosig && nosig.querySelector('a') ? (nosig.querySelector('a').getAttribute('href') || '') : '',
   };
 }
 """
@@ -137,6 +139,20 @@ def card_frame(pg, timeout_ms=25000):
                 return f
         pg.wait_for_timeout(200)
     return None
+
+
+def wait_card(pg, fr, predicate, timeout_ms=25000):
+    deadline = time.time() + timeout_ms / 1000.0
+    last = None
+    while time.time() < deadline:
+        try:
+            last = fr.evaluate(CARD)
+        except Exception:  # noqa: BLE001 — frame can navigate mid-poll
+            last = None
+        if last and predicate(last):
+            return last
+        pg.wait_for_timeout(100)
+    return last or {}
 
 
 def grip_box(fr):
@@ -207,66 +223,67 @@ with sync_playwright() as p:
           f"votes={c['votes']} close={c['closeBtn']} ch={c['chText']!r} title={c['titleText']!r}")
 
     # ── first tune: snow clears, the player appears, the strip updates ──────
-    fr.wait_for_function(
-        "() => { const s = document.getElementById('static'); const sc = s ? getComputedStyle(s) : null;"
-        " const still = sc && sc.opacity !== '0' && sc.display !== 'none'; const y = document.getElementById('yt');"
-        " const ns = document.getElementById('nosig'); return !still && ((y && y.src.includes('embed'))"
-        " || (ns && ns.classList.contains('on'))); }", timeout=25000)
-    c = fr.evaluate(CARD)
-    check("the tuned player carries the video id", VIDEO_A in c["ytSrc"], c["ytSrc"][:80])
+    c = wait_card(pg, fr, card_ready, timeout_ms=25000)
+    attempted = pg.evaluate("() => window.__crt.attemptedIds.slice()")
+    shown = shown_video_id(c)
+    first_video = shown
+    check("the tuned player carries the expected video id (or its NO SIGNAL link)",
+          bool(attempted) and attempted[0] == VIDEO_A and shown == attempted[-1],
+          f"shown={shown!r} attempted={attempted}")
     check("the control strip names the tuned channel",
-          c["chText"] == "01" and c["titleText"] == "Test Channel",
-          f"ch={c['chText']!r} title={c['titleText']!r}")
+          c.get("chText", "").strip() == str(len(attempted)).zfill(2) and c.get("titleText") == "Test Channel",
+          f"ch={c.get('chText')!r} title={c.get('titleText')!r} attempted={len(attempted)}")
 
     # ── channel change: snow first, then the new channel or NO SIGNAL ───────
+    attempted_before = attempted
     pg.evaluate("(v) => window.__crt.playById(v)", VIDEO_B)
-    saw_static = False
-    for _ in range(40):
-        st = fr.evaluate("() => { const s = document.getElementById('static'); const c = getComputedStyle(s); return c.opacity !== '0' && c.display !== 'none'; }")
-        if st:
-            saw_static = True
-            break
-        pg.wait_for_timeout(50)
-    check("changing the channel puts snow on the screen", saw_static)
-    fr.wait_for_function(
-        "(v) => { const s = document.getElementById('static'); const sc2 = s ? getComputedStyle(s) : null;"
-        " const still = sc2 && sc2.opacity !== '0' && sc2.display !== 'none'; if (still) return false;"
-        " const ns = document.getElementById('nosig'); if (ns && ns.classList.contains('on')) return true;"
-        " const y = document.getElementById('yt'); const c = y ? getComputedStyle(y) : null;"
-        " return y && y.src.includes(v) && c && c.visibility !== 'hidden' && c.opacity !== '0' && c.display !== 'none'; }",
-        arg=VIDEO_B, timeout=25000)
-    c = fr.evaluate(CARD)
-    if c["nosigOn"]:
-        check("the new channel shows NO SIGNAL when its embed is blocked", True)
+    snow = wait_card(pg, fr, lambda cc: cc.get("staticOn"), timeout_ms=2000)
+    check("changing the channel puts snow on the screen", bool(snow.get("staticOn")))
+
+    def second_ready(card):
+        if not card_ready(card):
+            return False
+        ids = pg.evaluate("() => window.__crt.attemptedIds.slice()")
+        if len(ids) <= len(attempted_before) or ids[len(attempted_before)] != VIDEO_B:
+            return False
+        return shown_video_id(card) == ids[-1]
+
+    c = wait_card(pg, fr, second_ready, timeout_ms=25000)
+    attempted_after = pg.evaluate("() => window.__crt.attemptedIds.slice()")
+    shown_second = shown_video_id(c)
+    second_ok = (card_ready(c) and len(attempted_after) > len(attempted_before)
+                 and attempted_after[len(attempted_before)] == VIDEO_B
+                 and bool(shown_second) and shown_second == attempted_after[-1]
+                 and shown_second != first_video)
+    check("the second tune clears snow and shows the new video or its NO SIGNAL link",
+          second_ok, f"first={first_video!r} shown={shown_second!r} attempted={attempted_after}")
+    if c.get("nosigOn"):
+        check("the new channel shows NO SIGNAL when its embed is blocked", second_ok)
     else:
-        check("the new channel is playing", VIDEO_B in c["ytSrc"], c["ytSrc"][:80])
-    # On a live page a blocked embed walks the candidate list, so the screen can
-    # land past the channel asked for. Poll until the strip's 1-based channel and
-    # the parent's zero-based tune index agree.
-    agreed = False
-    last = ""
-    deadline = time.time() + 60
-    while time.time() < deadline:
-        c = fr.evaluate(CARD)
-        tuned = pg.evaluate("() => window.__crt.attemptedIds.length - 1")
-        if c["chText"].strip() == str(tuned + 1).zfill(2):
-            agreed = True
-            break
-        last = f"strip CH {c['chText']!r} vs tuned {tuned} (display {tuned + 1})"
-        pg.wait_for_timeout(200)
-    check("the control strip channel and the tune counter agree", agreed, last)
+        check("the new channel is playing", second_ok, c.get("ytSrc", "")[:80])
+
+    # On a live page a blocked embed walks the candidate list, so compare the
+    # strip's 1-based channel with the parent's attempted tune count.
+    def counter_agrees(card):
+        count = len(pg.evaluate("() => window.__crt.attemptedIds"))
+        return card.get("chText", "").strip() == str(count).zfill(2)
+
+    c = wait_card(pg, fr, counter_agrees, timeout_ms=60000)
+    tuned_len = len(pg.evaluate("() => window.__crt.attemptedIds"))
+    check("the control strip channel and the tune counter agree",
+          c.get("chText", "").strip() == str(tuned_len).zfill(2),
+          f"strip CH {c.get('chText')!r} vs tuned {tuned_len - 1} (display {tuned_len})")
 
     # ── a dead channel: NO SIGNAL + the watch link ──────────────────────────
     pg.evaluate("() => { window.__crt.watchUrl = 'https://www.youtube.com/watch?v=x';"
                 " window.__crt.setError('This video blocks embedding.'); }")
-    fr.wait_for_function("() => document.getElementById('nosig').classList.contains('on')", timeout=5000)
-    c = fr.evaluate(CARD)
-    check("a dead channel shows NO SIGNAL", c["nosigOn"], c["nosigMsg"])
-    check("the no-signal screen offers the video's page", "on" in c["nosigLink"], c["nosigLink"])
+    c = wait_card(pg, fr, lambda cc: cc.get("nosigOn"), timeout_ms=5000)
+    check("a dead channel shows NO SIGNAL", c.get("nosigOn"), c.get("nosigMsg", ""))
+    check("the no-signal screen offers the video's page", "on" in c.get("nosigLink", ""), c.get("nosigLink", ""))
     check("the NO SIGNAL panel is not covered by snow",
-          c["staticPointerEvents"] == "none"
-          and (int(c["nosigZ"] or 0) > int(c["staticZ"] or 0) or not c["staticOn"]),
-          f"nosigZ={c['nosigZ']} staticZ={c['staticZ']} staticOn={c['staticOn']}")
+          c.get("staticPointerEvents") == "none"
+          and (int(c.get("nosigZ") or 0) > int(c.get("staticZ") or 0) or not c.get("staticOn")),
+          f"nosigZ={c.get('nosigZ')} staticZ={c.get('staticZ')} staticOn={c.get('staticOn')}")
 
     # ── corner-grip drag widens the window by grid columns ──────────────────
     box = grip_box(fr)

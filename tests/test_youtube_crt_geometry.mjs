@@ -101,7 +101,22 @@ test("Paper Negative keeps notes, header toggles and glass chrome readable", () 
   assert.ok(frameAt > 0);
   const frameDecl = hudThemeCss.slice(frameAt, hudThemeCss.indexOf("}", frameAt));
   assert.match(frameDecl, /box-shadow:\s*none\s*!important/);
-  assert.match(hudThemeCss, /\.widget-container\.youtube-player\[class\] > \.widget-header\s*\{[\s\S]*?height:\s*18px/);
+});
+
+test("TV chrome CSS override and embedded radii stay single-source", () => {
+  const owner = readFileSync(join(here, "..", "app", "static", "crt", "player.html"), "utf8");
+  assert.match(owner, /html:not\(\.standalone\) #card,\s*html:not\(\.standalone\) #screen \{ border-radius: 0; \}/,
+    "embedded screen corners must sit flush under the drag bar");
+  assert.match(hudThemeCss, /\.widget-container\.youtube-player\[class\] > \.widget-header\s*\{[\s\S]*?flex:\s*0 0 18px[\s\S]*?height:\s*18px/);
+  assert.match(hudThemeCss, /\.widget-container\.youtube-player\[class\] iframe\s*\{[\s\S]*?border:\s*0\s*!important/,
+    "the TV iframe override must outrank the generic frame border");
+  const headerHover = hudThemeCss.match(/\.widget-header \.close-widget-btn:hover/g) || [];
+  assert.equal(headerHover.length, 1, "the header close-hover rule must be defined once");
+});
+
+test("glass titles outside paper headers stay legible on carbon", () => {
+  assert.match(hudThemeCss, /\.glass-card-header \.glass-card-title\s*\{[\s\S]*?color:\s*var\(--pn-carbon\)/);
+  assert.doesNotMatch(hudThemeCss, /\[class\] \.glass-card-title\s*\{/, "titles outside the paper header must stay bone on carbon");
 });
 
 test("canvas decoration skips the TV close button and leaves drag chrome to its header", () => {

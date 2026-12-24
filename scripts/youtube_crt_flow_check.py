@@ -11,11 +11,11 @@ Requires the live stack: html-notes (:8035). Live check — not CI.
 
 Run: .venv/bin/python scripts/youtube_crt_flow_check.py
 """
-import re
 import sys
 import time
 from playwright.sync_api import sync_playwright
 
+from tv_card_state import video_id_from
 from tv_geometry import derived_height
 
 HOST = "http://10.0.0.16:8035"
@@ -51,11 +51,6 @@ def static_on(fr):
                            " return c.opacity !== '0' && c.display !== 'none'; }")
     except Exception:
         return False
-
-
-def video_id_from(url):
-    match = re.search(r"/embed/([^?&/]+)", url or "") or re.search(r"[?&]v=([^&#]+)", url or "")
-    return match.group(1) if match else ""
 
 
 def card_state(fr):
