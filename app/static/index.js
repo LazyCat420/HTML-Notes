@@ -451,17 +451,6 @@ window.WidgetResizer = {
         return { colWidth, gap, trackCount: Math.max(tracks.length, 1) };
     },
 
-    /** How many full-width columns the live grid currently supports. */
-    gridColumnCount(grid) {
-        const style = getComputedStyle(grid);
-        const gap = parseFloat(style.columnGap) || 0;
-        const innerWidth = grid.clientWidth
-            - (parseFloat(style.paddingLeft) || 0)
-            - (parseFloat(style.paddingRight) || 0);
-        const minTrack = grid.classList.contains('density-compact') ? 260 : 300;
-        return Math.max(1, Math.floor((innerWidth + gap) / (minTrack + gap)));
-    },
-
     apply(el) {
         // A drag owns the inline size until it ends. A canvas mutation can fire
         // scan() mid-drag, and re-applying the stored size there would fight
@@ -472,15 +461,7 @@ window.WidgetResizer = {
         if (!size) return;
         // Inline styles beat the Tailwind col-span-*/h-[380px] classes baked into
         // the widget HTML by the server factory.
-        if (!window.WalkmanSize?.applySaved(el, size) && size.cols) {
-            const grid = el.closest('.dashboard-grid');
-            const cols = Math.max(1, Math.min(
-                size.cols,
-                this.MAX_COLS,
-                grid ? this.gridColumnCount(grid) : this.MAX_COLS
-            ));
-            el.style.gridColumn = `span ${cols}`;
-        }
+        if (!window.WalkmanSize?.applySaved(el, size) && size.cols) el.style.gridColumn = `span ${size.cols}`;
         // The walkman deck is a 0.300 x 0.150 m object: its height is derived
         // from its width by the widget itself (walkmanBaseH = width / 2).
         // A stored height from the old corner grip would crop the deck on
@@ -571,24 +552,8 @@ window.WidgetResizer = {
         });
     },
 
-    _bindViewportResize() {
-        if (this._resizeBound) return;
-        this._resizeBound = true;
-        let raf = null;
-        window.addEventListener('resize', () => {
-            if (raf !== null) cancelAnimationFrame(raf);
-            raf = requestAnimationFrame(() => {
-                raf = null;
-                const canvas = document.getElementById('live-canvas');
-                if (canvas) this.scan(canvas);
-                if (window.__masonryLayout) window.__masonryLayout();
-            });
-        });
-    },
-
     /** Re-apply sizes to widgets as they are (re)painted, however they arrive. */
     observe(canvas) {
-        this._bindViewportResize();
         if (!canvas || this._observing) return;
         this._observing = true;
         this.scan(canvas);
@@ -1055,8 +1020,6 @@ document.addEventListener("DOMContentLoaded", () => {
             } else {
                 grid.classList.remove('density-compact');
             }
-            // Track counts changed with the density; re-clamp saved spans.
-            if (window.WidgetResizer?.scan) window.WidgetResizer.scan(grid);
 
             // Feed aging: top 2 are active hero cards; older cards (index >= 2)
             // compress so they don't push the canvas feed into endless scrolling.
