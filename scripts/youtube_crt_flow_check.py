@@ -17,6 +17,8 @@ from playwright.sync_api import sync_playwright
 HOST = "http://10.0.0.16:8035"
 TV_ASPECT = 16 / 9
 TV_CHROME_H = 34
+TV_FRAME_BORDER = 10
+TV_MIN_VIDEO_H = 200
 
 results, failures = [], 0
 
@@ -60,8 +62,13 @@ def widget_boxes(pg):
     })""")
 
 
+def expected_height(client_width):
+    video_h = max(TV_MIN_VIDEO_H, round(client_width / TV_ASPECT))
+    return video_h + TV_CHROME_H + 2 * TV_FRAME_BORDER
+
+
 def derived_height(box):
-    return abs(box["h"] - (box["clientWidth"] / TV_ASPECT + TV_CHROME_H)) <= 2
+    return abs(box["h"] - expected_height(box["clientWidth"])) <= 2
 
 
 with sync_playwright() as p:
@@ -83,18 +90,20 @@ with sync_playwright() as p:
     # The card is a plain same-origin document; wait for its screen to mount.
     deadline = time.time() + 60
     fr = None
+    mounted = False
     while time.time() < deadline:
         fr = crt_frame(pg)
         if fr is not None:
             try:
                 fr.wait_for_function("() => document.getElementById('card') && document.getElementById('screen')",
-                                     timeout=20000)
+                                     timeout=max(1000, min(20000, int((deadline - time.time()) * 1000))))
+                mounted = True
                 break
             except Exception:
                 pass
         pg.wait_for_timeout(500)
-    check("the spawned widget is the 2D TV card", fr is not None and "crt/player.html" in (fr.url or ""),
-          (fr.url if fr else "no frame"))
+    check("the spawned widget is the 2D TV card", mounted,
+          (fr.url if fr else "no frame") if not mounted else "")
 
     boxes = widget_boxes(pg)
     check("the spawned widget derives its height from the 16:9 video area",
@@ -103,7 +112,7 @@ with sync_playwright() as p:
     check("the spawned widget holds exactly one iframe (the card)",
           all(b["iframes"] == 1 for b in boxes), str([b["iframes"] for b in boxes]))
 
-    if fr is not None:
+    if mounted and fr is not None:
         try:
             fr.wait_for_function("() => { const y = document.getElementById('yt');"
                                  " return (y && y.src && y.src.includes('embed'))"

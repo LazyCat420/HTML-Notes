@@ -3,17 +3,24 @@
 document.addEventListener('alpine:init', () => {
     // Shared 3D media-card frame helpers (used by the Walkman music player and the 16:9 TV player).
     // Kept inside this closure so standalone harness tests (tests/_music_widget_harness.mjs) run self-contained.
-    function attachAspectRatioFrameObserver(widgetContext, { aspectRatio, heightProp, listenerProp, observerProp, minHeight = 120, chromeHeight = 0, minWidth = 0 }) {
+    function attachAspectRatioFrameObserver(widgetContext, { aspectRatio, heightProp, listenerProp, observerProp, minHeight = 120, chromeHeight = 0, minVideoHeight = 0 }) {
         const updateHeight = () => {
             const el = widgetContext.$el;
             if (!el || !el.id) return;
             // clientWidth, not getBoundingClientRect: initial entry animation scales the card to ~0.98.
+            // offsetWidth (layout width) minus clientWidth gives the horizontal
+            // border total; a uniform frame has the same vertical total, which
+            // the border-box height must include.
             const measured = el.clientWidth || el.getBoundingClientRect().width;
-            const width = Math.max(minWidth, measured);
-            if (width > 40) {
+            const outerWidth = el.offsetWidth || measured;
+            const frameY = Math.max(0, outerWidth - measured);
+            if (measured > 40) {
                 // chromeHeight is the non-video card row (the TV control strip),
-                // which sits outside the 16:9 screen inside the iframe.
-                const nextHeight = Math.max(minHeight, Math.round(width / aspectRatio + chromeHeight));
+                // which sits outside the screen inside the iframe. Narrow tracks
+                // floor the screen height (video letterboxes there) so the
+                // embedded YouTube viewport never drops below 200px tall.
+                const videoHeight = Math.max(minVideoHeight, Math.round(measured / aspectRatio));
+                const nextHeight = Math.max(minHeight, videoHeight + chromeHeight + frameY);
                 if (nextHeight !== widgetContext[heightProp]) widgetContext[heightProp] = nextHeight;
             }
         };
@@ -37,7 +44,7 @@ document.addEventListener('alpine:init', () => {
         }
     }
 
-    function applyMediaCardBezelResize(widgetContext, resizePayload, aspectRatio, minWidth = 0) {
+    function applyMediaCardBezelResize(widgetContext, resizePayload, aspectRatio) {
         const el = widgetContext.$el;
         const resizer = window.WidgetResizer;
         if (!el || !el.id || !resizer) return;
@@ -80,11 +87,8 @@ document.addEventListener('alpine:init', () => {
         const dy = (resizePayload.dy || 0) * drag.dirY;
         const grow = Math.abs(dx) >= Math.abs(dy * aspectRatio) ? dx : dy * aspectRatio;
         const { colWidth, gap, trackCount } = drag.metrics;
-        const minCols = minWidth > 0
-            ? Math.ceil((minWidth + gap) / (colWidth + gap))
-            : resizer.MIN_COLS;
         let cols = Math.round((drag.startW + grow + gap) / (colWidth + gap));
-        cols = Math.min(Math.max(cols, resizer.MIN_COLS, minCols), Math.min(resizer.MAX_COLS, trackCount));
+        cols = Math.min(Math.max(cols, resizer.MIN_COLS), Math.min(resizer.MAX_COLS, trackCount));
         el.style.gridColumn = `span ${cols}`;
         drag.cols = cols;
 
@@ -2905,12 +2909,12 @@ document.addEventListener('alpine:init', () => {
     // resolution, candidate fallback and grid sizing.
     Alpine.data('youtubePlayerWidget', (initialVideoId = '', title = 'YouTube Player', candidates = [], searchQuery = '') => {
         // A standard 16:9 video window plus the card's own control strip.
-        // Height is DERIVED from width, never stored — a free height would
-        // letterbox or crop the video. 356px is the narrowest width whose
-        // 16:9 video area still meets YouTube's 200px minimum height.
+        // Height is DERIVED from the inner width, never stored — a free height
+        // would letterbox or crop the video. Narrow tracks keep a 200px screen
+        // floor so YouTube's embedded viewport stays usable (video letterboxes).
         const TV_ASPECT = 16 / 9;
         const TV_CHROME_H = 34;
-        const TV_MIN_WIDTH = 356;
+        const TV_MIN_VIDEO_H = 200;
         return {
         videoId: initialVideoId,
         isLoading: false,
@@ -2954,7 +2958,7 @@ document.addEventListener('alpine:init', () => {
                 listenerProp: 'tvResizeListener',
                 observerProp: 'tvFitObserver',
                 chromeHeight: TV_CHROME_H,
-                minWidth: TV_MIN_WIDTH,
+                minVideoHeight: TV_MIN_VIDEO_H,
             });
 
             if (this.videoId) {
@@ -3146,7 +3150,7 @@ document.addEventListener('alpine:init', () => {
         // ResizeObserver.
         // Resize from the TV card's corner grip (shared TV_ASPECT column-snap handler).
         tvResize(resizePayload) {
-            applyMediaCardBezelResize(this, resizePayload, TV_ASPECT, TV_MIN_WIDTH);
+            applyMediaCardBezelResize(this, resizePayload, TV_ASPECT);
         },
 
         async handleEmbedError(code) {

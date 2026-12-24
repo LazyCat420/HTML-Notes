@@ -8,13 +8,15 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { mountCrt, fromCard } from "./_crt_widget_harness.mjs";
+import { mountCrt, fromCard, TV_FRAME_BORDER } from "./_crt_widget_harness.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const indexCss = readFileSync(join(here, "..", "app", "static", "index.css"), "utf8");
+const hudThemeCss = readFileSync(join(here, "..", "app", "static", "hud-theme.css"), "utf8");
 
 const ASPECT = 16 / 9;
 const CHROME_H = 34;
+const FRAME_Y = TV_FRAME_BORDER * 2;
 
 // The walkman deck paints itself and stays boxless; the TV is now a framed
 // 2D paper widget. Both still suppress the HUD bracket/sweep pseudo-elements,
@@ -37,31 +39,51 @@ test("index.css keeps the boxless deck and suppresses HUD pseudo-elements on bot
   }
 });
 
-test("height is the 16:9 video area plus the 34px control row", async () => {
+test("Paper Negative shell uses a layout border so adjacent frames keep their gutter", () => {
+  const selector = ":root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] {";
+  const at = hudThemeCss.indexOf(selector);
+  assert.ok(at >= 0, "the common [class] shell rule must exist so it outranks Brute Ink/light themes");
+  const decl = hudThemeCss.slice(at, hudThemeCss.indexOf("}", at));
+  assert.match(decl, /border:\s*10px solid var\(--pn-paper\)\s*!important/,
+    "the 10px paper frame must participate in layout");
+  assert.ok(!/0 0 0 10px/.test(decl), "an outward shadow ring would fuse across grid gaps");
+  const hoverAt = hudThemeCss.indexOf(selector.replace(" {", ":hover {"));
+  assert.ok(hoverAt > at, "hover rule must exist");
+  const hoverDecl = hudThemeCss.slice(hoverAt, hudThemeCss.indexOf("}", hoverAt));
+  assert.match(hoverDecl, /border-color:\s*var\(--pn-bone\)\s*!important/,
+    "hover may change frame color, never frame geometry");
+  assert.match(hudThemeCss, /\[class\]\s*\[class\*="text-white\/"\]\s*\{/,
+    "light-theme opacity text overrides must be answered on the carbon face");
+});
+
+test("height is the 16:9 inner video area plus controls and the 20px vertical paper border", async () => {
   const { w } = await mountCrt(732);
-  assert.equal(w.tvBaseH, Math.round(732 / ASPECT) + CHROME_H, "732 px wide TV window must be 446 px tall");
-  assert.equal(w.tvHeight, 446, "tvHeight is the binding the template renders");
+  assert.equal(w.$el.clientWidth, 712, "732px outer width minus two 10px paper borders");
+  assert.equal(w.tvBaseH, Math.round(712 / ASPECT) + CHROME_H + FRAME_Y,
+    "712px inner width yields 401px video + 34px controls + 20px border = 455px");
+  assert.equal(w.tvHeight, 455, "tvHeight is the binding the template renders");
 });
 
 test("a distinct outer width and client width derive the 16:9 video area", async () => {
-  // The paper frame is a non-layout shadow; clientWidth is the actual face.
-  // A stale/scaled rect must not become the width used for the video area.
-  const { w } = await mountCrt(712);
-  w.$el.getBoundingClientRect = () => ({ width: 732, height: 435 });
+  // Outer width includes the 10px borders; clientWidth is the face. A stale
+  // scaled rect must not become either measure.
+  const { w } = await mountCrt(732);
+  w.$el.getBoundingClientRect = () => ({ width: 780, height: 500 });
   w.tvResizeListener();
-  assert.equal(w.tvBaseH, Math.round(712 / ASPECT) + CHROME_H,
-    "712 px client width must yield 401px video + 34px controls");
-  const videoH = w.tvBaseH - CHROME_H;
+  assert.equal(w.$el.offsetWidth, 732);
+  assert.equal(w.$el.clientWidth, 712);
+  const videoH = w.tvBaseH - CHROME_H - FRAME_Y;
+  assert.equal(videoH, Math.round(712 / ASPECT), "video area follows the inner width");
   assert.ok(Math.abs(712 / videoH - ASPECT) < 0.01, "the resulting video area is 16:9");
 });
 
 test("a rect read mid entry animation does not shrink the TV window", async () => {
   // The widget fades in scaled to ~0.98, so getBoundingClientRect reports ~717
-  // for a 732 px card. adopt() must read the layout width (clientWidth).
+  // for a 732 px card. adopt() must read the layout widths (client/offset).
   const { w } = await mountCrt(732);
   w.$el.getBoundingClientRect = () => ({ width: 717, height: 437 });
   w.tvResizeListener();
-  assert.equal(w.tvBaseH, 446, "the layout width, not the scaled rect");
+  assert.equal(w.tvBaseH, 455, "the layout width, not the scaled rect");
 });
 
 test("a video id is tuned into the card with a zero-based channel", async () => {
@@ -206,11 +228,21 @@ test("a vertical grip drag snaps across the 16:9 column boundary", async () => {
   assert.equal(large.el.style.gridColumn, "span 3", "84 px crosses to the 3-column span");
 });
 
-test("column snapping clamps the TV to the 356px minimum player width", async () => {
+test("column snapping can collapse the TV to one narrow column", async () => {
   const ctx = await mountCrt(732);
   fromCard(ctx, { type: "crt", action: "resize", phase: "start", x: 700, y: 430 });
   fromCard(ctx, { type: "crt", action: "resize", phase: "move", dx: -600, dy: 0, x: 100, y: 430 });
-  assert.equal(ctx.el.style.gridColumn, "span 2", "one 340px column cannot meet the 356px minimum");
+  assert.equal(ctx.el.style.gridColumn, "span 1", "a single narrow track is allowed; the screen height floors at 200px");
+});
+
+test("narrow mobile tracks fit the TV and floor the video area at 200px", async () => {
+  // A 390px phone with the navigation rail leaves ~314px for the canvas;
+  // subtract two 10px paper borders to get the 294px inner face.
+  const { w, el } = await mountCrt(314);
+  assert.equal(el.clientWidth, 294);
+  assert.equal(w.tvBaseH, 200 + CHROME_H + FRAME_Y,
+    "294px inner width would be 165px at 16:9, so the 200px floor applies -> 254px outer height");
+  assert.equal(w.tvBaseH - CHROME_H - FRAME_Y, 200, "the iframe screen keeps the 200px YouTube minimum");
 });
 
 test("a top/left bezel drag outward grows the widget", async () => {
@@ -223,11 +255,11 @@ test("a top/left bezel drag outward grows the widget", async () => {
 test("a reset drops the saved size but never strips the derived height", async () => {
   const ctx = await mountCrt(732);
   ctx.el.style.gridColumn = "span 3";
-  ctx.el.style.height = "446px";
+  ctx.el.style.height = "455px";
   fromCard(ctx, { type: "crt", action: "resize", phase: "reset" });
   assert.deepEqual(ctx.resizer.saved, [["yt-1", null]]);
   assert.equal(ctx.el.style.gridColumn, undefined);
-  assert.equal(ctx.el.style.height, "446px",
+  assert.equal(ctx.el.style.height, "455px",
     "the Alpine :style binding owns the height; stripping it drops the TV window to auto");
 });
 

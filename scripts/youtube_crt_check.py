@@ -21,7 +21,18 @@ HOST = os.environ.get("HN_HOST", "http://10.0.0.16:8035")
 WIDGET_ID = "crt-live-check"
 TV_ASPECT = 16 / 9
 TV_CHROME_H = 34
+TV_FRAME_BORDER = 10
+TV_MIN_VIDEO_H = 200
 VIDEO_A, VIDEO_B = "dQw4w9WgXcQ", "9bZkp7q19f0"
+
+
+def expected_height(client_width):
+    video_h = max(TV_MIN_VIDEO_H, round(client_width / TV_ASPECT))
+    return video_h + TV_CHROME_H + 2 * TV_FRAME_BORDER
+
+
+def derived_height(m):
+    return abs(m["h"] - expected_height(m["clientWidth"])) <= 2
 
 results, failures = [], 0
 
@@ -75,6 +86,7 @@ MEASURE = """
     inlineHeight: el.style.height || '',
     radius: cs.borderTopLeftRadius,
     borderWidth: cs.borderTopWidth,
+    borderColor: cs.borderTopColor,
     bgImage: cs.backgroundImage,
     boxShadow: cs.boxShadow,
     afterContent: after.content,
@@ -172,15 +184,15 @@ with sync_playwright() as p:
 
     # ── the widget is the framed 16:9 window plus controls ──────────────────
     m = pg.evaluate(MEASURE, WIDGET_ID)
-    video_h = m["h"] - TV_CHROME_H
-    check("the widget height is the 16:9 video area plus the 34px controls",
-          abs(m["h"] - (m["clientWidth"] / TV_ASPECT + TV_CHROME_H)) <= 2,
-          f"{m['w']:.0f}x{m['h']:.0f} client={m['clientWidth']} expected={m['clientWidth'] / TV_ASPECT + TV_CHROME_H:.1f}")
+    check("the widget height is the 16:9 video area plus controls and paper borders",
+          derived_height(m),
+          f"{m['w']:.0f}x{m['h']:.0f} client={m['clientWidth']} expected={expected_height(m['clientWidth']):.1f}")
     check("no corner grip on the frame (the TV card owns its grip)", not m["handle"])
-    check("the paper shell is rounded and drawn as a non-layout ring",
-          m["radius"] == "24px" and m["borderWidth"] == "0px"
-          and "232, 230, 223" in m["boxShadow"] and m["afterContent"] in ("none", ""),
-          f"radius={m['radius']} border={m['borderWidth']} shadow={m['boxShadow'][:60]} after={m['afterContent']}")
+    check("the paper shell is rounded with a 10px layout border",
+          m["radius"] == "24px" and m["borderWidth"] == "10px"
+          and "232, 230, 223" in m["borderColor"]
+          and "0 0 0 10px" not in m["boxShadow"] and m["afterContent"] in ("none", ""),
+          f"radius={m['radius']} border={m['borderWidth']} color={m['borderColor']} shadow={m['boxShadow'][:60]} after={m['afterContent']}")
     check("the TV keeps its own 16:9 iframe in the shell",
           m["iframes"] == 1 and m["iframeBorder"] in ("0px", "")
           and "crt/player.html?v=3" in m["src"],
@@ -267,7 +279,7 @@ with sync_playwright() as p:
     check("the saved size is columns only", m["saved"] is not None and set(m["saved"]) == {"cols"},
           str(m["saved"]))
     check("the widened widget still derives its height from the width",
-          abs(m["h"] - (m["clientWidth"] / TV_ASPECT + TV_CHROME_H)) <= 2,
+          derived_height(m),
           f"{m['w']:.0f}x{m['h']:.0f}")
     check("the drag leaves no outline", not m["bezelClass"])
     fr.wait_for_timeout(400)
@@ -285,11 +297,10 @@ with sync_playwright() as p:
     check("double-clicking the grip drops the saved size",
           m["gridColumn"] == "" and m["saved"] is None, f"grid={m['gridColumn']} saved={m['saved']}")
     check("…and the height is still the derived one",
-          m["inlineHeight"].endswith("px")
-          and abs(m["h"] - (m["clientWidth"] / TV_ASPECT + TV_CHROME_H)) <= 2,
+          m["inlineHeight"].endswith("px") and derived_height(m),
           f"inline={m['inlineHeight']} {m['w']:.0f}x{m['h']:.0f}")
     check("…still a 16:9 screen above the 34px control row",
-          abs(m["h"] - (m["clientWidth"] / TV_ASPECT + TV_CHROME_H)) <= 2, f"{m['w']:.0f}x{m['h']:.0f}")
+          derived_height(m), f"{m['w']:.0f}x{m['h']:.0f}")
 
     b.close()
 
