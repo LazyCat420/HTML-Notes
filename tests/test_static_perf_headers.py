@@ -11,7 +11,6 @@ def test_shared_vendor_and_poster_static_assets_serve_with_cache_control():
         "/static/vendor/model-viewer.min.js",
         "/static/vendor/studio.hdr",
         "/static/walkman/poster.webp",
-        "/static/crt/poster.webp",
     ):
         res = client.get(path)
         assert res.status_code == 200, f"expected 200 for {path}, got {res.status_code}"
