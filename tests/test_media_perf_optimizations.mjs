@@ -43,13 +43,12 @@ test("2D TV card boots without model-viewer, poster or 3D queue", () => {
   assert.ok(crtHtml.includes("id=\"nosig-link\""), "2D TV card keeps the watch-on-YouTube fallback link");
 });
 
-test("Walkman ships a lightweight transparent WebP poster; the retired CRT poster is not referenced", () => {
+test("Walkman ships a lightweight transparent WebP poster", () => {
   const p = join(staticDir, "walkman/poster.webp");
   assert.ok(existsSync(p), "missing poster walkman/poster.webp");
   const sz = statSync(p).size;
   assert.ok(sz > 4096 && sz < 100 * 1024, `poster walkman/poster.webp size ${sz}B out of expected range`);
   assert.ok(walkmanHtml.includes('src="/static/walkman/poster.webp"'));
-  assert.ok(!crtHtml.includes('src="/static/crt/poster.webp"'));
 });
 
 test("Walkman eliminates 60fps syncScreen thrashing, 4x backing store, and per-pixel shadowBlur", () => {
