@@ -325,6 +325,10 @@ function updateChrome() {
   $('ch-num').textContent = String(state.channel + 1).padStart(2, '0');
   $('title-label').textContent = state.title || 'TV';
 }
+function clearVotes() {
+  document.querySelectorAll('.ctl-vote[data-feedback="like"], .ctl-vote[data-feedback="dislike"]')
+    .forEach(b => b.setAttribute('aria-pressed', 'false'));
+}
 
 /* ---- YouTube IFrame API (loaded once, resolved when ready) ---- */
 let ytApiPromise = null;
@@ -405,6 +409,7 @@ function tune({ video, title, channel }) {
   state.title = title || '';
   state.channel = Number(channel) || 0;
   updateChrome();
+  clearVotes();
   clearTimeout(swapTimer); clearTimeout(revealTimer);
   hideNosig();
   startNoise();

@@ -99,8 +99,8 @@ test("legacy rebuilds preserve candidates, search query and drop overlays", () =
   assert.equal(parent.replaced.oldEl, widget);
   assert.equal(result.getAttribute("x-data"),
     'youtubePlayerWidget("old_video_id", "Old Title", ["bbbbbbbbbbb","ccccccccccc"], "lofi, beats")');
-  assert.match(result.innerHTML, /\/static\/crt\/player\.html\?v=3/);
-  assert.doesNotMatch(result.innerHTML, /tv-title-chip|close-widget-btn/);
+  assert.match(result.innerHTML, /^\s*<iframe\b[^>]*\/static\/crt\/player\.html\?v=3[^>]*><\/iframe>\s*$/,
+    "the rebuilt card must contain only the player iframe, no legacy overlay children");
   assert.equal(result.getAttribute(":style"), "{ height: tvHeight + 'px' }");
 });
 

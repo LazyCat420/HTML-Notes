@@ -7,6 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import vm from "node:vm";
 import { dirname, join } from "node:path";
 import { mountCrt, fromCard, TV_FRAME_BORDER } from "./_crt_widget_harness.mjs";
 
@@ -287,6 +288,77 @@ test("a reset drops the saved size but never strips the derived height", async (
   assert.equal(ctx.el.style.gridColumn, undefined);
   assert.equal(ctx.el.style.height, "455px",
     "the Alpine :style binding owns the height; stripping it drops the TV window to auto");
+});
+
+test("tuning another video clears the selected feedback buttons", () => {
+  const html = readFileSync(join(here, "..", "app", "static", "crt", "player.html"), "utf8");
+  const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+  const listeners = new Map();
+  const ctx2d = { createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }), putImageData() {}, fillRect() {} };
+  const makeEl = (id, dataset = {}) => {
+    const attrs = new Map();
+    const events = new Map();
+    const classes = new Set();
+    return {
+      id, dataset, textContent: "", value: "100", href: "", style: {}, width: 160, height: 90,
+      classList: { add: c => classes.add(c), remove: c => classes.delete(c), contains: c => classes.has(c) },
+      addEventListener: (type, fn) => events.set(type, fn),
+      events,
+      setAttribute: (key, value) => attrs.set(key, String(value)),
+      getAttribute: key => attrs.has(key) ? attrs.get(key) : null,
+      removeAttribute: key => attrs.delete(key),
+      getContext: () => ctx2d,
+    };
+  };
+  const like = makeEl("vote-like", { feedback: "like" });
+  const dislike = makeEl("vote-dislike", { feedback: "dislike" });
+  const queue = makeEl("vote-queue", { feedback: "queue_add" });
+  for (const vote of [like, dislike, queue]) vote.setAttribute("aria-pressed", "false");
+  const votes = [like, dislike, queue];
+  const msg = makeEl("msg");
+  const elements = new Map([
+    ["screen", makeEl("screen")], ["static", makeEl("static")], ["nosig", makeEl("nosig")],
+    ["nosig-link", makeEl("nosig-link")], ["controls", makeEl("controls")],
+    ["ch-btn", makeEl("ch-btn")], ["ch-num", makeEl("ch-num")], ["title-label", makeEl("title-label")],
+    ["vol", makeEl("vol")], ["close-btn", makeEl("close-btn")], ["resize-grip", makeEl("resize-grip")],
+  ]);
+  elements.get("nosig").querySelector = selector => selector === ".msg" ? msg : null;
+  const messageListeners = [];
+  const parent = { postMessage() {} };
+  const document = {
+    hidden: false,
+    documentElement: makeEl("html"),
+    getElementById: id => elements.get(id) || null,
+    querySelectorAll: selector => {
+      if (selector === ".ctl-vote") return votes;
+      if (selector.includes('data-feedback="like"') && selector.includes('data-feedback="dislike"')) return [like, dislike];
+      return [];
+    },
+    addEventListener() {},
+    createElement: tag => makeEl(tag),
+    head: { appendChild() {} },
+  };
+  const context = {
+    document, parent,
+    setTimeout: () => 1, clearTimeout() {},
+    requestAnimationFrame: () => 1, cancelAnimationFrame() {},
+    performance: { now: () => 0 }, location: { search: "" }, URLSearchParams,
+    addEventListener: (type, fn) => { if (type === "message") messageListeners.push(fn); },
+  };
+  context.window = context;
+  context.self = context;
+  context.top = {};
+  vm.runInNewContext(script, context);
+
+  like.events.get("click")({ stopPropagation() {} });
+  assert.equal(like.getAttribute("aria-pressed"), "true");
+  assert.equal(dislike.getAttribute("aria-pressed"), "false");
+  for (const fn of messageListeners) {
+    fn({ data: { type: "crt", action: "tune", video: "bbbbbbbbbbb", title: "Next", channel: 1 }, source: parent });
+  }
+  assert.equal(elements.get("ch-num").textContent, "02");
+  assert.equal(like.getAttribute("aria-pressed"), "false", "the old video's like must not carry over");
+  assert.equal(dislike.getAttribute("aria-pressed"), "false", "the old video's dislike must not carry over");
 });
 
 test("feedback and close actions from the strip reach the parent", async () => {
