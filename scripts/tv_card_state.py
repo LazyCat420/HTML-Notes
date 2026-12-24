@@ -17,3 +17,8 @@ def shown_video_id(card):
 
 def card_ready(card):
     return not card.get("staticOn") and bool(shown_video_id(card)) and bool(card.get("nosigOn") or card.get("ytVisible"))
+
+
+def first_tune_ok(card, attempted, expected):
+    return (card_ready(card) and bool(attempted) and attempted[0] == expected
+            and shown_video_id(card) == attempted[-1])

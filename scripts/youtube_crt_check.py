@@ -16,7 +16,7 @@ import sys
 import time
 from playwright.sync_api import sync_playwright
 
-from tv_card_state import card_ready, shown_video_id, video_id_from
+from tv_card_state import card_ready, first_tune_ok, shown_video_id, video_id_from
 from tv_geometry import (
     TV_ASPECT,
     TV_CHROME_H,
@@ -227,11 +227,12 @@ with sync_playwright() as p:
     attempted = pg.evaluate("() => window.__crt.attemptedIds.slice()")
     shown = shown_video_id(c)
     first_video = shown
+    first_ok = first_tune_ok(c, attempted, VIDEO_A)
     check("the tuned player carries the expected video id (or its NO SIGNAL link)",
-          bool(attempted) and attempted[0] == VIDEO_A and shown == attempted[-1],
-          f"shown={shown!r} attempted={attempted}")
+          first_ok, f"shown={shown!r} attempted={attempted} staticOn={c.get('staticOn')}")
     check("the control strip names the tuned channel",
-          c.get("chText", "").strip() == str(len(attempted)).zfill(2) and c.get("titleText") == "Test Channel",
+          first_ok and c.get("chText", "").strip() == str(len(attempted)).zfill(2)
+          and c.get("titleText") == "Test Channel",
           f"ch={c.get('chText')!r} title={c.get('titleText')!r} attempted={len(attempted)}")
 
     # ── channel change: snow first, then the new channel or NO SIGNAL ───────
