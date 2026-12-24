@@ -42,7 +42,7 @@ test("index.css keeps the boxless deck and suppresses HUD pseudo-elements on bot
 });
 
 test("Paper Negative shell uses a layout border so adjacent frames keep their gutter", () => {
-  const selector = ":root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] {";
+  const selector = ":root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card):not(.music-widget-root)[class] {";
   const at = hudThemeCss.indexOf(selector);
   assert.ok(at >= 0, "the common [class] shell rule must exist so it outranks Brute Ink/light themes");
   const decl = hudThemeCss.slice(at, hudThemeCss.indexOf("}", at));
@@ -65,7 +65,7 @@ test("Paper Negative shell uses a layout border so adjacent frames keep their gu
 });
 
 test("Paper Negative keeps content media colour while the TV card owns its strip", () => {
-  const shell = ":root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] {";
+  const shell = ":root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card):not(.music-widget-root)[class] {";
   const shellAt = hudThemeCss.indexOf(shell);
   assert.ok(shellAt >= 0);
   const decl = hudThemeCss.slice(shellAt, hudThemeCss.indexOf("}", shellAt));
@@ -97,7 +97,7 @@ test("Paper Negative keeps notes, header toggles and glass chrome readable", () 
     "notes preview text must switch to bone on the carbon widget face");
   assert.match(hudThemeCss, /\.glass-card-header\s*\{[\s\S]*?background:\s*var\(--pn-paper\)/);
   assert.match(hudThemeCss, /\.glass-card \.widget-expand-toggle/);
-  const frameAt = hudThemeCss.indexOf(":root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] iframe {");
+  const frameAt = hudThemeCss.indexOf(":root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card):not(.music-widget-root)[class] iframe {");
   assert.ok(frameAt > 0);
   const frameDecl = hudThemeCss.slice(frameAt, hudThemeCss.indexOf("}", frameAt));
   assert.match(frameDecl, /box-shadow:\s*none\s*!important/);
@@ -266,14 +266,12 @@ test("the channel knob advances to an unattempted candidate and wraps around wit
   );
 });
 
-test("the knobs' settings are remembered, not acted on", async () => {
+test("the volume knob is remembered, not acted on", async () => {
   const ctx = await mountCrt(732);
   ctx.posted.length = 0;
   fromCard(ctx, { type: "crt", action: "volume", volume: 42 });
-  fromCard(ctx, { type: "crt", action: "power", playing: false });
   assert.equal(ctx.w.crtVolume, 42);
-  assert.equal(ctx.w.crtPowerOn, false);
-  assert.equal(ctx.posted.length, 0, "the card handles volume/power locally; parent posts nothing back");
+  assert.equal(ctx.posted.length, 0, "the card handles volume locally; parent posts nothing back");
 });
 
 test("dragging the bezel sets a column span and saves only cols", async () => {

@@ -1,7 +1,7 @@
 // Global Alpine.js widget registry for the Smart Dashboard Lego System
 
 document.addEventListener('alpine:init', () => {
-    // Shared 3D media-card frame helpers (used by the Walkman music player and the 16:9 TV player).
+    // Shared aspect-ratio frame helpers (used by the Walkman music player and the 2D TV window).
     // Kept inside this closure so standalone harness tests (tests/_music_widget_harness.mjs) run self-contained.
     function attachAspectRatioFrameObserver(widgetContext, { aspectRatio, heightProp, listenerProp, observerProp, minHeight = 120, chromeHeight = 0, minVideoHeight = 0 }) {
         const updateHeight = () => {
@@ -2923,7 +2923,6 @@ document.addEventListener('alpine:init', () => {
         // Knob settings the card reports; the card acts on them locally, we
         // just remember them (e.g. for a future state push).
         crtVolume: 100,
-        crtPowerOn: true,
         wgState: '',
         get tvHeight() {
             // No drawer: the 16:9 video window's height IS the widget's height.
@@ -2932,7 +2931,7 @@ document.addEventListener('alpine:init', () => {
 
         init() {
             // The card is a separate document: it posts ready / embed-error /
-            // channel-up / volume / power / resize; we post tune / error.
+            // channel-up / volume / resize; we post tune / error.
             this.crtListener = (e) => this.onCrtMessage(e);
             window.addEventListener('message', this.crtListener);
 
@@ -3005,7 +3004,6 @@ document.addEventListener('alpine:init', () => {
                 case 'channel-up': return this.channelUp();
                 // controls work inside the card; we only remember settings
                 case 'volume': this.crtVolume = payload.volume; return;
-                case 'power': this.crtPowerOn = !!payload.playing; return;
                 case 'wallgarden': return this.wallgardenFeedback(payload.choice); case 'close': return window.WidgetManager?.dismiss(this.$el);
                 // the card's corner grip is this widget's resize grip
                 case 'resize': return this.tvResize(payload);
