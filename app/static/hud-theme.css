@@ -974,7 +974,7 @@ body.rail-expanded .rail-settings-drawer {
 }
 
 /* Crisp sharp-corner solid cards with hard brutalist offset shadow */
-:root[data-theme="brute"] .widget-container,
+:root[data-theme="brute"] .widget-container:not(.music-widget-root),
 :root[data-theme="brute"] .canvas-widget,
 :root[data-theme="brute"] .dashboard-grid .glass-card {
     background: #111111 !important;
@@ -988,7 +988,7 @@ body.rail-expanded .rail-settings-drawer {
     font-size: 0.94rem;
     line-height: 1.62;
 }
-:root[data-theme="brute"] .widget-container:hover,
+:root[data-theme="brute"] .widget-container:not(.music-widget-root):hover,
 :root[data-theme="brute"] .canvas-widget:hover,
 :root[data-theme="brute"] .dashboard-grid .glass-card:hover {
     border-color: #ffffff !important;
@@ -1542,23 +1542,23 @@ body.rail-expanded .rail-settings-drawer {
 
 /* Stock / crypto cards place live_chrome() outside .widget-header, directly on
    the carbon face, so the header contrast rules above do not reach them. */
-:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card):where(:not(.music-widget-root))[class].stock-card .live-chrome,
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card):where(:not(.music-widget-root))[class]:is(.stock-card, [x-data*="stockCardWidget("]) .live-chrome,
 :root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card):where(:not(.music-widget-root))[class].crypto-card .live-chrome {
     color: var(--pn-bone) !important;
 }
 
-:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card):where(:not(.music-widget-root))[class].stock-card .live-chrome button,
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card):where(:not(.music-widget-root))[class]:is(.stock-card, [x-data*="stockCardWidget("]) .live-chrome button,
 :root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card):where(:not(.music-widget-root))[class].crypto-card .live-chrome button {
     color: var(--pn-bone) !important;
 }
 
-:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card):where(:not(.music-widget-root))[class].stock-card .live-chrome button[aria-pressed="false"],
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card):where(:not(.music-widget-root))[class]:is(.stock-card, [x-data*="stockCardWidget("]) .live-chrome button[aria-pressed="false"],
 :root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card):where(:not(.music-widget-root))[class].crypto-card .live-chrome button[aria-pressed="false"] {
     color: var(--pn-ash) !important;
     background: transparent !important;
 }
 
-:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card):where(:not(.music-widget-root))[class].stock-card .live-chrome button[aria-pressed="true"],
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card):where(:not(.music-widget-root))[class]:is(.stock-card, [x-data*="stockCardWidget("]) .live-chrome button[aria-pressed="true"],
 :root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card):where(:not(.music-widget-root))[class].crypto-card .live-chrome button[aria-pressed="true"] {
     color: var(--pn-carbon) !important;
     background: var(--pn-bone) !important;
@@ -1604,6 +1604,16 @@ body.rail-expanded .rail-settings-drawer {
     color: var(--pn-carbon) !important;
     background: var(--pn-bone) !important;
     box-shadow: none !important;
+}
+
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card):where(:not(.music-widget-root))[class] .item-upvoted-highlight {
+    background: rgba(241, 242, 231, 0.08) !important;
+    border-color: var(--pn-ash) !important;
+}
+
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card):where(:not(.music-widget-root))[class] .item-downvoted-slight {
+    opacity: 0.45;
+    text-decoration-color: var(--pn-ash) !important;
 }
 
 /* News / data card details. */

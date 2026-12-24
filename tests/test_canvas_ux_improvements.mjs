@@ -28,7 +28,7 @@ test("teardownWidget runs destroy() at most once per node/Alpine instance (TCK-1
 
 test("WidgetManager scopes dismissed widgets by session, caps at 100, and supports Undo stack (TCK-1022/1029/I1)", () => {
   const from = indexJs.indexOf("window.WidgetManager = {");
-  const to = indexJs.indexOf("window.WidgetResizer = {", from);
+  const to = indexJs.indexOf("// ─── LEGO: WIDGET LAYOUT", from);
   const src = indexJs.slice(from, to);
   const store = new Map();
   const localStorageMock = {
@@ -285,7 +285,7 @@ test("keyboard data-ask handler enforces link/music/input guards (claude R1-F5)"
 
 test("dismiss migrates legacy storage, merges on empty server stack, clears pre-turn ids, and !res.ok has Retry", () => {
   const from = indexJs.indexOf("window.WidgetManager = {");
-  const to = indexJs.indexOf("window.WidgetResizer = {", from);
+  const to = indexJs.indexOf("// ─── LEGO: WIDGET LAYOUT", from);
   const src = indexJs.slice(from, to);
   const store = new Map([["dismissed_widgets", JSON.stringify(["legacy-card-1"])]]);
   const localStorageMock = {
@@ -315,7 +315,7 @@ test("dismiss migrates legacy storage, merges on empty server stack, clears pre-
 
 test("fast Undo awaits in-flight dismiss before POST restore and keeps closedStack clean (claude R3-F5)", async () => {
   const from = indexJs.indexOf("window.WidgetManager = {");
-  const to = indexJs.indexOf("window.WidgetResizer = {", from);
+  const to = indexJs.indexOf("// ─── LEGO: WIDGET LAYOUT", from);
   const src = indexJs.slice(from, to);
   const store = new Map();
   const localStorageMock = {
