@@ -1,29 +1,22 @@
-/* Procedural Three.js deck geometry for the PNW Walkman themes. */
+/* Procedural Three.js deck geometry for the monochrome Walkman themes. */
 import * as THREE from '../lib/three.module.min.js';
 import {
-  L, std, chamferRect, roundedRect, extrudedSlab, addEdges, makeGrainTexture,
-  makeGlyphTexture, drawGlyphForRefresh, makeLcdTexture, makeLabelTexture,
+  L, std, chamferRect, roundedRect, extrudedSlab, addEdges,
+  makeGlyphTexture, drawGlyphForRefresh, makeLcdTexture,
   makeBrandTexture, makeVolLabelTexture,
 } from './pnw-theme-data.js';
 
 function makeMaterials(cfg) {
-  const bodyTex = cfg.bodyTex ? makeGrainTexture(cfg.bodyTex) : null;
-  const faceTex = cfg.faceTex ? makeGrainTexture(cfg.faceTex) : null;
-  const bodyMat = new THREE.MeshStandardMaterial({
-    color: bodyTex ? 0xffffff : cfg.body, map: bodyTex,
-    roughness: cfg.bodyRough ?? 0.88, metalness: cfg.bodyMetal ?? 0.05,
-  });
-  const faceMat = new THREE.MeshStandardMaterial({
-    color: faceTex ? 0xffffff : cfg.face, map: faceTex,
-    roughness: cfg.faceRough ?? 0.88, metalness: cfg.faceMetal ?? 0.04,
-  });
+  const bodyMat = std(cfg.body, cfg.bodyRough ?? 0.88, cfg.bodyMetal ?? 0.05);
+  const faceMat = std(cfg.face, cfg.faceRough ?? 0.88, cfg.faceMetal ?? 0.04);
   return {
     bodyMat, faceMat,
     trimMat: std(cfg.trim, 0.55, 0.3), frameMat: std(cfg.frame, 0.6, 0.2),
     darkMat: std(cfg.dark, 0.75, 0.12), keyMat: std(cfg.key, 0.72, 0.06),
     auxMat: std(cfg.auxMat, 0.68, 0.1),
+    controlInkMat: std(cfg.keyInk, 0.72, 0.04),
+    edgeMat: std(cfg.edge, 0.45, 0.4),
     accentMat: new THREE.MeshBasicMaterial({ color: cfg.accent, toneMapped: false }),
-    reelTapeMat: std(cfg.tape, 0.85, 0.02), reelHubMat: std(cfg.reelHub, 0.6, 0.15),
   };
 }
 
@@ -31,28 +24,6 @@ function addBody(deck, cfg, mats) {
   const bodyDepth = cfg.bodyDepth ?? 0.19;
   const bevel = cfg.bodyBevel ?? 0.02;
   const segs = cfg.bodyBevelSeg ?? 2;
-  if (cfg.bodyShape === 'split') {
-    const mShape = chamferRect(2.62, 2.12, { tl: 0.12, tr: 0.06, br: 0.16, bl: 0.08 });
-    const main = new THREE.Mesh(extrudedSlab(mShape, bodyDepth, bevel, segs), mats.bodyMat);
-    main.position.set(-0.80, 0.0, -0.01);
-    addEdges(main, cfg.edge, cfg.edgeOpacity ?? 0.3, 34);
-    deck.add(main);
-
-    const rShape = chamferRect(1.82, 1.98, { tl: 0.22, tr: 0.10, br: 0.22, bl: 0.06 });
-    const rGeo = extrudedSlab(rShape, bodyDepth - 0.02, bevel, segs);
-    const right = new THREE.Mesh(rGeo, std(cfg.plate2, cfg.bodyRough ?? 0.85, cfg.bodyMetal ?? 0.05));
-    right.position.set(1.10, -0.06, 0.0);
-    right.rotation.z = -0.035;
-    addEdges(right, cfg.edge, cfg.edgeOpacity ?? 0.3, 34);
-    deck.add(right);
-
-    const shard = new THREE.Mesh(new THREE.BoxGeometry(0.42, 2.15, 0.13), std(cfg.shard, 0.82, 0.08));
-    shard.position.set(0.58, 0.04, -0.055);
-    shard.rotation.z = 0.32;
-    addEdges(shard, cfg.edge, (cfg.edgeOpacity ?? 0.3) * 0.8, 30);
-    deck.add(shard);
-    return bodyDepth / 2 + bevel;
-  }
   const shape = cfg.bodyShape === 'round'
     ? roundedRect(L.bodyW, L.bodyH, 0.16)
     : chamferRect(L.bodyW, L.bodyH, cfg.bodyCuts);
@@ -62,37 +33,25 @@ function addBody(deck, cfg, mats) {
   return bodyDepth / 2 + bevel;
 }
 
-function addSeamDetails(deck, themeKey, cfg, mats, faceFront) {
-  if (themeKey === 'cascade-brutalist') {
-    const seam = new THREE.Mesh(new THREE.BoxGeometry(0.018, 1.68, 0.006), mats.darkMat);
-    seam.position.set(0.57, 0.02, faceFront + 0.001);
-    deck.add(seam);
-    const seam2 = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.015, 0.006), mats.darkMat);
-    seam2.position.set(-1.02, 0.842, faceFront + 0.001);
-    deck.add(seam2);
-    const moss = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.032, 0.008), mats.accentMat);
-    moss.position.set(-1.68, 0.842, faceFront + 0.004);
-    deck.add(moss);
-  } else if (themeKey === 'river-futurist') {
-    const strips = [[1.28, 0.84, 1.04, 0.016], [0.585, 0.46, 0.016, 0.96], [-0.68, -0.845, 2.08, 0.014], [1.28, -0.42, 0.66, 0.012]];
-    for (const [x, y, w, h] of strips) {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.008), mats.accentMat);
-      m.position.set(x, y, faceFront + 0.003);
-      deck.add(m);
+function addSeamDetails(deck, themeKey, mats, faceFront) {
+  if (themeKey === 'mono-chamfer') {
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.66, 0.008), mats.accentMat);
+    bar.position.set(-1.62, 0.42, faceFront + 0.003);
+    deck.add(bar);
+  } else if (themeKey === 'paper-negative') {
+    const rule = new THREE.Mesh(new THREE.BoxGeometry(3.38, 0.018, 0.008), mats.accentMat);
+    rule.position.set(0, -0.22, faceFront + 0.003);
+    deck.add(rule);
+    const block = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.34, 0.008), mats.accentMat);
+    block.position.set(1.56, 0.53, faceFront + 0.003);
+    deck.add(block);
+  } else if (themeKey === 'graphite-slab') {
+    const bars = [[1.20, 0.60], [1.35, 0.42], [1.50, 0.66], [1.65, 0.36]];
+    for (const [x, h] of bars) {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.055, h, 0.008), mats.accentMat);
+      bar.position.set(x, 0.42, faceFront + 0.003);
+      deck.add(bar);
     }
-  } else if (themeKey === 'understory-experimental') {
-    const frac = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.016, 0.006), mats.accentMat);
-    frac.position.set(-1.55, 0.84, faceFront + 0.003);
-    frac.rotation.z = 0.28;
-    deck.add(frac);
-  } else if (themeKey === 'cedar-soft') {
-    const clay = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.03, 0.008), mats.accentMat);
-    clay.position.set(-1.26, 0.86, faceFront + 0.003);
-    deck.add(clay);
-  } else if (themeKey === 'pnw-forest-canvas') {
-    const strip = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.026, 0.008), std(cfg.key, 0.75, 0.04));
-    strip.position.set(-1.14, 0.862, faceFront + 0.003);
-    deck.add(strip);
   }
 }
 
@@ -100,100 +59,18 @@ function addFaceplate(deck, themeKey, cfg, mats, bodyFront) {
   const faceDepth = 0.05, faceBevel = 0.006;
   const facePosZ = bodyFront + 0.018;
   const faceFront = facePosZ + faceDepth / 2 + faceBevel;
-  if (cfg.faceShape === 'split') {
-    const lShape = chamferRect(2.48, 1.84, { tl: 0.28, tr: 0.05, br: 0.05, bl: 0.12 });
-    const left = new THREE.Mesh(extrudedSlab(lShape, faceDepth, faceBevel, 2), mats.faceMat);
-    left.position.set(-0.71, 0.0, facePosZ);
-    addEdges(left, cfg.edge, (cfg.edgeOpacity ?? 0.3) * 0.7, 34);
-    deck.add(left);
-    const rShape = chamferRect(1.30, 1.74, { tl: 0.06, tr: 0.24, br: 0.10, bl: 0.04 });
-    const right = new THREE.Mesh(extrudedSlab(rShape, faceDepth, faceBevel, 2), mats.faceMat);
-    right.position.set(1.30, -0.06, facePosZ);
-    addEdges(right, cfg.edge, (cfg.edgeOpacity ?? 0.3) * 0.7, 34);
-    deck.add(right);
-  } else {
-    const shape = cfg.faceShape === 'round'
-      ? roundedRect(L.faceW, L.faceH, 0.13)
-      : chamferRect(L.faceW, L.faceH, cfg.faceCuts);
-    const face = new THREE.Mesh(extrudedSlab(shape, faceDepth, faceBevel, 2), mats.faceMat);
-    face.position.z = facePosZ;
-    addEdges(face, cfg.edge, (cfg.edgeOpacity ?? 0.3) * 0.55, 34);
-    deck.add(face);
-  }
-  addSeamDetails(deck, themeKey, cfg, mats, faceFront);
+  const shape = cfg.faceShape === 'round'
+    ? roundedRect(L.faceW, L.faceH, 0.13)
+    : chamferRect(L.faceW, L.faceH, cfg.faceCuts);
+  const face = new THREE.Mesh(extrudedSlab(shape, faceDepth, faceBevel, 2), mats.faceMat);
+  face.position.z = facePosZ;
+  addEdges(face, cfg.edge, (cfg.edgeOpacity ?? 0.3) * 0.55, 34);
+  deck.add(face);
+  addSeamDetails(deck, themeKey, mats, faceFront);
   return faceFront;
 }
 
-function addCassette(deck, refs, cfg, mats, faceFront) {
-  const win = L.window, wf = 0.045;
-  const frameBars = new THREE.Group();
-  frameBars.position.set(win.x, win.y, faceFront + 0.028);
-  const barGeoH = new THREE.BoxGeometry(win.w + wf, wf, 0.058);
-  const barGeoV = new THREE.BoxGeometry(wf, win.h + wf, 0.058);
-  const top = new THREE.Mesh(barGeoH, mats.frameMat); top.position.y = win.h / 2; frameBars.add(top);
-  const bot = new THREE.Mesh(barGeoH, mats.frameMat); bot.position.y = -win.h / 2; frameBars.add(bot);
-  const lft = new THREE.Mesh(barGeoV, mats.frameMat); lft.position.x = -win.w / 2; frameBars.add(lft);
-  const rgt = new THREE.Mesh(barGeoV, mats.frameMat); rgt.position.x = win.w / 2; frameBars.add(rgt);
-  deck.add(frameBars);
-
-  const cassetteBg = new THREE.Mesh(
-    new THREE.PlaneGeometry(win.w - 0.02, win.h - 0.02),
-    new THREE.MeshBasicMaterial({ color: cfg.reelBg, toneMapped: true })
-  );
-  cassetteBg.position.set(win.x, win.y, faceFront + 0.004);
-  deck.add(cassetteBg);
-
-  const labelMesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.42, 0.095),
-    new THREE.MeshBasicMaterial({ map: makeLabelTexture(cfg), toneMapped: false })
-  );
-  labelMesh.position.set(win.x, win.y + 0.305, faceFront + 0.008);
-  deck.add(labelMesh);
-
-  const tapeSpan = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.16, 0.02), mats.reelTapeMat);
-  tapeSpan.position.set(win.x, win.y - 0.02, faceFront + 0.012);
-  deck.add(tapeSpan);
-
-  const reelR = cfg.reelR ?? 0.23;
-  const tapeGeo = new THREE.TorusGeometry(reelR * 0.78, reelR * 0.28, 8, 26);
-  const hubGeo = new THREE.CylinderGeometry(reelR * 0.4, reelR * 0.4, 0.032, 20);
-  hubGeo.rotateX(Math.PI / 2);
-  const spokeGeo = new THREE.BoxGeometry(reelR * 0.92, 0.024, 0.012);
-  const pinGeo = new THREE.CylinderGeometry(0.032, 0.032, 0.022, 14);
-  pinGeo.rotateX(Math.PI / 2);
-  const reelZs = faceFront + 0.052;
-  for (let i = 0; i < 2; i++) {
-    const g = new THREE.Group();
-    g.position.set(win.x + (i === 0 ? -0.50 : 0.50), win.y - 0.02, reelZs);
-    g.add(new THREE.Mesh(tapeGeo, mats.reelTapeMat));
-    const hub = new THREE.Mesh(hubGeo, mats.reelHubMat);
-    hub.position.z = 0.012;
-    g.add(hub);
-    for (let k = 0; k < 3; k++) {
-      const spoke = new THREE.Mesh(spokeGeo, mats.reelHubMat);
-      spoke.position.z = 0.03;
-      spoke.rotation.z = k * Math.PI / 3;
-      g.add(spoke);
-    }
-    const pin = new THREE.Mesh(pinGeo, mats.darkMat);
-    pin.position.z = 0.038;
-    g.add(pin);
-    g.rotation.z = i === 0 ? 0.4 : 1.1;
-    deck.add(g);
-    refs.reels.push(g);
-  }
-}
-
-function faceCornerScrews(themeKey, cfg) {
-  if (themeKey === 'understory-experimental') {
-    const inset = cut => Math.max(0.07, cut - 0.01);
-    return [
-      [-1.88, 0.92 - inset(0.28)],
-      [1.91, 0.55],
-      [1.88, -0.93 + inset(0.10)],
-      [-1.88, -0.92 + inset(0.12)],
-    ];
-  }
+function faceCornerScrews(cfg) {
   const halfW = 1.93, halfH = 0.91, side = 0.07;
   if (cfg.faceShape === 'round') {
     return [[-halfW + side, halfH - side], [halfW - side, halfH - side],
@@ -209,8 +86,8 @@ function faceCornerScrews(themeKey, cfg) {
   ];
 }
 
-function addLcdAndBrand(deck, refs, themeKey, cfg, mats, faceFront) {
-  const lc = L.lcd;
+function addLcdAndBrand(deck, refs, cfg, mats, faceFront) {
+  const lc = cfg.lcdLayout || L.lcd;
   const bezel = new THREE.Mesh(new THREE.BoxGeometry(lc.w + 0.08, lc.h + 0.07, 0.03), mats.frameMat);
   bezel.position.set(lc.x, lc.y, faceFront + 0.016);
   deck.add(bezel);
@@ -236,7 +113,7 @@ function addLcdAndBrand(deck, refs, themeKey, cfg, mats, faceFront) {
   const screwGeo = new THREE.CylinderGeometry(0.024, 0.024, 0.02, 12);
   screwGeo.rotateX(Math.PI / 2);
   const screwMat = std(cfg.edge, 0.45, 0.6);
-  const screwPos = faceCornerScrews(themeKey, cfg);
+  const screwPos = faceCornerScrews(cfg);
   for (const [sx, sy] of screwPos) {
     const s = new THREE.Mesh(screwGeo, screwMat);
     s.position.set(sx, sy, faceFront + 0.016);
@@ -296,7 +173,7 @@ function addAuxKeys(deck, refs, cfg, mats, faceFront) {
     cap.position.z = 0.02;
     cap.userData = { action: 'aux', index: i };
     g.add(cap);
-    const line = new THREE.Mesh(auxLineGeo, i === 2 ? std(cfg.dark, 0.7, 0.1) : mats.accentMat);
+    const line = new THREE.Mesh(auxLineGeo, mats.controlInkMat);
     line.position.z = 0.029;
     cap.add(line);
     deck.add(g);
@@ -313,14 +190,14 @@ function addVolumeSlider(deck, refs, cfg, mats, faceFront, state) {
   track.position.set(trackMid, vol.y, faceFront + 0.02);
   track.userData = { action: 'volume' };
   deck.add(track);
-  const groove = new THREE.Mesh(new THREE.BoxGeometry(trackW - 0.12, 0.009, 0.006), mats.accentMat);
+  const groove = new THREE.Mesh(new THREE.BoxGeometry(trackW - 0.12, 0.009, 0.006), mats.edgeMat);
   groove.position.set(trackMid, vol.y, faceFront + 0.034);
   deck.add(groove);
   const knob = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.125, 0.07), mats.keyMat);
   knob.position.set(vol.x0 + state.volume * (vol.x1 - vol.x0), vol.y, faceFront + 0.052);
   knob.userData = { action: 'volume' };
   deck.add(knob);
-  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.009, 0.082, 0.004), mats.darkMat);
+  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.009, 0.082, 0.004), mats.controlInkMat);
   grip.position.z = 0.037;
   knob.add(grip);
   refs.knob = knob;
@@ -337,14 +214,13 @@ function addVolumeSlider(deck, refs, cfg, mats, faceFront, state) {
 export function buildDeck(themeKey, cfg, state) {
   const deck = new THREE.Group();
   const refs = {
-    deck, reels: [], pressables: [], interactives: [],
+    deck, pressables: [], interactives: [],
     glyphs: null, lcd: null, knob: null, refreshPlayGlyph: null,
   };
   const mats = makeMaterials(cfg);
   const bodyFront = addBody(deck, cfg, mats);
   const faceFront = addFaceplate(deck, themeKey, cfg, mats, bodyFront);
-  addCassette(deck, refs, cfg, mats, faceFront);
-  addLcdAndBrand(deck, refs, themeKey, cfg, mats, faceFront);
+  addLcdAndBrand(deck, refs, cfg, mats, faceFront);
   addTransportKeys(deck, refs, cfg, mats, faceFront, state);
   addAuxKeys(deck, refs, cfg, mats, faceFront);
   addVolumeSlider(deck, refs, cfg, mats, faceFront, state);
