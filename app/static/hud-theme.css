@@ -1347,10 +1347,8 @@ body.rail-expanded .rail-settings-drawer {
    tracks keep their gutter instead of fusing/overlapping. The TV observer adds
    the vertical border (20px) when deriving its outer height from clientWidth.
    `[class]` raises specificity above the Brute Ink and light-theme overrides
-   without relying on a theme attribute that may be absent.
-   `filter: grayscale(1)` keeps any hard-coded accent colors in widget
-   markup (news badges, charts, photos) in the same black/white palette
-   without touching every template; the TV opts out so video stays colour. */
+   without relying on a theme attribute that may be absent. Content media
+   keeps its own colours; only the shell and chrome use the monochrome palette. */
 :root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] {
     background: var(--pn-carbon) !important;
     background-image: none !important;
@@ -1364,9 +1362,7 @@ body.rail-expanded .rail-settings-drawer {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
     overflow: hidden !important;
-    transform: none !important;
     transition: border-color 0.18s ease, box-shadow 0.18s ease !important;
-    filter: grayscale(1) contrast(1.04) brightness(1.02);
     isolation: isolate;
 }
 
@@ -1376,7 +1372,7 @@ body.rail-expanded .rail-settings-drawer {
     box-shadow:
         0 2px 0 #050505,
         0 22px 52px rgba(0, 0, 0, 0.55) !important;
-    transform: none !important;
+    transform: none;
 }
 
 /* No HUD corners or light sweep on the paper shell. */
@@ -1538,10 +1534,6 @@ body.rail-expanded .rail-settings-drawer {
     box-shadow: none !important;
 }
 
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .data-card-figure img {
-    filter: grayscale(1) contrast(1.05);
-}
-
 :root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .item-badge,
 :root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .quality-flag-badge {
     background: transparent !important;
@@ -1557,7 +1549,6 @@ body.rail-expanded .rail-settings-drawer {
     border-radius: 10px !important;
     box-shadow: none !important;
     --tw-ring-color: #4a4a46 !important;
-    filter: grayscale(1) contrast(1.05);
 }
 
 :root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .item-source,
@@ -1585,13 +1576,11 @@ body.rail-expanded .rail-settings-drawer {
     border-color: var(--pn-line) !important;
 }
 
-/* TV card: one shell from the shared rule above, but the video inside must
-   stay in colour. The widget may shrink to any track width; the observer
-   derives the screen height from the inner width with a 200px floor (video
-   letterboxes inside narrower tracks) and adds the separate control row plus
-   the vertical 10px paper borders. */
+/* TV card: the widget may shrink to any track width; the observer derives the
+   screen height from the inner width with a 200px floor (video letterboxes
+   inside narrower tracks) and adds the separate control row plus the vertical
+   10px paper borders. Card controls live inside the player strip. */
 :root body .widget-container.youtube-player {
-    filter: none !important;
     min-width: 0 !important;
 }
 
@@ -1603,43 +1592,6 @@ body.rail-expanded .rail-settings-drawer {
     background: var(--pn-carbon) !important;
     border: 0 !important;
     border-radius: 14px !important;
-}
-
-/* [class] matches the (0,5,1) specificity of the generic Paper Negative
-   foreground rules above; these rules come later, so the paper-backed TV
-   overlays keep dark carbon ink on the bone chips. */
-:root body .widget-container.youtube-player[class] .close-widget-btn {
-    color: var(--pn-carbon) !important;
-    background: var(--pn-bone) !important;
-    border-radius: 8px !important;
-    padding: 2px !important;
-}
-
-:root body .widget-container.youtube-player[class] .group-hover\:opacity-100 {
-    color: var(--pn-carbon) !important;
-}
-
-:root body .widget-container.youtube-player[class] .bg-black\/60 {
-    background-color: var(--pn-bone) !important;
-    border: 1px solid var(--pn-carbon) !important;
-    border-radius: 6px !important;
-    color: var(--pn-carbon) !important;
-}
-
-/* Invert the active Wallgarden selection so the recorded choice is visible. */
-:root body .widget-container.youtube-player[class] .bg-black\/60[aria-pressed="true"] {
-    background-color: var(--pn-bone) !important;
-    border-color: var(--pn-carbon) !important;
-    box-shadow: inset 0 0 0 2px var(--pn-carbon) !important;
-    color: var(--pn-carbon) !important;
-}
-
-:root body .widget-container.youtube-player[class] .tv-title-chip {
-    background: var(--pn-bone) !important;
-    color: var(--pn-carbon) !important;
-    border: 1px solid var(--pn-carbon) !important;
-    border-radius: 6px !important;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace !important;
 }
 
 /* Widget chrome controls follow the paper shell instead of cyan HUD. */

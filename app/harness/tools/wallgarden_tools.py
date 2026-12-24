@@ -28,7 +28,7 @@ class WallgardenDiscoverArgs(BaseModel):
         description="Optional mood or topic ('something to watch', 'space documentaries'). Leave blank to recommend from the user's Wallgarden taste brain & queue.",
     )
     limit: int = Field(default=6, ge=1, le=12)
-    auto_play: bool = Field(default=True, description="Load the top recommended video directly into the canvas CRT player.")
+    auto_play: bool = Field(default=True, description="Load the top recommended video directly into the canvas TV player.")
 
 
 class YouTubeSearchArgs(BaseModel):
@@ -43,7 +43,7 @@ class YouTubeSearchArgs(BaseModel):
         description="Filter by 'short' (YouTube Shorts) or 'video' (long-form only).",
     )
     limit: int = Field(default=6, ge=1, le=12)
-    auto_play: bool = Field(default=True, description="Load the top filtered video directly into the canvas CRT player.")
+    auto_play: bool = Field(default=True, description="Load the top filtered video directly into the canvas TV player.")
 
 
 class WallgardenSyncArgs(BaseModel):

@@ -2944,8 +2944,7 @@ document.addEventListener('alpine:init', () => {
             // YouTube's minimum embedded viewport height on narrow tracks.
             attachAspectRatioFrameObserver(this, {
                 aspectRatio: TV_ASPECT, heightProp: 'tvBaseH',
-                listenerProp: 'tvResizeListener',
-                observerProp: 'tvFitObserver',
+                listenerProp: 'tvResizeListener', observerProp: 'tvFitObserver',
                 chromeHeight: 34, minVideoHeight: 200,
             });
 
@@ -2972,8 +2971,9 @@ document.addEventListener('alpine:init', () => {
             try { f.contentWindow.postMessage({ type: 'crt', ...msg }, '*'); } catch (e) {}
         },
 
-        // The card draws every state (static, NO SIGNAL, OSD) — the parent has
-        // no overlays any more — so each error set must reach the card.
+        // The card draws every state (static, NO SIGNAL) and owns the
+        // controls strip — the parent has no overlays — so each error set
+        // must reach the card.
         setError(msg) {
             this.error = msg;
             if (msg) this.sendCrt({ action: 'error', message: msg, watchUrl: this.watchUrl || '' });
@@ -3003,9 +3003,10 @@ document.addEventListener('alpine:init', () => {
                     return;
                 case 'embed-error': return this.handleEmbedError(payload.code);
                 case 'channel-up': return this.channelUp();
-                // knobs work inside the card; we only remember the settings
+                // controls work inside the card; we only remember settings
                 case 'volume': this.crtVolume = payload.volume; return;
                 case 'power': this.crtPowerOn = !!payload.playing; return;
+                case 'wallgarden': return this.wallgardenFeedback(payload.choice); case 'close': return window.WidgetManager?.dismiss(this.$el);
                 // the card's corner grip is this widget's resize grip
                 case 'resize': return this.tvResize(payload);
                 default: return;
@@ -3099,7 +3100,7 @@ document.addEventListener('alpine:init', () => {
             this.wgState = '';
             this.attemptedIds.push(id);
             // The card owns everything YouTube: the static burst, the dial
-            // spin, the iframe swap, the power-on flash and the OSD. channel
+            // spin, the iframe swap and the control strip. channel
             // is this attempt's 0-based index into the tuning history.
             this.sendCrt({ action: 'tune', video: id, title: this.title, channel: this.attemptedIds.length - 1 });
             // Sync watched event back to Wallgarden through same-origin hub proxy

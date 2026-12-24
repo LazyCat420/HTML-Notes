@@ -15,7 +15,7 @@ import sys
 import time
 from playwright.sync_api import sync_playwright
 
-from tv_geometry import TV_ASPECT, derived_height, expected_height
+from tv_geometry import derived_height
 
 HOST = "http://10.0.0.16:8035"
 
@@ -102,15 +102,24 @@ with sync_playwright() as p:
     check("the spawned widget holds exactly one iframe (the card)",
           all(b["iframes"] == 1 for b in boxes), str([b["iframes"] for b in boxes]))
 
+    first_video = ""
+    tuned_ok = False
     if mounted and fr is not None:
         try:
-            fr.wait_for_function("() => { const y = document.getElementById('yt');"
-                                 " return (y && y.src && y.src.includes('embed'))"
-                                 " || document.getElementById('nosig').classList.contains('on'); }",
-                                 timeout=45000)
-            check("the screen tunes to the video (or NO SIGNAL if it blocks embedding)", True)
+            fr.wait_for_function(
+                "() => { const y = document.getElementById('yt');"
+                " const s = document.getElementById('static'); const sc = s ? getComputedStyle(s) : null;"
+                " const still = sc && sc.opacity !== '0' && sc.display !== 'none';"
+                " return !still && ((y && y.src && y.src.includes('embed'))"
+                " || document.getElementById('nosig').classList.contains('on')); }",
+                timeout=45000)
+            tuned_ok = True
+            first_video = fr.evaluate(
+                "() => { const y = document.getElementById('yt');"
+                " const m = y && y.src.match(/\\/embed\\/([^?&/]+)/); return m ? m[1] : ''; }")
         except Exception:
-            check("the screen tunes to the video (or NO SIGNAL if it blocks embedding)", False)
+            pass
+    check("the screen tunes to the video (or NO SIGNAL if it blocks embedding)", tuned_ok)
 
     # ── second ask: the channel changes, and it looks like static ───────────
     pg.fill("#chat-input", "now play a video of a dog")
@@ -124,6 +133,24 @@ with sync_playwright() as p:
             break
         pg.wait_for_timeout(120)
     check("changing the video puts snow on the screen", saw_static)
+
+    second_video = ""
+    deadline = time.time() + 180
+    while time.time() < deadline and not second_video:
+        fr2 = crt_frame(pg)
+        if fr2 is not None:
+            try:
+                second_video = fr2.evaluate(
+                    "(first) => { const y = document.getElementById('yt');"
+                    " const m = y && y.src.match(/\\/embed\\/([^?&/]+)/);"
+                    " return m && m[1] !== first ? m[1] : ''; }", first_video)
+            except Exception:
+                pass
+        if not second_video:
+            pg.wait_for_timeout(150)
+    check("the second turn tunes a different video",
+          bool(second_video) and second_video != first_video,
+          f"first={first_video!r} second={second_video!r}")
 
     boxes2 = widget_boxes(pg)
     check("every TV widget still derives height from its 16:9 video area after the second turn",

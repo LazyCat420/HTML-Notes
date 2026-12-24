@@ -62,29 +62,24 @@ test("Paper Negative shell uses a layout border so adjacent frames keep their gu
   assert.ok(!/min-width:\s*356px/.test(hudThemeCss), "no restored 356px TV minimum width");
 });
 
-test("TV hover chips outrank the generic Paper Negative foreground rules", () => {
-  const genericAt = hudThemeCss.indexOf('[class] [class*="text-white/"]');
-  assert.ok(genericAt > 0, "generic white opacity rule must exist");
-  for (const suffix of [".close-widget-btn", ".bg-black\\/60", ".tv-title-chip"]) {
-    const selector = `:root body .widget-container.youtube-player[class] ${suffix}`;
-    const at = hudThemeCss.indexOf(selector);
-    assert.ok(at > genericAt, `${selector} must exist after the generic palette rules`);
-  }
-  const hoverChipAt = hudThemeCss.indexOf(":root body .widget-container.youtube-player[class] .group-hover\\:opacity-100");
-  assert.ok(hoverChipAt > genericAt, "hover chip wrapper must outrank the generic palette rules");
-});
-
-test("Wallgarden active selection stays visible on the TV", () => {
-  const factory = readFileSync(join(here, "..", "app", "widgets", "factory.py"), "utf8");
-  assert.match(factory, /:aria-pressed="wgState === 'like'"/);
-  assert.match(factory, /:aria-pressed="wgState === 'dislike'"/);
-  const baseAt = hudThemeCss.indexOf(':root body .widget-container.youtube-player[class] .bg-black\\/60 {');
-  const selectedAt = hudThemeCss.indexOf(':root body .widget-container.youtube-player[class] .bg-black\\/60[aria-pressed="true"]');
-  assert.ok(baseAt > 0 && selectedAt > baseAt, "selected rule must follow the base chip rule");
-  const decl = hudThemeCss.slice(selectedAt, hudThemeCss.indexOf("}", selectedAt));
-  assert.match(decl, /box-shadow:\s*inset 0 0 0 2px var\(--pn-carbon\)\s*!important/,
-    "active feedback needs a monochrome outline distinct from the idle chip");
-  assert.match(decl, /color:\s*var\(--pn-carbon\)\s*!important/);
+test("Paper Negative keeps content media colour while the TV card owns its strip", () => {
+  const shell = ":root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] {";
+  const shellAt = hudThemeCss.indexOf(shell);
+  assert.ok(shellAt >= 0);
+  const decl = hudThemeCss.slice(shellAt, hudThemeCss.indexOf("}", shellAt));
+  assert.doesNotMatch(decl, /filter:\s*grayscale/,
+    "a fleet-wide grayscale filter would desaturate user photos and charts");
+  assert.ok(!/data-card-figure img\s*\{[^}]*grayscale/.test(hudThemeCss),
+    "news figures must keep their colour");
+  assert.ok(!/item-thumb\s*\{[^}]*grayscale/.test(hudThemeCss),
+    "item thumbnails must keep their colour");
+  const owner = readFileSync(join(here, "..", "app", "static", "crt", "player.html"), "utf8");
+  assert.match(owner, /class="ctl-btn ctl-vote" data-feedback="like"[^>]*aria-pressed="false">LIKE</);
+  assert.match(owner, /class="ctl-btn ctl-vote" data-feedback="dislike"[^>]*aria-pressed="false">DISLIKE</);
+  assert.match(owner, /class="ctl-btn ctl-vote" data-feedback="queue_add"/);
+  assert.match(owner, /<button id="close-btn"/);
+  assert.match(owner, /\.ctl-vote\[aria-pressed="true"\]\s*\{\s*background:\s*#111;\s*color:\s*#f1f0ea;/,
+    "pressed feedback must invert to a visible monochrome state");
 });
 
 test("height is the 16:9 inner video area plus controls and the 20px vertical paper border", async () => {
@@ -292,6 +287,18 @@ test("a reset drops the saved size but never strips the derived height", async (
   assert.equal(ctx.el.style.gridColumn, undefined);
   assert.equal(ctx.el.style.height, "455px",
     "the Alpine :style binding owns the height; stripping it drops the TV window to auto");
+});
+
+test("feedback and close actions from the strip reach the parent", async () => {
+  const ctx = await mountCrt(732, { videoId: "abc123DEF45", title: "T" });
+  const choices = [];
+  ctx.w.wallgardenFeedback = choice => { choices.push(choice); return Promise.resolve(); };
+  const closed = [];
+  ctx.window.WidgetManager = { dismiss: el => closed.push(el) };
+  fromCard(ctx, { type: "crt", action: "wallgarden", choice: "like" });
+  fromCard(ctx, { type: "crt", action: "close" });
+  assert.deepEqual(choices, ["like"]);
+  assert.deepEqual(closed, [ctx.el]);
 });
 
 test("destroy removes the card listener", async () => {

@@ -97,40 +97,6 @@
     will-change: transform;
   }
   #static.on { display: block; }
-  #flash {
-    position: absolute;
-    left: 0;
-    right: 0;
-    top: 50%;
-    height: 2px;
-    z-index: 7;
-    transform: translateY(-50%);
-    background: #fff;
-    opacity: 0;
-    display: none;
-    pointer-events: none;
-  }
-  #osd {
-    position: absolute;
-    left: 12px;
-    bottom: 10px;
-    z-index: 8;
-    pointer-events: none;
-    opacity: 0;
-    transition: opacity 0.25s ease;
-    font: 600 clamp(10px, 2.2vw, 14px)/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
-    letter-spacing: 0.1em;
-    white-space: nowrap;
-    max-width: calc(100% - 24px);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    color: #f1f0ea;
-    background: #111;
-    border: 1px solid #f1f0ea;
-    border-radius: 6px;
-    padding: 3px 8px;
-  }
-  #osd.on { opacity: 1; }
   /* A real bottom row below #screen, never an overlay over YouTube's own
      controls. Its 34px height is mirrored by TV_CHROME_H in widgets.js. */
   #controls {
@@ -161,6 +127,10 @@
     cursor: pointer;
   }
   .ctl-btn:hover { background: #111; color: #f1f0ea; }
+  .ctl-vote { padding: 0 5px; font-size: inherit; line-height: 1; }
+  .ctl-vote[aria-pressed="true"] { background: #111; color: #f1f0ea; box-shadow: inset 0 0 0 1px #f1f0ea; }
+  .ctl-vote[aria-pressed="true"]:hover { background: #111; color: #f1f0ea; }
+  #close-btn { padding: 0 7px; font-size: 16px; line-height: 1; }
   .ctl-title {
     flex: 1;
     min-width: 0;
@@ -195,9 +165,9 @@
     touch-action: none;
   }
   @media (max-width: 520px) {
-    .ctl-title { display: none; }
-    #controls { gap: 6px; padding: 0 6px; }
-    #vol { width: 56px; }
+    .ctl-title, .ctl-vol-label { display: none; }
+    #controls { gap: 4px; padding: 0 4px; }
+    #vol { width: 42px; }
   }
 
   /* Opened directly (not embedded): dark page, one card at 16:9 plus the
@@ -217,6 +187,8 @@
     box-shadow: 0 0 0 10px #e8e6df, 0 24px 60px rgba(0, 0, 0, 0.55);
   }
   html.standalone #ch-btn,
+  html.standalone #close-btn,
+  html.standalone .ctl-vote,
   html.standalone #resize-grip { display: none; }
   html.standalone body::after {
     content: "tv-player · 640 × 360 · paper negative widget";
@@ -241,13 +213,15 @@
       <a id="nosig-link" target="_blank" rel="noopener" href="#">WATCH ON YOUTUBE &#8599;</a>
     </div>
     <canvas id="static" width="160" height="90"></canvas>
-    <div id="flash"></div>
-    <div id="osd"></div>
   </div>
   <div id="controls">
     <button id="ch-btn" class="ctl-btn" title="Next channel">CH <span id="ch-num">01</span></button>
     <span id="title-label" class="ctl-title">TV</span>
-    <label class="ctl-vol">VOL <input id="vol" type="range" min="0" max="100" value="100"></label>
+    <button class="ctl-btn ctl-vote" data-feedback="like" title="Like in Wallgarden" aria-pressed="false">LIKE</button>
+    <button class="ctl-btn ctl-vote" data-feedback="dislike" title="Dislike in Wallgarden" aria-pressed="false">DISLIKE</button>
+    <button class="ctl-btn ctl-vote" data-feedback="queue_add" title="Save to Wallgarden Queue">+Q</button>
+    <label class="ctl-vol"><span class="ctl-vol-label">VOL</span><input id="vol" type="range" min="0" max="100" value="100"></label>
+    <button id="close-btn" class="ctl-btn" title="Close Widget" aria-label="Close Widget">×</button>
     <button id="resize-grip" title="Drag to resize · double-click to reset" aria-label="Resize TV"></button>
   </div>
 </div>
@@ -346,30 +320,10 @@ if (typeof IntersectionObserver !== 'undefined') {
   }).observe(screenEl);
 }
 
-/* ---- on-screen display + power-on flash ---- */
-let osdTimer = 0;
+/* ---- control strip chrome ---- */
 function updateChrome() {
   $('ch-num').textContent = String(state.channel + 1).padStart(2, '0');
   $('title-label').textContent = state.title || 'TV';
-}
-function showOsd() {
-  const ch = String(state.channel + 1).padStart(2, '0');
-  $('osd').textContent = `CH ${ch} · ${state.title || 'TV'}`;
-  $('osd').classList.add('on');
-  clearTimeout(osdTimer);
-  osdTimer = setTimeout(() => $('osd').classList.remove('on'), 3000);
-}
-function powerOnFlash() {
-  const f = $('flash');
-  f.style.display = 'block';
-  if (f.animate) {
-    const a = f.animate(
-      [{ height: '2px', opacity: 1 }, { height: '100%', opacity: 0 }],
-      { duration: 250, easing: 'ease-out' });
-    a.onfinish = () => { f.style.display = 'none'; };
-  } else {
-    setTimeout(() => { f.style.display = 'none'; }, 250);
-  }
 }
 
 /* ---- YouTube IFrame API (loaded once, resolved when ready) ---- */
@@ -443,8 +397,6 @@ function reveal(seq) {
   hideNosig();
   stopNoise();
   setYtVisible(true);
-  powerOnFlash();
-  showOsd();
 }
 
 function tune({ video, title, channel }) {
@@ -454,7 +406,6 @@ function tune({ video, title, channel }) {
   state.channel = Number(channel) || 0;
   updateChrome();
   clearTimeout(swapTimer); clearTimeout(revealTimer);
-  clearTimeout(osdTimer); $('osd').classList.remove('on');
   hideNosig();
   startNoise();
   setYtVisible(false);
@@ -468,7 +419,6 @@ function tune({ video, title, channel }) {
 function noSignal(message, watchUrl) {
   ++tuneSeq;
   clearTimeout(swapTimer); clearTimeout(revealTimer);
-  clearTimeout(osdTimer); $('osd').classList.remove('on');
   if (player && typeof player.destroy === 'function') {
     try { player.destroy(); } catch (err) {}
   }
@@ -494,6 +444,22 @@ function hideNosig() { $('nosig').classList.remove('on'); }
 $('ch-btn').addEventListener('click', e => {
   e.stopPropagation();
   emit({ action: 'channel-up' });
+});
+document.querySelectorAll('.ctl-vote').forEach(btn => {
+  btn.addEventListener('click', e => {
+    e.stopPropagation();
+    const action = btn.dataset.feedback;
+    if (action === 'like' || action === 'dislike') {
+      document.querySelectorAll('.ctl-vote[data-feedback="like"], .ctl-vote[data-feedback="dislike"]').forEach(b => {
+        b.setAttribute('aria-pressed', String(b.dataset.feedback === action));
+      });
+    }
+    emit({ action: 'wallgarden', choice: action });
+  });
+});
+$('close-btn').addEventListener('click', e => {
+  e.stopPropagation();
+  emit({ action: 'close' });
 });
 
 function applyVolume(v, notify) {

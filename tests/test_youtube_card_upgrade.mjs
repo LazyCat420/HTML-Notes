@@ -16,6 +16,7 @@ function makeElement(tag) {
     id: "",
     className: "",
     innerHTML: "",
+    textContent: "",
     children: [],
     parentNode: null,
     attrs,
@@ -26,6 +27,7 @@ function makeElement(tag) {
     getAttribute(name) { return attrs.has(name) ? attrs.get(name) : null; },
     setAttribute(name, value) { attrs.set(name, String(value)); },
     hasAttribute(name) { return attrs.has(name); },
+    remove() {},
     get src() { return attrs.get("src") || ""; },
   };
 }
@@ -37,52 +39,81 @@ function loadHelper() {
   return window.YouTubeCardUpgrade;
 }
 
-function makeWidget(xdata, { iframe = true, titleChip = true } = {}) {
+function makeWidget(xdata, { iframe = true, heading = "", iframeSrc = "/static/crt/player.html?v=2" } = {}) {
   const widget = makeElement("div");
   widget.id = "yt-1";
-  widget.children = [{}, {}];
   widget.setAttribute("x-data", xdata);
+  const nodes = [];
+  if (heading) {
+    const h3 = makeElement("h3");
+    h3.textContent = heading;
+    nodes.push(h3);
+  }
   const iframeEl = iframe ? makeElement("iframe") : null;
   if (iframeEl) {
     iframeEl.setAttribute("x-ref", "crt");
     iframeEl.setAttribute(":src", "'/static/crt/player.html?v=2'");
-    iframeEl.setAttribute("src", "/static/crt/player.html?v=2");
+    iframeEl.setAttribute("src", iframeSrc);
+    nodes.push(iframeEl);
   }
-  const chip = titleChip ? makeElement("div") : null;
+  if (iframeEl) {
+    const chip = makeElement("div");
+    nodes.push(chip);
+  }
+  widget.children = nodes;
+  for (const node of nodes) {
+    node.remove = () => {
+      const index = widget.children.indexOf(node);
+      if (index >= 0) widget.children.splice(index, 1);
+    };
+  }
   widget.querySelector = selector => {
     if (selector === 'iframe[x-ref="crt"]' || selector === "iframe") return iframeEl;
-    if (selector === '[x-text="title"]') return chip;
+    if (selector === "h3") return nodes.find(node => node.tag === "h3") || null;
     return null;
   };
   const parent = { replaced: null, replaceChild(newEl, oldEl) { this.replaced = { newEl, oldEl }; return oldEl; } };
   widget.parentNode = parent;
-  return { widget, iframeEl, chip, parent };
+  return { widget, iframeEl, parent };
 }
 
-test("saved v2 YouTube cards upgrade their iframe binding in place", () => {
+test("saved v2 cards keep their iframe and drop old overlay children in place", () => {
   const helper = loadHelper();
   const xdata = 'youtubePlayerWidget("abc123DEF45", "T, x", ["bbbbbbbbbbb"], "lofi, beats")';
-  const { widget, iframeEl, chip, parent } = makeWidget(xdata);
+  const { widget, iframeEl, parent } = makeWidget(xdata);
   const returned = helper.upgradeYoutubeWidget(widget);
   assert.equal(returned, widget, "in-place upgrade must keep the Alpine component");
   assert.equal(parent.replaced, null);
   assert.equal(iframeEl.getAttribute(":src"), "'/static/crt/player.html?v=3'");
   assert.equal(iframeEl.getAttribute("src"), "/static/crt/player.html?v=3");
   assert.equal(iframeEl.getAttribute("title"), "YouTube video widget");
-  assert.ok(chip.classList.contains("tv-title-chip"));
+  assert.deepEqual(widget.children, [iframeEl], "old overlay children must be removed");
 });
 
-test("legacy YouTube cards rebuild with candidates and search query preserved", () => {
+test("legacy rebuilds preserve candidates, search query and drop overlays", () => {
   const helper = loadHelper();
-  const xdata = "youtubePlayerWidget('old_video_id', 'Old Title')";
+  const xdata = "youtubePlayerWidget('old_video_id', 'Old Title', ['bbbbbbbbbbb', 'ccccccccccc'], 'lofi, beats')";
   const { widget, parent } = makeWidget(xdata);
   const result = helper.upgradeYoutubeWidget(widget);
   assert.equal(result, parent.replaced.newEl);
   assert.equal(parent.replaced.oldEl, widget);
-  assert.equal(result.getAttribute("x-data"), 'youtubePlayerWidget("old_video_id", "Old Title", [], "")');
+  assert.equal(result.getAttribute("x-data"),
+    'youtubePlayerWidget("old_video_id", "Old Title", ["bbbbbbbbbbb","ccccccccccc"], "lofi, beats")');
   assert.match(result.innerHTML, /\/static\/crt\/player\.html\?v=3/);
-  assert.match(result.innerHTML, /tv-title-chip/);
+  assert.doesNotMatch(result.innerHTML, /tv-title-chip|close-widget-btn/);
   assert.equal(result.getAttribute(":style"), "{ height: tvHeight + 'px' }");
+});
+
+test("stripped x-data rebuilds from the embed URL and heading", () => {
+  const helper = loadHelper();
+  const { widget, parent } = makeWidget("", {
+    heading: "Concert",
+    iframeSrc: "https://www.youtube.com/embed/abc123DEF45?autoplay=1",
+  });
+  const result = helper.upgradeYoutubeWidget(widget);
+  assert.equal(result, parent.replaced.newEl);
+  assert.equal(result.getAttribute("x-data"),
+    'youtubePlayerWidget("abc123DEF45", "Concert", [], "")');
 });
 
 test("widget argument parsing keeps commas inside quoted strings and arrays", () => {

@@ -752,9 +752,9 @@ document.addEventListener("DOMContentLoaded", () => {
     window.HN = window.HN || {};
     window.__hnCharts = window.__hnCharts || new Set();
 
-    // Serialize heavy 3D <model-viewer> iframe boots (Walkman + CRT) one at a
-    // time so their WebGL2 shader compiles never stack back-to-back on the
-    // shared same-origin main thread, and pause Rail3D while a 3D card boots.
+    // Serialize heavy 3D <model-viewer> iframe boots (the Walkman) one at a
+    // time so its WebGL2 shader compile never stacks on the shared same-origin
+    // main thread, and pause Rail3D while a 3D card boots.
     window.HN.media3dQueue = (function () {
         const pending = [];
         let active = false;
@@ -4367,7 +4367,7 @@ document.addEventListener("DOMContentLoaded", () => {
             }
             
             // 3. Self-heal youtube player widgets that lost Alpine attributes,
-            //    predate the CRT card cutover, or lost their CRT iframe.
+            //    predate the TV card cutover, or lost their player iframe.
             if (resolvedType === 'youtube' || resolvedType === 'youtube_player' || resolvedType === 'video') {
                 widget = window.YouTubeCardUpgrade.upgradeYoutubeWidget(widget);
             }

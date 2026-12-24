@@ -5,8 +5,7 @@ The card (app/static/crt/player.html) is a plain 16:9 screen plus a separate
 34px controls + 20px paper border, and its own corner grip is the only resize
 surface.
 The channel change is the product: a tune must put snow on the screen, swap
-the player, flash the tube on and show the OSD — and a second tune must do it
-again.
+the player and update the control strip — and a second tune must do it again.
 
 Requires the live stack: html-notes (:8035). Run against the deployed app.
 Run: .venv/bin/python scripts/youtube_crt_check.py
@@ -47,18 +46,13 @@ INJECT = """
   try { const s = JSON.parse(localStorage.getItem('widget_sizes') || '{}'); delete s[id];
         localStorage.setItem('widget_sizes', JSON.stringify(s)); } catch (e) {}
   const grid = document.querySelector('#dashboard-grid');
-  const el = document.createElement('div');
-  el.id = id;
-  el.className = 'widget-container youtube-player col-span-2 relative overflow-hidden text-white flex flex-col group';
-  el.setAttribute('x-data', `youtubePlayerWidget(${JSON.stringify(va)}, "Test Channel")`);
-  el.setAttribute(':style', "{ height: tvHeight + 'px' }");
-  el.innerHTML = `
-    <iframe x-ref="crt" :src="'/static/crt/player.html?v=3'" class="w-full h-full border-none block" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen title="YouTube video widget"></iframe>
-    <div class="absolute top-2 left-2 z-20 max-w-[60%] truncate bg-black/60 text-emerald-300 font-mono text-[11px] px-2 py-0.5 rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none tv-title-chip" x-text="title"></div>
-    <button title="Close Widget" @click="window.WidgetManager.dismiss($el.closest('.widget-container'))" class="close-widget-btn absolute top-2 right-2 z-20 text-white/60 hover:text-white opacity-0 group-hover:opacity-100 transition-opacity">
-      <span class="material-symbols-outlined text-[1.1rem]">close</span>
-    </button>`;
-  grid.appendChild(el);
+  const fixture = document.createElement('div');
+  fixture.id = id;
+  fixture.className = 'widget-container youtube-player col-span-2 relative overflow-hidden text-white flex flex-col group';
+  fixture.setAttribute('x-data', `youtubePlayerWidget(${JSON.stringify(va)}, "Test Channel")`);
+  fixture.innerHTML = '<h3>Test Channel</h3>';
+  grid.appendChild(fixture);
+  const el = window.YouTubeCardUpgrade.upgradeYoutubeWidget(fixture);
   window.Alpine.initTree(el);
   window.__crt = window.Alpine.$data(el);
   if (window.__masonryLayout) window.__masonryLayout();
@@ -108,7 +102,8 @@ CARD = """
   const yt = document.getElementById('yt');
   const st = document.getElementById('static');
   const stc = st ? getComputedStyle(st) : null;
-  const osd = document.getElementById('osd');
+  const ch = document.getElementById('ch-num');
+  const title = document.getElementById('title-label');
   const nosig = document.getElementById('nosig');
   const ns = nosig ? getComputedStyle(nosig) : null;
   return {
@@ -123,8 +118,10 @@ CARD = """
     staticZ: stc ? stc.zIndex : '',
     staticPointerEvents: stc ? stc.pointerEvents : '',
     nosigZ: ns ? ns.zIndex : '',
-    osdText: osd ? osd.textContent : '',
-    osdOn: osd ? osd.classList.contains('on') : false,
+    chText: ch ? ch.textContent : '',
+    titleText: title ? title.textContent : '',
+    votes: document.querySelectorAll('.ctl-vote').length,
+    closeBtn: !!document.getElementById('close-btn'),
     nosigOn: nosig ? nosig.classList.contains('on') : false,
     nosigMsg: nosig ? (nosig.querySelector('.msg') || {}).textContent : '',
     nosigLink: nosig ? (nosig.querySelector('a') || {}).className : '',
@@ -152,6 +149,14 @@ def grip_box(fr):
         return {x: f.x + g.x, y: f.y + g.y, w: g.width, h: g.height};
       }
     """)
+
+
+def check_card_layout(c, label):
+    check(f"{label} screen is 16:9", abs(c["screenRatio"] - TV_ASPECT) < 0.02, f"{c['screenRatio']:.3f}")
+    check(f"{label} controls are a separate 34px row below the screen",
+          bool(c["controls"]) and c["controls"]["h"] == TV_CHROME_H
+          and c["controls"]["y"] >= c["screen"]["y"] + c["screen"]["h"] - 1,
+          f"screen={c['screen']} controls={c['controls']}")
 
 
 def report():
@@ -197,25 +202,19 @@ with sync_playwright() as p:
 
     # ── the screen is 16:9 and the control row is outside it ───────────────
     c = fr.evaluate(CARD)
-    check("the screen is 16:9", abs(c["screenRatio"] - TV_ASPECT) < 0.02, f"{c['screenRatio']:.3f}")
-    check("the controls are a separate 34px row below the screen",
-          c["controls"]["h"] == TV_CHROME_H
-          and c["controls"]["y"] >= c["screen"]["y"] + c["screen"]["h"] - 1,
-          f"screen={c['screen']} controls={c['controls']}")
+    check_card_layout(c, "the")
+    check("the control strip carries votes, close and the title/channel",
+          c["votes"] == 3 and c["closeBtn"] and c["chText"] == "01" and c["titleText"],
+          f"votes={c['votes']} close={c['closeBtn']} ch={c['chText']!r} title={c['titleText']!r}")
 
-    # ── first tune: snow, then the player, then the OSD ─────────────────────
+    # ── first tune: snow, then the player, then the control strip updates ───
     fr.wait_for_function("() => document.getElementById('yt') && document.getElementById('yt').src.includes('embed')",
                          timeout=25000)
     c = fr.evaluate(CARD)
     check("the tuned player carries the video id", VIDEO_A in c["ytSrc"], c["ytSrc"][:80])
-    try:
-        fr.wait_for_function("() => { const o = document.getElementById('osd');"
-                             " return o.classList.contains('on') && /CH \\d\\d/.test(o.textContent); }",
-                             timeout=25000)
-        check("the OSD names the channel", True)
-    except Exception:
-        c = fr.evaluate(CARD)
-        check("the OSD names the channel", False, f"{c['osdText']} on={c['osdOn']}")
+    check("the control strip names the tuned channel",
+          c["chText"] == "01" and c["titleText"] == "Test Channel",
+          f"ch={c['chText']!r} title={c['titleText']!r}")
 
     # ── channel change: snow first, then the new channel ────────────────────
     pg.evaluate("(v) => window.__crt.playById(v)", VIDEO_B)
@@ -232,21 +231,20 @@ with sync_playwright() as p:
     c = fr.evaluate(CARD)
     check("the new channel is playing", VIDEO_B in c["ytSrc"], c["ytSrc"][:80])
     # On a live page a blocked embed walks the candidate list, so the screen can
-    # land past the channel asked for; each tune restarts the OSD. Poll until
-    # the 1-based OSD channel and the parent's zero-based tune index agree.
+    # land past the channel asked for. Poll until the strip's 1-based channel and
+    # the parent's zero-based tune index agree.
     agreed = False
     last = ""
     deadline = time.time() + 60
     while time.time() < deadline:
         c = fr.evaluate(CARD)
         tuned = pg.evaluate("() => window.__crt.attemptedIds.length - 1")
-        m = re.search(r"CH (\d+)", c["osdText"] or "")
-        if c["osdOn"] and m and int(m.group(1)) == tuned + 1:
+        if c["chText"].strip() == str(tuned + 1).zfill(2):
             agreed = True
             break
-        last = f"OSD {c['osdText']!r} on={c['osdOn']} vs tuned {tuned} (display {tuned + 1})"
+        last = f"strip CH {c['chText']!r} vs tuned {tuned} (display {tuned + 1})"
         pg.wait_for_timeout(200)
-    check("the OSD channel and the tune counter agree", agreed, last)
+    check("the control strip channel and the tune counter agree", agreed, last)
 
     # ── a dead channel: NO SIGNAL + the watch link ──────────────────────────
     pg.evaluate("() => { window.__crt.watchUrl = 'https://www.youtube.com/watch?v=x';"
@@ -296,8 +294,8 @@ with sync_playwright() as p:
     check("…and the height is still the derived one",
           m["inlineHeight"].endswith("px") and derived_height(m),
           f"inline={m['inlineHeight']} {m['w']:.0f}x{m['h']:.0f}")
-    check("…still a 16:9 screen above the 34px control row",
-          derived_height(m), f"{m['w']:.0f}x{m['h']:.0f}")
+    c = fr.evaluate(CARD)
+    check_card_layout(c, "after reset the")
 
     b.close()
 

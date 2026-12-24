@@ -35,6 +35,11 @@
     function parseLiteral(raw, fallback) {
         if (!raw) return fallback;
         try { return JSON.parse(raw); } catch (e) {}
+        if (raw[0] === '[' && raw.at(-1) === ']') {
+            const inner = raw.slice(1, -1).trim();
+            if (!inner) return [];
+            return splitArgs(inner).map(part => parseLiteral(part, null)).filter(v => v !== null);
+        }
         if ((raw[0] === '"' && raw.at(-1) === '"') || (raw[0] === "'" && raw.at(-1) === "'")) {
             return raw.slice(1, -1).replace(/\\'/g, "'").replace(/\\"/g, '"');
         }
@@ -45,15 +50,16 @@
         const result = { videoId: '', title: 'YouTube Player', candidates: [], searchQuery: '' };
         const xdata = widget.getAttribute('x-data') || '';
         const callMatch = xdata.match(/youtubePlayerWidget\s*\(([\s\S]*)\)\s*$/);
-        if (!callMatch) return result;
-        const args = splitArgs(callMatch[1]);
-        result.videoId = parseLiteral(args[0], '') || '';
-        result.title = parseLiteral(args[1], result.title) || result.title;
-        const parsedCandidates = parseLiteral(args[2], []);
-        result.candidates = Array.isArray(parsedCandidates)
-            ? parsedCandidates.filter(id => typeof id === 'string' && id)
-            : [];
-        result.searchQuery = parseLiteral(args[3], '') || '';
+        if (callMatch) {
+            const args = splitArgs(callMatch[1]);
+            result.videoId = parseLiteral(args[0], '') || '';
+            result.title = parseLiteral(args[1], result.title) || result.title;
+            const parsedCandidates = parseLiteral(args[2], []);
+            result.candidates = Array.isArray(parsedCandidates)
+                ? parsedCandidates.filter(id => typeof id === 'string' && id)
+                : [];
+            result.searchQuery = parseLiteral(args[3], '') || '';
+        }
         if (!result.videoId) {
             const iframe = widget.querySelector('iframe');
             const match = iframe && iframe.src ? iframe.src.match(/\/embed\/([a-zA-Z0-9_-]{11})/) : null;
@@ -72,8 +78,9 @@
             iframe.setAttribute(attr, bumpCardUrl(iframe.getAttribute(attr)));
         }
         iframe.setAttribute('title', 'YouTube video widget');
-        const titleChip = widget.querySelector('[x-text="title"]');
-        if (titleChip) titleChip.classList.add('tv-title-chip');
+        for (const child of Array.from(widget.children)) {
+            if (child !== iframe) child.remove();
+        }
     }
 
     function buildCard(widget, args) {
@@ -88,10 +95,6 @@
         newWidget.setAttribute(':style', "{ height: tvHeight + 'px' }");
         newWidget.innerHTML = `
             <iframe x-ref="crt" :src="'${CARD_URL}'" class="w-full h-full border-none block" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen title="YouTube video widget"></iframe>
-            <div class="absolute top-2 left-2 z-20 max-w-[60%] truncate bg-black/60 text-emerald-300 font-mono text-[11px] px-2 py-0.5 rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none tv-title-chip" x-text="title"></div>
-            <button title="Close Widget" @click="window.WidgetManager.dismiss($el.closest('.widget-container'))" class="close-widget-btn absolute top-2 right-2 z-20 text-white/60 hover:text-white opacity-0 group-hover:opacity-100 transition-opacity">
-                <span class="material-symbols-outlined text-[1.1rem]">close</span>
-            </button>
         `;
         widget.parentNode.replaceChild(newWidget, widget);
         return newWidget;
