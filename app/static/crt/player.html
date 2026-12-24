@@ -231,7 +231,7 @@ const $ = id => document.getElementById(id);
 const screenEl = $('screen');
 const state = {
   video: null, title: '',
-  channel: 0, // zero-based tuning index; updateChrome/showOsd render it 1-based
+  channel: 0, // zero-based tuning index; updateChrome renders it 1-based
   volume: 100, playing: false,
 };
 

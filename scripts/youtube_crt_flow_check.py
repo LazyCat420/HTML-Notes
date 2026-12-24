@@ -144,7 +144,7 @@ with sync_playwright() as p:
                     "(first) => { const y = document.getElementById('yt');"
                     " const m = y && y.src.match(/\\/embed\\/([^?&/]+)/);"
                     " return m && m[1] !== first ? m[1] : ''; }", first_video)
-            except Exception:
+            except Exception:  # noqa: BLE001 — frame can navigate mid-poll
                 pass
         if not second_video:
             pg.wait_for_timeout(150)

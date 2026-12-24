@@ -2895,7 +2895,7 @@ document.addEventListener('alpine:init', () => {
     // (music-label videos frequently block embedding — error 101/150).
     // The video itself lives INSIDE the 2D TV card (app/static/crt/player.html):
     // the card owns the YouTube player, channel-change static, the paper
-    // control strip and the power-on flash; this component owns video
+    // control strip; this component owns video
     // resolution, candidate fallback and grid sizing.
     Alpine.data('youtubePlayerWidget', (initialVideoId = '', title = 'YouTube Player', candidates = [], searchQuery = '') => {
         // A standard 16:9 video window plus the card's own control strip.
