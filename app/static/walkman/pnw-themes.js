@@ -1,4 +1,4 @@
-/* Procedural PNW Walkman player: demand-driven Three.js render loop.
+/* Procedural monochrome Walkman player: demand-driven Three.js render loop.
  * Exports: THEMES, createWalkman(canvas, themeKey, options), default export.
  */
 import * as THREE from '../lib/three.module.min.js';
@@ -25,6 +25,7 @@ function makeFallback(canvas, theme) {
       if (!canvas || !canvas.parentElement) return;
       const el = canvas.parentElement.querySelector('.webgl-fallback');
       if (el) el.remove();
+      canvas.style.display = '';
     },
   };
 }
@@ -193,8 +194,6 @@ function tick(ctl, ts) {
       ctl.state.elapsed = 0;
       ctl.lastSecond = -1;
     }
-    ctl.refs.reels[0].rotation.z -= dt * 2.3;
-    ctl.refs.reels[1].rotation.z -= dt * 2.0;
     const sec = Math.floor(ctl.state.elapsed);
     if (sec !== ctl.lastSecond) { ctl.lastSecond = sec; refreshLcd(ctl); }
   }
@@ -215,7 +214,6 @@ function onPointerMove(ctl, e) {
   const hit = pickAtPointer(ctl);
   const action = hit ? hit.object.userData.action : null;
   ctl.canvas.style.cursor = action ? 'pointer' : 'default';
-  ctl.hoverKey = hit && hit.object.userData.action === 'key' ? hit.object.userData.index : -1;
 }
 
 function onPointerDown(ctl, e) {
@@ -235,7 +233,6 @@ function onPointerDown(ctl, e) {
     return;
   }
   if (ud.action === 'key' || ud.action === 'aux') {
-    ctl.hoverKey = ud.index;
     const item = ctl.refs.pressables.find(p => p.action === ud.action && p.index === ud.index);
     if (item) {
       item.target = 1;
@@ -261,7 +258,6 @@ function onPointerUp(ctl, e) {
     ctl.canvas.style.cursor = 'default';
   }
   releasePresses(ctl);
-  ctl.hoverKey = -1;
   try { ctl.canvas.releasePointerCapture(e.pointerId); } catch (err) { /* ignore */ }
   schedule(ctl);
 }
@@ -271,7 +267,6 @@ function onPointerLeave(ctl) {
   ctl.tgtRx = BASE_RX;
   ctl.tgtRy = BASE_RY;
   ctl.canvas.style.cursor = 'default';
-  ctl.hoverKey = -1;
   schedule(ctl);
 }
 
@@ -365,7 +360,7 @@ export function createWalkman(canvas, themeKey, options = {}) {
     canvas, renderer, theme, cfg, interactive, reducedMotion,
     ...setupView(renderer, theme.key, cfg),
     visible: true, pageVisible: !document.hidden, rafId: 0, lastTs: 0,
-    dragging: false, hoverKey: -1, curRx: BASE_RX, curRy: BASE_RY,
+    dragging: false, curRx: BASE_RX, curRy: BASE_RY,
     tgtRx: BASE_RX, tgtRy: BASE_RY, lastSecond: Math.floor(TRACKS[0].start),
     rect: canvas.getBoundingClientRect(), ac: new AbortController(), ro: null, io: null,
   };

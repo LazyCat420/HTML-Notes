@@ -1,154 +1,89 @@
-/* Procedural PNW Walkman theme data and canvas/geometry helpers.
+/* Procedural monochrome Walkman theme data and canvas/geometry helpers.
  * No model files, no images, no network assets.
  */
 import * as THREE from '../lib/three.module.min.js';
 
-const TAU = Math.PI * 2;
 export const BASE_RX = -0.055;
 export const BASE_RY = -0.035;
 
 export const THEMES = [
   {
-    key: 'cascade-brutalist',
-    name: 'CASCADE BRUTALIST',
+    key: 'mono-chamfer',
+    name: 'MONO CHAMFER',
     index: '01',
-    note: 'Raw basalt and mist-grey concrete cut into a notched slab. Exposed seams, pale fir ghosts in fog, one quiet stripe of moss.',
-    selected: false,
+    note: 'Matte carbon slab, stark paper faceplate, asymmetric chamfers. One wide display replaces the cassette deck; the rest is quiet negative space.',
     palette: [
-      { name: 'Basalt', hex: '#1f2220' },
-      { name: 'Mist', hex: '#8b8e86' },
-      { name: 'Bone', hex: '#dedbd0' },
-      { name: 'Moss', hex: '#7c8a55' },
+      { name: 'Carbon', hex: '#111111' },
+      { name: 'Paper', hex: '#f1f0ea' },
+      { name: 'Ash', hex: '#8c8c86' },
+      { name: 'Ink', hex: '#050505' },
     ],
   },
   {
-    key: 'river-futurist',
-    name: 'RIVER FUTURIST',
+    key: 'paper-negative',
+    name: 'PAPER NEGATIVE',
     index: '02',
-    note: 'Graphite and deep slate milled into precision chamfers, stitched with phosphor-teal seam light. Columbia fog bands drift behind technical brackets.',
-    selected: false,
+    note: 'Soft white shell wrapped around a deep black face, rounded corners and reversed light LCD. Smooth matte plastic, zero texture, maximum contrast.',
     palette: [
-      { name: 'Graphite', hex: '#232c34' },
-      { name: 'Slate', hex: '#3b4b57' },
-      { name: 'Phosphor', hex: '#38d9c8' },
-      { name: 'Mist', hex: '#cfd9dc' },
+      { name: 'Paper', hex: '#e8e6df' },
+      { name: 'Carbon', hex: '#111111' },
+      { name: 'Ash', hex: '#8c8c86' },
+      { name: 'Bone', hex: '#f1f0ea' },
     ],
   },
   {
-    key: 'understory-experimental',
-    name: 'UNDERSTORY EXPERIMENTAL',
+    key: 'graphite-slab',
+    name: 'GRAPHITE SLAB',
     index: '03',
-    note: 'A split, offset body with a diagonal rust shard and exposed reels. Moss and terracotta break the grid while the controls stay legible.',
-    selected: false,
+    note: 'Low graphite case with a flat putty-grey face and almost no bevel. A left-weighted display and barcode marks keep it flat, graphic and raw.',
     palette: [
-      { name: 'Moss', hex: '#5a6642' },
-      { name: 'Rust', hex: '#b25d3d' },
-      { name: 'Bone', hex: '#ded4bb' },
-      { name: 'Deep', hex: '#282a20' },
-    ],
-  },
-  {
-    key: 'cedar-soft',
-    name: 'CEDAR SOFT',
-    index: '04',
-    note: 'Warm procedural cedar grain under a sage faceplate, cream keys and clay accents. Soft fog and vertical wood slats keep the tone gentle.',
-    selected: false,
-    palette: [
-      { name: 'Cedar', hex: '#9b6a43' },
-      { name: 'Sage', hex: '#76896d' },
-      { name: 'Cream', hex: '#ede3cb' },
-      { name: 'Clay', hex: '#c58f6d' },
-    ],
-  },
-  {
-    key: 'pnw-forest-canvas',
-    name: 'PNW FOREST CANVAS',
-    index: '05',
-    note: 'Deep evergreen canvas, layered fir trunks and ferns, wrapped by a seeded procedural vine frame. The player is a basalt slab with bone face and moss keys.',
-    selected: true,
-    palette: [
-      { name: 'Evergreen', hex: '#14251c' },
-      { name: 'Basalt', hex: '#2a2f2a' },
-      { name: 'Bone', hex: '#d9ceb4' },
-      { name: 'Moss', hex: '#66784a' },
+      { name: 'Graphite', hex: '#1b1b1b' },
+      { name: 'Putty', hex: '#c9c8c1' },
+      { name: 'Ink', hex: '#0a0a0a' },
+      { name: 'Chalk', hex: '#f2f1ec' },
     ],
   },
 ];
 
 export const CONFIG = {
-  'cascade-brutalist': {
-    body: '#202321', bodyTex: { style: 'concrete', base: '#565a55', dark: '#3f423e', light: '#74776f', seed: 11 },
-    bodyBevel: 0.028, bodyBevelSeg: 1, bodyDepth: 0.19,
-    face: '#7d7f78', faceTex: { style: 'concrete', base: '#84867e', dark: '#676a63', light: '#9a9c92', seed: 12 },
-    bodyShape: 'chamfer', bodyCuts: { tl: 0.26, tr: 0.12, br: 0.26, bl: 0.12 },
-    faceShape: 'chamfer', faceCuts: { tl: 0.18, tr: 0.08, br: 0.18, bl: 0.08 },
-    trim: '#3e413d', frame: '#30332f', dark: '#191b1a', key: '#e2ded2', keyInk: '#1b1d1c',
-    auxMat: '#4a4d48', accent: '#879056', edge: '#c9c8bd', edgeOpacity: 0.3,
-    reelBg: '#0e100f', tape: '#2c2e2b', reelHub: '#b9b8ad', labelPaper: '#dedbd0', labelInk: '#1b1d1c',
-    lcdBg: '#101410', lcdFg: '#e2e4d3', lcdAccent: '#b9c27a', lcdDim: '#77806a',
-    brandInk: '#e4e1d4', brandSub: '#b9c27a',
-    bodyRough: 0.93, bodyMetal: 0.05, faceRough: 0.95, faceMetal: 0.02,
-    brandTitle: 'PNW SERIES', model: 'W-01 / CASCADE', label: 'CASCADE MIX — SIDE A',
-    light: { hemiSky: '#dfe3e6', hemiGround: '#282a26', hemiInt: 1.05, key: '#fff8ea', keyInt: 2.1, rim: '#a9b2b5', rimInt: 0.7 },
+  'mono-chamfer': {
+    body: '#111111', bodyBevel: 0.026, bodyBevelSeg: 2, bodyDepth: 0.19,
+    face: '#f1f0ea',
+    bodyShape: 'chamfer', bodyCuts: { tl: 0.34, tr: 0.07, br: 0.34, bl: 0.07 },
+    faceShape: 'chamfer', faceCuts: { tl: 0.22, tr: 0.04, br: 0.22, bl: 0.04 },
+    trim: '#f1f0ea', frame: '#0b0b0b', dark: '#0b0b0b', key: '#111111', keyInk: '#f4f3ee',
+    auxMat: '#2d2d2d', accent: '#0b0b0b', edge: '#ffffff', edgeOpacity: 0.18,
+    lcdBg: '#0a0a0a', lcdFg: '#f4f3ee', lcdAccent: '#f4f3ee', lcdDim: '#888883',
+    brandInk: '#111111', brandSub: '#666660',
+    bodyRough: 0.82, bodyMetal: 0.08, faceRough: 0.84, faceMetal: 0.02,
+    brandTitle: 'MONO SERIES', model: 'M-01 / CHAMFER',
+    lcdHeader: 'MONO / 01 · SIDE A', lcdLayout: { x: 0, y: 0.42, w: 2.42, h: 0.66 },
+    light: { hemiSky: '#f6f6f3', hemiGround: '#252525', hemiInt: 1.1, key: '#ffffff', keyInt: 2.0, rim: '#c8c8c4', rimInt: 0.7 },
   },
-  'river-futurist': {
-    body: '#232c34', bodyTex: { style: 'brushed', base: '#263039', dark: '#1a2228', light: '#465764', seed: 21 },
-    bodyBevel: 0.014, bodyBevelSeg: 2, bodyDepth: 0.17,
-    face: '#34434f', faceTex: { style: 'brushed', base: '#364652', dark: '#2a3742', light: '#4b5f6d', seed: 22 },
-    bodyShape: 'chamfer', bodyCuts: { tl: 0.36, tr: 0.08, br: 0.36, bl: 0.08 },
-    faceShape: 'chamfer', faceCuts: { tl: 0.28, tr: 0.06, br: 0.28, bl: 0.06 },
-    trim: '#1d262d', frame: '#182027', dark: '#0f151a', key: '#cfd9dc', keyInk: '#122028',
-    auxMat: '#2b3842', accent: '#38d9c8', edge: '#5fe9db', edgeOpacity: 0.7,
-    reelBg: '#081014', tape: '#17313a', reelHub: '#9ed9d6', labelPaper: '#c9d6d8', labelInk: '#132229',
-    lcdBg: '#061216', lcdFg: '#d8f6f2', lcdAccent: '#3ee6d4', lcdDim: '#3c7d7a',
-    brandInk: '#d4e2e4', brandSub: '#3ee6d4',
-    bodyRough: 0.42, bodyMetal: 0.6, faceRough: 0.38, faceMetal: 0.55,
-    brandTitle: 'RIVER SERIES', model: 'W-02 / RIVER', label: 'COLUMBIA FOG — SIDE A',
-    light: { hemiSky: '#bfe0e4', hemiGround: '#12202a', hemiInt: 1.0, key: '#edfaff', keyInt: 2.3, rim: '#38d9c8', rimInt: 1.2 },
+  'paper-negative': {
+    body: '#e8e6df', bodyBevel: 0.036, bodyBevelSeg: 3, bodyDepth: 0.2,
+    face: '#111111', bodyShape: 'round', faceShape: 'round',
+    trim: '#111111', frame: '#050505', dark: '#050505', key: '#f1f0ea', keyInk: '#111111',
+    auxMat: '#d2d0c8', accent: '#f1f0ea', edge: '#8c8c86', edgeOpacity: 0.28,
+    lcdBg: '#f1f0ea', lcdFg: '#101010', lcdAccent: '#101010', lcdDim: '#767670',
+    brandInk: '#f1f0ea', brandSub: '#b7b6ae',
+    bodyRough: 0.68, bodyMetal: 0.02, faceRough: 0.78, faceMetal: 0.04,
+    brandTitle: 'MONO SERIES', model: 'M-02 / NEGATIVE',
+    lcdHeader: 'MONO / 02 · SIDE A', lcdLayout: { x: 0, y: 0.42, w: 2.3, h: 0.68 },
+    light: { hemiSky: '#ffffff', hemiGround: '#4a4a4a', hemiInt: 1.15, key: '#ffffff', keyInt: 1.75, rim: '#dcdcd8', rimInt: 0.6 },
   },
-  'understory-experimental': {
-    body: '#2c3025', bodyTex: { style: 'bark', base: '#30352a', dark: '#20241b', light: '#444b38', seed: 31 },
-    bodyBevel: 0.018, bodyBevelSeg: 2, bodyDepth: 0.18,
-    face: '#5a6642', faceTex: { style: 'concrete', base: '#5f6b46', dark: '#495437', light: '#738052', seed: 32 },
-    bodyShape: 'split', bodyCuts: { tl: 0.14, tr: 0.24, br: 0.1, bl: 0.2 },
-    faceShape: 'split', faceCuts: { tl: 0.14, tr: 0.24, br: 0.1, bl: 0.2 },
-    trim: '#3a3d2c', frame: '#26291d', dark: '#181a14', key: '#ded4bb', keyInk: '#262a20',
-    auxMat: '#a9553a', accent: '#c7643f', edge: '#d9cfb5', edgeOpacity: 0.34,
-    reelBg: '#14160f', tape: '#3d4a2c', reelHub: '#ded4bb', labelPaper: '#ded4bb', labelInk: '#262a20',
-    lcdBg: '#101509', lcdFg: '#e7e0c7', lcdAccent: '#d7794f', lcdDim: '#8a8f62',
-    brandInk: '#e7e0c7', brandSub: '#d7794f', shard: '#a9553a', plate2: '#4a5537',
-    bodyRough: 0.86, bodyMetal: 0.08, faceRough: 0.88, faceMetal: 0.04,
-    brandTitle: 'UNDERSTORY', model: 'W-03 / SPLIT', label: 'MOSS & SHARD — SIDE A',
-    reelR: 0.26,
-    light: { hemiSky: '#e1dcc4', hemiGround: '#262b1b', hemiInt: 1.05, key: '#fff0d6', keyInt: 2.15, rim: '#c7643f', rimInt: 0.85 },
-  },
-  'cedar-soft': {
-    body: '#9b6a43', bodyTex: { style: 'wood', base: '#9b6a43', dark: '#6d482c', light: '#c08a5c', seed: 41 },
-    bodyBevel: 0.032, bodyBevelSeg: 3, bodyDepth: 0.2,
-    face: '#76896d', faceTex: { style: 'wood', base: '#76896d', dark: '#5d7057', light: '#93a488', seed: 42 },
-    bodyShape: 'round', faceShape: 'round',
-    trim: '#5b3f2b', frame: '#3d2b1e', dark: '#2c2119', key: '#ede3cb', keyInk: '#3b3427',
-    auxMat: '#c58f6d', accent: '#c58f6d', edge: '#e0c39c', edgeOpacity: 0.18,
-    reelBg: '#1b1712', tape: '#4d5a3a', reelHub: '#e7dbc0', labelPaper: '#eee3ca', labelInk: '#3b3427',
-    lcdBg: '#161b12', lcdFg: '#efe6cf', lcdAccent: '#d9a57f', lcdDim: '#8d9372',
-    brandInk: '#f0e6cf', brandSub: '#d9a57f',
-    bodyRough: 0.82, bodyMetal: 0.02, faceRough: 0.86, faceMetal: 0.02,
-    brandTitle: 'CEDAR SERIES', model: 'W-04 / CEDAR', label: 'CEDAR ROOM — SIDE A',
-    light: { hemiSky: '#f1e6cf', hemiGround: '#3a3326', hemiInt: 1.12, key: '#fff4e2', keyInt: 2.0, rim: '#c58f6d', rimInt: 0.6 },
-  },
-  'pnw-forest-canvas': {
-    body: '#2a2f2a', bodyTex: { style: 'bark', base: '#343a33', dark: '#1d221e', light: '#525b4b', seed: 51 },
-    bodyBevel: 0.022, bodyBevelSeg: 2, bodyDepth: 0.2,
-    face: '#d9ceb4', faceTex: { style: 'concrete', base: '#d9ceb4', dark: '#bdb196', light: '#ece3cc', seed: 52 },
-    bodyShape: 'round', faceShape: 'round',
-    trim: '#1d211d', frame: '#151915', dark: '#0e110e', key: '#66784a', keyInk: '#eef0dd',
-    auxMat: '#3d4834', accent: '#d9ceb4', edge: '#b9c19a', edgeOpacity: 0.26,
-    reelBg: '#0c110d', tape: '#3a4d37', reelHub: '#d9ceb4', labelPaper: '#dfd5bc', labelInk: '#1d221c',
-    lcdBg: '#0c1410', lcdFg: '#e8e9d5', lcdAccent: '#a9bf7a', lcdDim: '#5f7a5d',
-    brandInk: '#efe9d8', brandSub: '#b8c58c',
-    bodyRough: 0.9, bodyMetal: 0.06, faceRough: 0.9, faceMetal: 0.03,
-    brandTitle: 'FOREST SERIES', model: 'W-05 / PNW', label: 'OLD GROWTH — SIDE A',
-    light: { hemiSky: '#dce6d4', hemiGround: '#1a241c', hemiInt: 1.08, key: '#fff6e2', keyInt: 2.15, rim: '#9fb27a', rimInt: 0.8 },
+  'graphite-slab': {
+    body: '#1b1b1b', bodyBevel: 0.012, bodyBevelSeg: 1, bodyDepth: 0.17,
+    face: '#c9c8c1', bodyShape: 'chamfer', bodyCuts: { tl: 0.06, tr: 0.06, br: 0.06, bl: 0.06 },
+    faceShape: 'chamfer', faceCuts: { tl: 0.03, tr: 0.03, br: 0.03, bl: 0.03 },
+    trim: '#101010', frame: '#0a0a0a', dark: '#050505', key: '#0f0f0f', keyInk: '#f2f1ec',
+    auxMat: '#2f2f2f', accent: '#0f0f0f', edge: '#ffffff', edgeOpacity: 0.14,
+    lcdBg: '#0a0a0a', lcdFg: '#f2f1ec', lcdAccent: '#f2f1ec', lcdDim: '#8a8a85',
+    brandInk: '#101010', brandSub: '#5b5b57',
+    bodyRough: 0.78, bodyMetal: 0.12, faceRough: 0.8, faceMetal: 0.08,
+    brandTitle: 'MONO SERIES', model: 'M-03 / SLAB',
+    lcdHeader: 'MONO / 03 · SIDE A', lcdLayout: { x: -0.55, y: 0.42, w: 2.45, h: 0.64 },
+    light: { hemiSky: '#f4f4f1', hemiGround: '#2b2b2b', hemiInt: 1.08, key: '#ffffff', keyInt: 1.95, rim: '#cfcfca', rimInt: 0.65 },
   },
 };
 
@@ -161,7 +96,6 @@ export const TRACKS = [
 export const L = {
   bodyW: 4.2, bodyH: 2.1,
   faceW: 3.86, faceH: 1.82,
-  window: { x: -0.66, y: 0.36, w: 2.14, h: 0.78 },
   lcd: { x: 1.28, y: 0.50, w: 1.10, h: 0.52 },
   keysY: -0.58, keyW: 0.34, keyH: 0.20, keyXs: [-1.56, -1.12, -0.68, -0.24, 0.20],
   auxY: -0.82, auxW: 0.085, auxH: 0.09, auxXs: [0.80, 0.96, 1.12, 1.28, 1.44, 1.60],
@@ -171,17 +105,6 @@ export const L = {
 };
 
 /* ---------- deterministic helpers ---------- */
-
-export function mulberry32(seed) {
-  let started = false;
-  return () => {
-    if (!started) {
-      started = true;
-      THREE.MathUtils.seededRandom(seed);
-    }
-    return THREE.MathUtils.seededRandom();
-  };
-}
 
 function fmtTime(s) {
   const m = Math.floor(s / 60);
@@ -245,92 +168,6 @@ export function addEdges(mesh, color, opacity, threshold = 35) {
   mesh.add(new THREE.LineSegments(eg, mat));
 }
 
-export function makeGrainTexture(o) {
-  const c = document.createElement('canvas');
-  c.width = 512; c.height = 256;
-  const x = c.getContext('2d');
-  const rnd = mulberry32(o.seed || 1);
-  x.fillStyle = o.base;
-  x.fillRect(0, 0, 512, 256);
-  if (o.style === 'wood') {
-    for (let i = 0; i < 30; i++) {
-      const y0 = rnd() * 256;
-      x.strokeStyle = i % 3 === 0 ? o.light : o.dark;
-      x.globalAlpha = 0.12 + rnd() * 0.18;
-      x.lineWidth = 1.5 + rnd() * 3.2;
-      x.beginPath();
-      for (let px = 0; px <= 512; px += 32) {
-        const yy = y0 + Math.sin(px * 0.012 + i * 1.7) * (6 + rnd() * 7) + Math.sin(px * 0.04 + i) * 2.5;
-        if (px === 0) x.moveTo(px, yy); else x.lineTo(px, yy);
-      }
-      x.stroke();
-    }
-    for (let k = 0; k < 4; k++) {
-      const kx = 40 + rnd() * 430, ky = 30 + rnd() * 196;
-      for (let r = 4; r <= 18; r += 4) {
-        x.globalAlpha = 0.14;
-        x.strokeStyle = o.dark;
-        x.lineWidth = 1.2;
-        x.beginPath();
-        x.ellipse(kx, ky, r * 1.9, r, 0.18, 0, TAU);
-        x.stroke();
-      }
-    }
-  } else if (o.style === 'concrete') {
-    for (let i = 0; i < 90; i++) {
-      const w = 14 + rnd() * 90, h = 8 + rnd() * 44;
-      x.globalAlpha = 0.04 + rnd() * 0.07;
-      x.fillStyle = rnd() > 0.5 ? o.dark : o.light;
-      x.fillRect(rnd() * 512, rnd() * 256, w, h);
-    }
-    for (let i = 0; i < 420; i++) {
-      x.globalAlpha = 0.05 + rnd() * 0.1;
-      x.fillStyle = rnd() > 0.5 ? o.dark : o.light;
-      x.fillRect(rnd() * 512, rnd() * 256, 1 + rnd() * 2.4, 1 + rnd() * 2.4);
-    }
-    x.globalAlpha = 0.13;
-    x.strokeStyle = o.dark;
-    x.lineWidth = 2;
-    x.beginPath();
-    x.moveTo(256, 0); x.lineTo(256, 256);
-    x.moveTo(0, 128); x.lineTo(512, 128);
-    x.stroke();
-  } else if (o.style === 'bark') {
-    for (let i = 0; i < 46; i++) {
-      const xPos = rnd() * 512, y0 = rnd() * 256;
-      x.strokeStyle = i % 2 ? o.dark : o.light;
-      x.globalAlpha = 0.1 + rnd() * 0.16;
-      x.lineWidth = 2 + rnd() * 5;
-      x.beginPath();
-      x.moveTo(xPos, y0);
-      x.quadraticCurveTo(xPos + (rnd() - 0.5) * 14, y0 + 40, xPos + (rnd() - 0.5) * 8, y0 + 70 + rnd() * 90);
-      x.stroke();
-    }
-    for (let i = 0; i < 8; i++) {
-      x.globalAlpha = 0.18;
-      x.fillStyle = o.dark;
-      x.fillRect(rnd() * 512, 0, 2 + rnd() * 3, 256);
-    }
-  } else {
-    for (let i = 0; i < 34; i++) {
-      x.strokeStyle = i % 2 ? o.light : o.dark;
-      x.globalAlpha = 0.06 + rnd() * 0.1;
-      x.lineWidth = 1 + rnd() * 1.4;
-      x.beginPath();
-      x.moveTo(0, rnd() * 256);
-      x.lineTo(512, rnd() * 256);
-      x.stroke();
-    }
-  }
-  x.globalAlpha = 1;
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.repeat.set(0.55, 0.55);
-  t.anisotropy = 4;
-  return t;
-}
-
 function drawGlyph(ctx, kind, ink) {
   ctx.clearRect(0, 0, 128, 80);
   ctx.fillStyle = ink;
@@ -370,8 +207,10 @@ export function drawGlyphForRefresh(ctx, kind, ink) {
 }
 
 export function makeLcdTexture(cfg) {
+  const lc = cfg.lcdLayout || L.lcd;
   const c = document.createElement('canvas');
-  c.width = 640; c.height = 290;
+  c.width = 640;
+  c.height = Math.max(120, Math.round(640 * lc.h / lc.w));
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;
@@ -382,32 +221,34 @@ export function drawLcd(lcd, cfg, state) {
   const { ctx, canvas } = lcd;
   const W = canvas.width, H = canvas.height;
   const tr = TRACKS[state.track];
+  const pad = Math.round(H * 0.055);
   ctx.fillStyle = cfg.lcdBg;
   ctx.fillRect(0, 0, W, H);
   ctx.strokeStyle = cfg.lcdDim;
   ctx.globalAlpha = 0.42;
   ctx.lineWidth = 2;
-  ctx.strokeRect(10, 10, W - 20, H - 20);
+  ctx.strokeRect(pad, pad, W - pad * 2, H - pad * 2);
   ctx.globalAlpha = 1;
   ctx.textBaseline = 'alphabetic';
-  ctx.font = '600 22px ui-monospace, "DejaVu Sans Mono", "Liberation Mono", monospace';
+  ctx.font = `600 ${Math.round(H * 0.082)}px ui-monospace, "DejaVu Sans Mono", "Liberation Mono", monospace`;
   ctx.fillStyle = cfg.lcdDim;
   ctx.textAlign = 'left';
-  ctx.fillText('PNW SERIES · SIDE A', 30, 46);
+  ctx.fillText(cfg.lcdHeader || 'MONO SERIES · SIDE A', pad * 2, H * 0.18);
   ctx.textAlign = 'right';
   ctx.fillStyle = cfg.lcdAccent;
-  ctx.fillText(state.playing ? 'PLAY' : 'PAUSE', W - 30, 46);
+  ctx.fillText(state.playing ? 'PLAY' : 'PAUSE', W - pad * 2, H * 0.18);
   ctx.textAlign = 'left';
   ctx.fillStyle = cfg.lcdFg;
-  ctx.font = '700 46px ui-monospace, "DejaVu Sans Mono", "Liberation Mono", monospace';
-  ctx.fillText(tr.artist, 30, 116);
-  ctx.font = '500 38px ui-monospace, "DejaVu Sans Mono", "Liberation Mono", monospace';
+  ctx.font = `700 ${Math.round(H * 0.17)}px ui-monospace, "DejaVu Sans Mono", "Liberation Mono", monospace`;
+  ctx.fillText(tr.artist, pad * 2, H * 0.43);
+  ctx.font = `500 ${Math.round(H * 0.135)}px ui-monospace, "DejaVu Sans Mono", "Liberation Mono", monospace`;
   ctx.fillStyle = cfg.lcdAccent;
-  ctx.fillText('— ' + tr.title, 30, 168);
-  ctx.font = '600 32px ui-monospace, "DejaVu Sans Mono", "Liberation Mono", monospace';
+  ctx.fillText('— ' + tr.title, pad * 2, H * 0.61);
+  ctx.font = `600 ${Math.round(H * 0.115)}px ui-monospace, "DejaVu Sans Mono", "Liberation Mono", monospace`;
   ctx.fillStyle = cfg.lcdFg;
-  ctx.fillText(fmtTime(state.elapsed) + ' / ' + fmtTime(tr.dur), 30, 240);
-  const bx = 300, by = 220, bw = W - bx - 30, bh = 12;
+  ctx.fillText(fmtTime(state.elapsed) + ' / ' + fmtTime(tr.dur), pad * 2, H * 0.84);
+  const bx = Math.round(W * 0.48), by = Math.round(H * 0.76);
+  const bw = W - bx - pad * 2, bh = Math.max(6, Math.round(H * 0.042));
   ctx.fillStyle = cfg.lcdDim;
   ctx.globalAlpha = 0.45;
   ctx.fillRect(bx, by, bw, bh);
@@ -417,31 +258,6 @@ export function drawLcd(lcd, cfg, state) {
   ctx.fillStyle = 'rgba(0,0,0,0.10)';
   for (let y = 0; y < H; y += 4) ctx.fillRect(0, y, W, 1);
   lcd.texture.needsUpdate = true;
-}
-
-export function makeLabelTexture(cfg) {
-  const c = document.createElement('canvas');
-  c.width = 512; c.height = 64;
-  const x = c.getContext('2d');
-  x.fillStyle = cfg.labelPaper;
-  x.fillRect(0, 0, 512, 64);
-  x.fillStyle = cfg.accent;
-  x.globalAlpha = 0.85;
-  x.fillRect(0, 0, 12, 64);
-  x.globalAlpha = 1;
-  x.fillStyle = cfg.labelInk;
-  x.font = '700 23px ui-monospace, "DejaVu Sans Mono", "Liberation Mono", monospace';
-  x.textBaseline = 'middle';
-  x.fillText(cfg.label, 26, 34);
-  x.strokeStyle = cfg.labelInk;
-  x.globalAlpha = 0.28;
-  x.lineWidth = 2;
-  x.beginPath(); x.moveTo(16, 8); x.lineTo(496, 8); x.moveTo(16, 56); x.lineTo(496, 56); x.stroke();
-  x.globalAlpha = 1;
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 4;
-  return t;
 }
 
 export function makeBrandTexture(cfg) {
@@ -459,7 +275,7 @@ export function makeBrandTexture(cfg) {
   x.textAlign = 'right';
   x.fillStyle = cfg.brandSub;
   x.font = '600 19px ui-monospace, "DejaVu Sans Mono", "Liberation Mono", monospace';
-  x.fillText((cfg.model.match(/W-\d+/) || ['W-01'])[0].replace('-', '·'), 494, 46);
+  x.fillText((cfg.model.match(/M-\d+/) || ['M-01'])[0].replace('-', '·'), 494, 46);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;
