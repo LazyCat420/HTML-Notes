@@ -1532,12 +1532,21 @@ body.rail-expanded .rail-settings-drawer {
     background: transparent !important;
 }
 
-:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card):where(:not(.music-widget-root))[class] .widget-header .live-chrome button[aria-pressed="true"] {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card):where(:not(.music-widget-root))[class] .widget-header .live-chrome button[aria-pressed="true"],
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card):where(:not(.music-widget-root))[class]:is(.stock-card, [x-data*="stockCardWidget("]) .live-chrome button[aria-pressed="true"],
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card):where(:not(.music-widget-root))[class].crypto-card .live-chrome button[aria-pressed="true"] {
     color: var(--pn-carbon) !important;
     background: var(--pn-bone) !important;
     border: 1px solid var(--pn-carbon) !important;
     border-radius: 4px !important;
     padding: 1px 4px !important;
+}
+
+/* Stock and crypto templates dim the refresh cluster until hover; keep it at
+   full opacity on the carbon face so the inactive AUTO label stays legible. */
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card):where(:not(.music-widget-root))[class]:is(.stock-card, [x-data*="stockCardWidget("]) > .opacity-60,
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card):where(:not(.music-widget-root))[class].crypto-card > .opacity-60 {
+    opacity: 1 !important;
 }
 
 /* Stock / crypto cards place live_chrome() outside .widget-header, directly on
@@ -1556,15 +1565,6 @@ body.rail-expanded .rail-settings-drawer {
 :root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card):where(:not(.music-widget-root))[class].crypto-card .live-chrome button[aria-pressed="false"] {
     color: var(--pn-ash) !important;
     background: transparent !important;
-}
-
-:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card):where(:not(.music-widget-root))[class]:is(.stock-card, [x-data*="stockCardWidget("]) .live-chrome button[aria-pressed="true"],
-:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card):where(:not(.music-widget-root))[class].crypto-card .live-chrome button[aria-pressed="true"] {
-    color: var(--pn-carbon) !important;
-    background: var(--pn-bone) !important;
-    border: 1px solid var(--pn-bone) !important;
-    border-radius: 4px !important;
-    padding: 1px 4px !important;
 }
 
 :root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card):where(:not(.music-widget-root))[class] .glass-card-header {
@@ -1747,4 +1747,67 @@ body.rail-expanded .rail-settings-drawer {
     background-image:
         linear-gradient(135deg, transparent 44%, var(--pn-paper) 44%, var(--pn-paper) 56%, transparent 56%),
         linear-gradient(135deg, transparent 64%, var(--pn-ash) 64%, var(--pn-ash) 76%, transparent 76%) !important;
+}
+
+/* Transient turn cards sit in the canvas where a finished widget will land;
+   they follow the Paper Negative surface instead of the cyan HUD card. */
+:root body .turn-envelope[class] {
+    background: var(--pn-carbon) !important;
+    background-image: none !important;
+    border: 1px dashed var(--pn-ash) !important;
+    border-radius: 24px !important;
+    clip-path: none !important;
+    box-shadow: 0 2px 0 #050505 !important;
+    color: var(--pn-bone) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+}
+:root body .turn-envelope[class] .turn-envelope-phase { color: var(--pn-bone) !important; }
+:root body .turn-envelope[class] .turn-envelope-detail { color: var(--pn-ash) !important; }
+:root body .turn-envelope[class] .turn-envelope-track { background: var(--pn-line) !important; border-radius: 2px !important; }
+:root body .turn-envelope[class] .turn-envelope-fill { background: var(--pn-bone) !important; border-radius: 2px !important; }
+
+:root body .turn-status[class] {
+    background: var(--pn-carbon) !important;
+    background-image: none !important;
+    border: 1px solid var(--pn-line) !important;
+    border-radius: 14px !important;
+    clip-path: none !important;
+    box-shadow: 0 2px 0 #050505 !important;
+    color: var(--pn-bone) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+}
+:root body .turn-status[class] .turn-status-label { color: var(--pn-bone) !important; }
+:root body .turn-status[class] .turn-status-stage,
+:root body .turn-status[class] .turn-status-elapsed { color: var(--pn-ash) !important; }
+:root body .turn-status[class] .turn-status-track { background: var(--pn-line) !important; border-radius: 2px !important; }
+:root body .turn-status[class] .turn-status-fill {
+    background: var(--pn-bone) !important;
+    background-image: none !important;
+    border-radius: 2px !important;
+}
+
+/* Primary widget actions (checklist add, timer start, note save) use the
+   monochrome bone/carbon control surface in every state. */
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card):where(:not(.music-widget-root))[class] :is(.bg-purple-600, .bg-purple-600\/60, .bg-purple-600\/50) {
+    background: var(--pn-bone) !important;
+    border: 1px solid var(--pn-bone) !important;
+    color: var(--pn-carbon) !important;
+    box-shadow: none !important;
+}
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card):where(:not(.music-widget-root))[class] .hover\:bg-purple-500:hover,
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card):where(:not(.music-widget-root))[class] .hover\:bg-purple-500\/70:hover,
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card):where(:not(.music-widget-root))[class] .hover\:bg-purple-500\/60:hover {
+    background: var(--pn-paper) !important;
+    border-color: var(--pn-paper) !important;
+    color: var(--pn-carbon) !important;
+    box-shadow: none !important;
+}
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card):where(:not(.music-widget-root))[class] :is(.bg-purple-600, .bg-purple-600\/60, .bg-purple-600\/50):focus-visible {
+    outline: 2px solid var(--pn-bone) !important;
+    outline-offset: 2px;
+}
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card):where(:not(.music-widget-root))[class] :is(.bg-purple-600, .bg-purple-600\/60, .bg-purple-600\/50):disabled {
+    opacity: 0.5 !important;
 }
