@@ -1,8 +1,8 @@
-// The CRT cabinet is one object: 0.600 x 0.330 m (aspect 1.8182), drawn edge
-// to edge in app/static/crt/player.html. So the widget box must stay at the
-// cabinet's own aspect — height DERIVED from width, never stored — and the
-// cabinet's own bezel (the card's drag target) is the only resize grip. These
-// tests run the real youtubePlayerWidget factory from widgets.js.
+// The TV card is a plain 16:9 2D video window drawn in
+// app/static/crt/player.html. The widget box must stay at that aspect —
+// height DERIVED from width, never stored — and the card's own corner grip
+// is the only resize surface. These tests run the real youtubePlayerWidget
+// factory from widgets.js.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -13,7 +13,7 @@ import { mountCrt, fromCard } from "./_crt_widget_harness.mjs";
 const here = dirname(fileURLToPath(import.meta.url));
 const indexCss = readFileSync(join(here, "..", "app", "static", "index.css"), "utf8");
 
-const ASPECT = 0.6 / 0.33;
+const ASPECT = 16 / 9;
 
 // The cabinet and the deck paint themselves, so the holographic frame must be
 // suppressed entirely: hud-theme.css clips the frame to an octagon (which would
@@ -35,19 +35,19 @@ test("index.css opts the boxless deck and CRT out of the frame chrome", () => {
   }
 });
 
-test("height is the width over the cabinet's 1.8182 aspect", async () => {
+test("height is the width over the 16:9 TV aspect", async () => {
   const { w } = await mountCrt(732);
-  assert.equal(w.tvBaseH, Math.round(732 / ASPECT), "732 px wide cabinet must be 403 px tall");
-  assert.equal(w.tvHeight, 403, "tvHeight is the binding the template renders");
+  assert.equal(w.tvBaseH, Math.round(732 / ASPECT), "732 px wide TV window must be 412 px tall");
+  assert.equal(w.tvHeight, 412, "tvHeight is the binding the template renders");
 });
 
-test("a rect read mid entry animation does not shrink the cabinet", async () => {
+test("a rect read mid entry animation does not shrink the TV window", async () => {
   // The widget fades in scaled to ~0.98, so getBoundingClientRect reports ~717
   // for a 732 px card. adopt() must read the layout width (clientWidth).
   const { w } = await mountCrt(732);
   w.$el.getBoundingClientRect = () => ({ width: 717, height: 394 });
   w.tvResizeListener();
-  assert.equal(w.tvBaseH, 403, "the layout width, not the scaled rect");
+  assert.equal(w.tvBaseH, 412, "the layout width, not the scaled rect");
 });
 
 test("a video id is tuned into the card with a zero-based channel", async () => {
@@ -157,7 +157,7 @@ test("dragging the bezel sets a column span and saves only cols", async () => {
   fromCard(ctx, { type: "crt", action: "resize", phase: "move", dx: 340, dy: 0, x: 1040, y: 200 });
   assert.equal(ctx.el.style.gridColumn, "span 3", "732 + 340 px at 340+20 px per column");
   fromCard(ctx, { type: "crt", action: "resize", phase: "end", dx: 340, dy: 0, x: 1040, y: 200 });
-  assert.deepEqual(ctx.resizer.saved, [["yt-1", { cols: 3 }]], "a free height would crop the cabinet");
+  assert.deepEqual(ctx.resizer.saved, [["yt-1", { cols: 3 }]], "a free height would distort the 16:9 window");
 });
 
 test("a stationary click on the bezel is not a resize", async () => {
@@ -178,12 +178,12 @@ test("dragging out and returning within 3 px of start still reconciles the final
   assert.deepEqual(ctx.resizer.saved, [["yt-1", { cols: 2 }]]);
 });
 
-test("a vertical bezel drag grows the cabinet along its aspect", async () => {
+test("a vertical grip drag grows the TV window along its aspect", async () => {
   const ctx = await mountCrt(732);
   fromCard(ctx, { type: "crt", action: "resize", phase: "start", x: 300, y: 380 });
-  // 100 px down on the bottom bezel = 100 * 1.818 px of width = +182 px
+  // 100 px down on the grip = 100 * 16/9 px of width = +178 px
   fromCard(ctx, { type: "crt", action: "resize", phase: "move", dx: 0, dy: 100, x: 300, y: 480 });
-  assert.equal(ctx.el.style.gridColumn, "span 3", "914 px / 360 px per column → 3");
+  assert.equal(ctx.el.style.gridColumn, "span 3", "930 px / 360 px per column → 3");
 });
 
 test("a top/left bezel drag outward grows the widget", async () => {

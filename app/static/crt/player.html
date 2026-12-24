@@ -3,275 +3,272 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CRT TV player — embeddable card</title>
+<title>TV player — Paper Negative widget</title>
 <style>
-  /* Dark form controls only when the card is opened on its own. In an iframe
-     the root must stay light-scheme: Chrome paints the document's base
-     background behind transparent content, which would show as an opaque box
-     around the cabinet in the widget (same rule as the walkman card). */
-  html.standalone{ color-scheme: dark; }
-  html,body{margin:0; height:100%; background:transparent; overflow:hidden;
-    user-select:none; -webkit-user-select:none;
-    font:13px/1.3 ui-sans-serif,system-ui,sans-serif; color:#e6ebf0}
-  #card{position:relative; display:flex; flex-direction:column;
-    width:100%; height:100%; min-height:150px;
-    border-radius:0; overflow:visible; background:transparent}
-  #stage{position:relative; flex:1 1 auto; min-height:0}
-  /* opened directly (not embedded): dark page, the card at the size the widest
-     widget slot takes (600 x 330), centred, plus a caption — walkman pattern. */
-  html.standalone, html.standalone body{height:auto; min-height:100%}
-  html.standalone body{display:block; overflow:auto;
-    padding:max(24px, calc(50vh - 165px)) 24px 48px;
-    background:radial-gradient(90% 120% at 50% 0%, #141a1f 0%, #070a0c 70%)}
-  html.standalone #card{width:600px; height:330px; min-height:0; margin:0 auto}
-  html.standalone body::after{content:"crt-tv-player · 600 × 330 (the widget's cabinet aspect 1.8182)";
-    position:fixed; bottom:12px; left:0; right:0; text-align:center;
-    font:11px/1 ui-monospace,monospace; letter-spacing:.06em; color:#5d6a74}
-  model-viewer{width:100%; height:100%; display:block; --poster-color:transparent;
-    cursor:nwse-resize; position:relative; z-index:1}
-  model-viewer:not([data-loaded]) > *{visibility:hidden}
-  .card-poster{position:absolute; inset:0; width:100%; height:100%;
-    object-fit:contain; pointer-events:none; z-index:0; display:block}
-  .card-poster.hidden{display:none}
-  /* the resize cursor is a widget affordance only; standalone has no drag */
-  html.standalone model-viewer{cursor:default}
-  /* zero-size projected points at the tube corners (glTF coords, y-up).
-     model-viewer fades hotspots to 25% by default — keep them measurable. */
-  .hs-anchor{position:absolute; width:0; height:0; pointer-events:none;
-    --min-hotspot-opacity:1}
-  /* invisible pick targets over the 3D knobs; sized from the projection in
-     syncScreen() so they track the card at any widget width. */
-  .hs-knob{position:relative; border:none; background:transparent; outline:none;
-    padding:0; cursor:pointer; --min-hotspot-opacity:1;
-    -webkit-tap-highlight-color:transparent}
-  #hot-ch{cursor:pointer}
-  #hot-vol{cursor:ew-resize; touch-action:none}
-  /* The tube. Positioned by syncScreen() onto the four projected corner
-     anchors; rounded like a Sony Trinitron aperture-grille tube face. */
-  #screen{position:absolute; left:0; top:0; width:10px; height:10px;
-    z-index:3; overflow:hidden; border-radius:14px; background:#04070a;
-    box-shadow:inset 0 0 0 2px rgba(8,12,18,.92), inset 0 0 24px rgba(0,0,0,.92)}
-  /* YouTube iframe fills the tube rect (16:9 by construction — the anchors
-     sit at the corners of the 0.368 × 0.207 m Sony Trinitron glass). */
-  #screen iframe{position:absolute; inset:0; width:100%; height:100%; border:0;
-    z-index:1; background:#000}
-  /* always-on CRT finish: diagonal glass glare, cylindrical Trinitron sheen,
-     vignette to the rounded corners, and scanlines at a ~3 px period. */
-  #glass{position:absolute; inset:0; pointer-events:none; z-index:2;
-    box-shadow:inset 0 0 18px rgba(0,0,0,.85);
+  /* The TV is a plain 2D window now: a black screen inside the parent's
+     paper-negative shell, with a slim paper control strip. No WebGL, no
+     model-viewer, no GLB boot. */
+  html.standalone { color-scheme: dark; }
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: transparent;
+    overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+    font: 13px/1.3 ui-sans-serif, system-ui, sans-serif;
+    color: #f1f0ea;
+  }
+  #card {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    min-height: 150px;
+    border-radius: 14px;
+    overflow: hidden;
+    background: #111;
+  }
+  #screen {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    overflow: hidden;
+    border-radius: 14px;
+    background: #050505;
+  }
+  #screen iframe {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    z-index: 1;
+    background: #000;
+  }
+  #nosig {
+    position: absolute;
+    inset: 0;
+    z-index: 4;
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.55em;
+    padding: 0 8% 44px;
+    text-align: center;
+    pointer-events: none;
+    background: #0b0b0a;
+    font: 600 clamp(10px, 2.6vw, 20px)/1.25 ui-monospace, SFMono-Regular, Menlo, monospace;
+    letter-spacing: 0.12em;
+    color: #f1f0ea;
+  }
+  #nosig.on { display: flex; }
+  #nosig .msg {
+    font-weight: 400;
+    opacity: 0.72;
+    letter-spacing: 0.05em;
+    font-size: 0.8em;
+  }
+  #nosig-link {
+    display: none;
+    pointer-events: auto;
+    color: #f1f0ea;
+    font-size: 0.8em;
+    letter-spacing: 0.08em;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  #nosig-link.on { display: block; }
+  #static {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 5;
+    display: none;
+    image-rendering: pixelated;
+    background: #000;
+    will-change: transform;
+  }
+  #static.on { display: block; }
+  #flash {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 50%;
+    height: 2px;
+    z-index: 6;
+    transform: translateY(-50%);
+    background: #fff;
+    opacity: 0;
+    display: none;
+    pointer-events: none;
+  }
+  #osd {
+    position: absolute;
+    left: 12px;
+    bottom: 56px;
+    z-index: 7;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.25s ease;
+    font: 600 clamp(10px, 2.2vw, 14px)/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+    letter-spacing: 0.1em;
+    white-space: nowrap;
+    max-width: calc(100% - 24px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: #f1f0ea;
+    background: #111;
+    border: 1px solid #f1f0ea;
+    border-radius: 6px;
+    padding: 3px 8px;
+  }
+  #osd.on { opacity: 1; }
+  #controls {
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: 10px;
+    z-index: 8;
+    height: 34px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 8px;
+    background: #f1f0ea;
+    color: #111;
+    border: 1px solid #111;
+    border-radius: 10px;
+    font: 600 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+    letter-spacing: 0.08em;
+    opacity: 0.94;
+    transition: opacity 0.18s ease;
+  }
+  #card:hover #controls { opacity: 1; }
+  .ctl-btn {
+    border: 1px solid #111;
+    background: transparent;
+    color: #111;
+    height: 24px;
+    border-radius: 6px;
+    padding: 0 8px;
+    font: inherit;
+    letter-spacing: inherit;
+    cursor: pointer;
+  }
+  .ctl-btn:hover { background: #111; color: #f1f0ea; }
+  .ctl-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: #55544f;
+    font-weight: 500;
+  }
+  .ctl-vol {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+  }
+  #vol {
+    width: 84px;
+    height: 16px;
+    accent-color: #111;
+    cursor: pointer;
+  }
+  #resize-grip {
+    width: 24px;
+    height: 24px;
+    flex: 0 0 auto;
+    border: 1px solid #111;
+    border-radius: 6px;
     background:
-      linear-gradient(115deg, rgba(255,255,255,.11) 0%, rgba(255,255,255,.03) 18%, rgba(255,255,255,0) 44%),
-      radial-gradient(122% 126% at 50% 48%, rgba(0,0,0,0) 54%, rgba(0,0,0,.62) 100%),
-      repeating-linear-gradient(0deg, rgba(0,0,0,.10) 0 1px, rgba(0,0,0,0) 1px 3px)}
-  /* NO SIGNAL card: stacked UNDER #static so the snow flutters over it. */
-  #nosig{position:absolute; inset:0; display:none; flex-direction:column;
-    align-items:center; justify-content:center; gap:.55em; z-index:3;
-    pointer-events:none; text-align:center; padding:0 8%;
-    font:600 clamp(10px, 4.5cqh, 20px)/1.25 ui-monospace,SFMono-Regular,Menlo,monospace;
-    color:#7dff9a; text-shadow:0 0 8px rgba(125,255,154,.45); letter-spacing:.12em}
-  #nosig.on{display:flex}
-  #nosig .msg{font-weight:400; opacity:.85; letter-spacing:.04em}
-  /* the one thing a dead channel can still offer: the video's own page */
-  #nosig-link{display:none; pointer-events:auto; color:#7dff9a; font-size:.8em;
-    letter-spacing:.08em; text-decoration:underline; text-underline-offset:2px}
-  #nosig-link.on{display:block}
-  /* snow: a tiny 220×124 noise bitmap scaled up blocky — a tube's snow is
-     coarse, and it keeps the regeneration cheap at any card size. */
-  #static{position:absolute; inset:0; width:100%; height:100%; z-index:4;
-    display:none; image-rendering:pixelated; background:#000; will-change:transform}
-  #static.on{display:block}
-  /* power-on flash: a bright line at the tube centre that expands to full
-     height and fades — driven by the Web Animations API in JS. */
-  #flash{position:absolute; left:0; right:0; top:50%; height:2px; z-index:5;
-    transform:translateY(-50%); background:#fff; opacity:0; display:none;
-    pointer-events:none}
-  /* on-screen display: green phosphor channel/title, bottom-left, 3 s. */
-  #osd{position:absolute; left:10px; bottom:8px; z-index:6;
-    pointer-events:none; opacity:0; transition:opacity .25s ease;
-    font:600 clamp(10px, 4cqh, 16px)/1.2 ui-monospace,SFMono-Regular,Menlo,monospace;
-    color:#7dff9a; text-shadow:0 0 6px rgba(125,255,154,.5);
-    letter-spacing:.08em; white-space:nowrap; max-width:calc(100% - 20px);
-    overflow:hidden; text-overflow:ellipsis}
-  #osd.on{opacity:1}
+      linear-gradient(135deg, transparent 44%, #111 44%, #111 56%, transparent 56%),
+      linear-gradient(135deg, transparent 64%, #55544f 64%, #55544f 76%, transparent 76%);
+    cursor: nwse-resize;
+    touch-action: none;
+  }
+  @media (max-width: 520px) {
+    .ctl-title { display: none; }
+    #vol { width: 56px; }
+  }
+
+  /* Opened directly (not embedded): dark page, one card at 16:9. */
+  html.standalone, html.standalone body { height: auto; min-height: 100%; }
+  html.standalone body {
+    display: block;
+    overflow: auto;
+    padding: max(24px, calc(50vh - 180px)) 24px 48px;
+    background: #0b0b0f;
+  }
+  html.standalone #card {
+    width: 640px;
+    height: 360px;
+    min-height: 0;
+    margin: 0 auto;
+    box-shadow: 0 0 0 10px #e8e6df, 0 24px 60px rgba(0, 0, 0, 0.55);
+  }
+  html.standalone body::after {
+    content: "tv-player · 640 × 360 · paper negative widget";
+    position: fixed;
+    bottom: 12px;
+    left: 0;
+    right: 0;
+    text-align: center;
+    font: 11px/1 ui-monospace, monospace;
+    letter-spacing: 0.06em;
+    color: #5d6a74;
+  }
 </style>
 </head>
 <body>
 <div id="card">
-  <div id="stage">
-  <img id="poster" class="card-poster" src="/static/crt/poster.webp" alt="" aria-hidden="true">
-  <model-viewer id="mv" data-src="/static/crt/models/crt-tv-v1-lite.glb"
-    camera-orbit="0deg 90deg 1.0658m" camera-target="0m -0.005m 0m" field-of-view="20deg"
-    environment-image="/static/vendor/studio.hdr"
-    tone-mapping="aces" exposure="1" shadow-intensity="0"
-    interaction-prompt="none" disable-tap disable-pan disable-rotate alt="3D CRT television">
-    <!-- tube corners (glTF x, y-up, z; the front face sits at z ≈ 0.1405) -->
-    <div class="hs-anchor" id="sc-tl" slot="hotspot-sc-tl" data-position="-0.244 0.0935 0.1405"></div>
-    <div class="hs-anchor" id="sc-tr" slot="hotspot-sc-tr" data-position="0.124 0.0935 0.1405"></div>
-    <div class="hs-anchor" id="sc-bl" slot="hotspot-sc-bl" data-position="-0.244 -0.1135 0.1405"></div>
-    <div class="hs-anchor" id="sc-br" slot="hotspot-sc-br" data-position="0.124 -0.1135 0.1405"></div>
-    <!-- knob pick targets above the 3D Sony Trinitron controls:
-         VHF upper square tuner well (0.197, +0.056) and UHF lower square tuner well (0.197, -0.004).
-         The 6 decorative micro-controls on the far-right strip are non-selectable. -->
-    <button class="hs-knob" id="hot-ch"    slot="hotspot-ch"    data-position="0.197 0.056 0.152" aria-label="Channel up" title="Channel"></button>
-    <button class="hs-knob" id="hot-vol"   slot="hotspot-vol"   data-position="0.197 -0.004 0.152" aria-label="Volume" title="Drag to set volume"></button>
-  </model-viewer>
   <div id="screen">
-    <!-- the YouTube iframe is created by JS (swapIframe) and inserted here -->
-    <div id="glass"></div>
-    <div id="nosig"><div>NO SIGNAL</div><div class="msg"></div><div>PLEASE STAND BY</div>
-      <a id="nosig-link" target="_blank" rel="noopener" href="#">WATCH ON YOUTUBE &#8599;</a></div>
+    <div id="nosig" class="on">
+      <div>NO SIGNAL</div>
+      <div class="msg">awaiting channel</div>
+      <div>PLEASE STAND BY</div>
+      <a id="nosig-link" target="_blank" rel="noopener" href="#">WATCH ON YOUTUBE &#8599;</a>
+    </div>
     <canvas id="static" width="160" height="90"></canvas>
     <div id="flash"></div>
     <div id="osd"></div>
   </div>
-  </div><!-- /stage -->
+  <div id="controls">
+    <button id="ch-btn" class="ctl-btn" title="Next channel">CH <span id="ch-num">01</span></button>
+    <span id="title-label" class="ctl-title">TV</span>
+    <label class="ctl-vol">VOL <input id="vol" type="range" min="0" max="100" value="100"></label>
+    <button id="resize-grip" title="Drag to resize · double-click to reset" aria-label="Resize TV"></button>
+  </div>
 </div>
 
 <script>
 const $ = id => document.getElementById(id);
-const mv = $('mv'), stage = $('stage'), screenEl = $('screen');
-
-/* The Sony Trinitron tube glass is 0.368 × 0.207 m on a cabinet with visible bounds
-   0.600 × 0.330 m (including top carry handle & rabbit-ear antennas). The camera
-   distance is chosen so the FRONT PLANE (z = 0.130) fills the frame:
-   d = 0.130 + 0.330 / (2·tan(10°)) = 1.0658 m. */
-const TUBE_W = 0.368, TUBE_H = 0.207, CAB_W = 0.600;
-const TUBE_LEFT = 0.056, TUBE_TOP = 0.0715;   // fallback corner inset from the 0.600x0.330 box
-
+const screenEl = $('screen');
 const state = { video: null, title: '', channel: 0, volume: 100, playing: false };
 
-function emit(msg){
+function emit(msg) {
   try { parent.postMessage({ type: 'crt', ...msg }, '*'); } catch (e) {}
 }
 
-/* ---- screen placement ----------------------------------------------------
-   The tube is NOT sized from pixels-per-metre like the walkman LCD: the four
-   corner anchors are projected every frame, and #screen becomes exactly the
-   rect they span. The iframe then *is* the glass at any widget width, with no
-   rounding between the video edges and the drawn bezel. */
-const ANCHORS = [$('sc-tl'), $('sc-tr'), $('sc-bl'), $('sc-br')];
-const HOT_CH = $('hot-ch');
-const HOT_VOL = $('hot-vol');
-
-function syncScreen(){
-  if (!ANCHORS.every(Boolean)) return;
-  // Pass 1: READ all bounding rects before any style writes.
-  const stageR = stage.getBoundingClientRect();
-  const r = ANCHORS.map(el => el.getBoundingClientRect());
-  const stageW = stageR.width || 1, stageH = stageR.height || 1;
-  // Before the GLB loads (or if it fails) the anchors never project: all four
-  // sit on the same zero point. Detect that and fall back to the nominal rect.
-  const projected = (r[1].left - r[0].left) > 4 && (r[2].top - r[0].top) > 4;
-  let l, t, w, h, pxPerM;
-  if (projected){
-    l = r[0].left - stageR.left;
-    t = r[0].top - stageR.top;
-    w = r[1].left - r[0].left;
-    h = r[2].top - r[0].top;
-    pxPerM = w / TUBE_W;
-  } else {
-    pxPerM = stageW / CAB_W;
-    l = TUBE_LEFT * pxPerM;
-    t = TUBE_TOP * pxPerM;
-    w = TUBE_W * pxPerM;
-    h = TUBE_H * pxPerM;
-  }
-  if (w <= 0 || h <= 0) return;
-
-  // Pass 2: WRITE only changed styles.
-  const lp = Math.round(l) + 'px', tp = Math.round(t) + 'px';
-  const wp = Math.round(w) + 'px', hp = Math.round(h) + 'px';
-  const br = Math.max(4, Math.round(22 * h / 207)) + 'px';
-  if (screenEl.style.left !== lp) screenEl.style.left = lp;
-  if (screenEl.style.top !== tp) screenEl.style.top = tp;
-  if (screenEl.style.width !== wp) screenEl.style.width = wp;
-  if (screenEl.style.height !== hp) screenEl.style.height = hp;
-  if (screenEl.style.borderRadius !== br) screenEl.style.borderRadius = br;
-
-  // knob pick targets follow the projection too (square VHF/UHF wells = 0.055 m)
-  const knobPx = Math.max(10, Math.round(0.055 * pxPerM)) + 'px';
-  if (HOT_CH && HOT_CH.style.width !== knobPx){ HOT_CH.style.width = knobPx; HOT_CH.style.height = knobPx; }
-  if (HOT_VOL && HOT_VOL.style.width !== knobPx){ HOT_VOL.style.width = knobPx; HOT_VOL.style.height = knobPx; }
-}
-mv.addEventListener('camera-change', syncScreen);
-// A resize does not fire camera-change, and model-viewer re-projects the
-// hotspot anchors only on its next rendered frame — coalesce resize +
-// ResizeObserver into one rAF burst and a single settle pass.
-let resyncTimer = 0, resyncRaf = 0;
-function syncAfterResize(){
-  if (resyncRaf) cancelAnimationFrame(resyncRaf);
-  let frames = 3;
-  const tick = () => {
-    resyncRaf = 0;
-    syncScreen();
-    if (--frames > 0) resyncRaf = requestAnimationFrame(tick);
-  };
-  resyncRaf = requestAnimationFrame(tick);
-  clearTimeout(resyncTimer);
-  resyncTimer = setTimeout(syncScreen, 180);
-}
-addEventListener('resize', syncAfterResize);
-new ResizeObserver(syncAfterResize).observe(stage);
-// cqh units in #osd/#nosig need the screen element as their query container.
-screenEl.style.containerType = 'size';
-
-/* ---- real 3D knobs -------------------------------------------------------
-   model-viewer keeps its Three.js scene on a Symbol-keyed property (there is
-   no public accessor); grab it once per load and look the named meshes up by
-   their glTF node names — the walkman VOL_KNOB technique. The build applied a
-   90° X rotation at export, so rotation.z spins a knob about the front axis. */
-let knobCache = null;
-function getThreeNode(name){
-  if (knobCache && knobCache[name]) return knobCache[name];
-  const syms = Object.getOwnPropertySymbols(mv);
-  const sceneSym = syms.find(s => s.description === 'scene');
-  if (!sceneSym || !mv[sceneSym]) return null;
-  const scene = mv[sceneSym];
-  const node = scene.getObjectByName ? scene.getObjectByName(name) : null;
-  if (!node) return null;
-  (knobCache = knobCache || {})[name] = { node, scene };
-  return knobCache[name];
-}
-function setKnobZ(found, rad){
-  if (!found) return;
-  found.node.rotation.z = rad;
-  if (found.node.updateMatrix) found.node.updateMatrix();
-  if (found.node.updateMatrixWorld) found.node.updateMatrixWorld(true);
-  if (found.scene.queueRender) found.scene.queueRender();
-}
-/* channel dial: 400 ms sweep to channel·30° with rAF, queueing a render each
-   frame — model-viewer only redraws on demand with the orbit controls off. */
-let knobRaf = 0;
-function rotateChKnob(targetRad){
-  cancelAnimationFrame(knobRaf);
-  const found = getThreeNode('TV_CH_KNOB');
-  if (!found) return;
-  const from = found.node.rotation.z, t0 = performance.now(), ms = 400;
-  (function step(){
-    const p = Math.min(1, (performance.now() - t0) / ms);
-    const e = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
-    setKnobZ(found, from + (targetRad - from) * e);
-    if (p < 1) knobRaf = requestAnimationFrame(step);
-  })();
-}
-
-/* ---- snow (pre-baked 8-frame ring buffer, rAF-throttled ~16fps, visibility-gated) ----/
-   A 160 × 90 ring of 8 ImageData frames is generated once lazily with xorshift32
-   and blitted at ~16 fps while visible — eliminating 1.36M Math.random()/s. */
+/* ---- snow (pre-baked 8-frame ring buffer, rAF-throttled ~16fps) ---- */
 const noise = $('static');
 const nctx = noise.getContext('2d');
 let noiseFrames = null, noiseIdx = 0;
 let noiseActive = false, noiseRaf = 0, noiseLastTs = 0, noiseVisible = true;
 let bandY = -12, tearY = 30;
 
-function ensureNoiseFrames(){
+function ensureNoiseFrames() {
   if (noiseFrames) return noiseFrames;
   noiseFrames = [];
   let seed = 0x9e3779b9;
-  for (let f = 0; f < 8; f++){
+  for (let f = 0; f < 8; f++) {
     const img = nctx.createImageData(noise.width, noise.height);
     const d = img.data;
-    for (let i = 0; i < d.length; i += 4){
+    for (let i = 0; i < d.length; i += 4) {
       seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
       const v = seed & 255;
       d[i] = d[i + 1] = d[i + 2] = v;
@@ -281,7 +278,7 @@ function ensureNoiseFrames(){
   }
   return noiseFrames;
 }
-function drawNoise(){
+function drawNoise() {
   const frames = ensureNoiseFrames();
   nctx.putImageData(frames[noiseIdx], 0, 0);
   noiseIdx = (noiseIdx + 1) % frames.length;
@@ -294,63 +291,67 @@ function drawNoise(){
   const jitter = (noiseIdx & 1) ? ((noiseIdx & 2) ? 'translateY(1px)' : 'translateY(-1px)') : 'translateY(0)';
   if (noise.style.transform !== jitter) noise.style.transform = jitter;
 }
-function noiseLoop(ts){
+function noiseLoop(ts) {
   noiseRaf = 0;
   if (!noiseActive || document.hidden || !noiseVisible) return;
-  if (!noiseLastTs || ts - noiseLastTs >= 60){
+  if (!noiseLastTs || ts - noiseLastTs >= 60) {
     noiseLastTs = ts;
     drawNoise();
   }
   noiseRaf = requestAnimationFrame(noiseLoop);
 }
-function startNoise(){
+function startNoise() {
   if (noiseActive) return;
   noiseActive = true;
   noise.classList.add('on');
   noiseLastTs = 0;
-  if (!document.hidden && noiseVisible){
+  if (!document.hidden && noiseVisible) {
     drawNoise();
     noiseRaf = requestAnimationFrame(noiseLoop);
   }
 }
-function stopNoise(){
+function stopNoise() {
   noiseActive = false;
-  if (noiseRaf){ cancelAnimationFrame(noiseRaf); noiseRaf = 0; }
+  if (noiseRaf) { cancelAnimationFrame(noiseRaf); noiseRaf = 0; }
   noise.classList.remove('on');
   noise.style.transform = 'translateY(0)';
 }
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden){
-    if (noiseRaf){ cancelAnimationFrame(noiseRaf); noiseRaf = 0; }
-  } else if (noiseActive && noiseVisible && !noiseRaf){
+  if (document.hidden) {
+    if (noiseRaf) { cancelAnimationFrame(noiseRaf); noiseRaf = 0; }
+  } else if (noiseActive && noiseVisible && !noiseRaf) {
     noiseLastTs = 0;
     noiseRaf = requestAnimationFrame(noiseLoop);
   }
 });
-if (typeof IntersectionObserver !== 'undefined'){
+if (typeof IntersectionObserver !== 'undefined') {
   new IntersectionObserver((entries) => {
     noiseVisible = entries.some(e => e.isIntersecting);
-    if (!noiseVisible && noiseRaf){ cancelAnimationFrame(noiseRaf); noiseRaf = 0; }
-    else if (noiseVisible && noiseActive && !document.hidden && !noiseRaf){
+    if (!noiseVisible && noiseRaf) { cancelAnimationFrame(noiseRaf); noiseRaf = 0; }
+    else if (noiseVisible && noiseActive && !document.hidden && !noiseRaf) {
       noiseLastTs = 0;
       noiseRaf = requestAnimationFrame(noiseLoop);
     }
-  }).observe(stage);
+  }).observe(screenEl);
 }
 
-/* ---- on-screen display + power-on flash ----------------------------------*/
+/* ---- on-screen display + power-on flash ---- */
 let osdTimer = 0;
-function showOsd(){
-  const ch = String(state.channel).padStart(2, '0');
-  $('osd').textContent = `CH ${ch} · ${state.title}`;
+function updateChrome() {
+  $('ch-num').textContent = String(state.channel + 1).padStart(2, '0');
+  $('title-label').textContent = state.title || 'TV';
+}
+function showOsd() {
+  const ch = String(state.channel + 1).padStart(2, '0');
+  $('osd').textContent = `CH ${ch} · ${state.title || 'TV'}`;
   $('osd').classList.add('on');
   clearTimeout(osdTimer);
   osdTimer = setTimeout(() => $('osd').classList.remove('on'), 3000);
 }
-function powerOnFlash(){
+function powerOnFlash() {
   const f = $('flash');
   f.style.display = 'block';
-  if (f.animate){
+  if (f.animate) {
     const a = f.animate(
       [{ height: '2px', opacity: 1 }, { height: '100%', opacity: 0 }],
       { duration: 250, easing: 'ease-out' });
@@ -360,9 +361,9 @@ function powerOnFlash(){
   }
 }
 
-/* ---- YouTube IFrame API (loaded once, resolved when ready) ---------------*/
+/* ---- YouTube IFrame API (loaded once, resolved when ready) ---- */
 let ytApiPromise = null;
-function loadYouTubeIframeApi(){
+function loadYouTubeIframeApi() {
   if (ytApiPromise) return ytApiPromise;
   ytApiPromise = new Promise(resolve => {
     if (window.YT && window.YT.Player) return resolve();
@@ -378,17 +379,13 @@ function loadYouTubeIframeApi(){
 let player = null;
 let tuneSeq = 0, swapTimer = 0, revealTimer = 0;
 
-function setYtVisible(on){
+function setYtVisible(on) {
   const f = $('yt');
   if (f) f.style.visibility = on ? 'visible' : 'hidden';
 }
 
-/* The iframe is always rebuilt (never reused): a fresh src with autoplay=1
-   &mute=1 is the only way an unattended widget may start playing at all — the
-   browser autoplay rule blocks audible autoplay, so the clip starts muted and
-   onReady unmutes it once the player proves it is live. */
-function swapIframe(video){
-  if (player && typeof player.destroy === 'function'){
+function swapIframe(video) {
+  if (player && typeof player.destroy === 'function') {
     try { player.destroy(); } catch (err) {}
   }
   player = null;
@@ -401,7 +398,7 @@ function swapIframe(video){
   f.setAttribute('allowfullscreen', '');
   f.src = 'https://www.youtube.com/embed/' + encodeURIComponent(video)
         + '?autoplay=1&mute=1&enablejsapi=1&origin=' + encodeURIComponent(location.origin);
-  screenEl.insertBefore(f, $('glass'));
+  screenEl.insertBefore(f, screenEl.firstChild);
   const seq = tuneSeq;
   loadYouTubeIframeApi().then(() => {
     if (seq !== tuneSeq || !f.isConnected) return;
@@ -416,12 +413,11 @@ function swapIframe(video){
   });
 }
 
-function onPlayerReady(seq){
+function onPlayerReady(seq) {
   if (seq !== tuneSeq) return;
-  if (player){
+  if (player) {
     try {
       player.playVideo();
-      // mute=1 above → unmute here; the volume the parent last set (100 by default)
       player.unMute();
       player.setVolume(state.volume);
     } catch (e) {}
@@ -430,7 +426,7 @@ function onPlayerReady(seq){
   reveal(seq);
 }
 
-function reveal(seq){
+function reveal(seq) {
   if (seq !== tuneSeq) return;
   clearTimeout(revealTimer);
   hideNosig();
@@ -440,33 +436,29 @@ function reveal(seq){
   showOsd();
 }
 
-/* ---- channel change ------------------------------------------------------/
-   static on + iframe hidden at once → dial sweeps (400 ms) → iframe swapped
-   after 450 ms → revealed when the player is ready, 3.5 s hard deadline. */
-function tune({ video, title, channel }){
+function tune({ video, title, channel }) {
   const seq = ++tuneSeq;
   state.video = video;
   state.title = title || '';
   state.channel = Number(channel) || 0;
+  updateChrome();
   clearTimeout(swapTimer); clearTimeout(revealTimer);
   clearTimeout(osdTimer); $('osd').classList.remove('on');
   hideNosig();
   startNoise();
   setYtVisible(false);
-  rotateChKnob(state.channel * 30 * Math.PI / 180);
   swapTimer = setTimeout(() => {
     if (seq !== tuneSeq) return;
     swapIframe(video);
     revealTimer = setTimeout(() => reveal(seq), 3500);
-  }, 450);
+  }, 350);
 }
 
-/* ---- no signal: the snow stays on, the card sits under it ----------------*/
-function noSignal(message, watchUrl){
-  ++tuneSeq;                      // cancel any in-flight tune/reveal
+function noSignal(message, watchUrl) {
+  ++tuneSeq;
   clearTimeout(swapTimer); clearTimeout(revealTimer);
   clearTimeout(osdTimer); $('osd').classList.remove('on');
-  if (player && typeof player.destroy === 'function'){
+  if (player && typeof player.destroy === 'function') {
     try { player.destroy(); } catch (err) {}
   }
   player = null;
@@ -476,7 +468,7 @@ function noSignal(message, watchUrl){
   startNoise();
   $('nosig').querySelector('.msg').textContent = message || '';
   const link = $('nosig-link');
-  if (typeof watchUrl === 'string' && /^https?:\/\//i.test(watchUrl)){
+  if (typeof watchUrl === 'string' && /^https?:\/\//i.test(watchUrl)) {
     link.href = watchUrl;
     link.classList.add('on');
   } else {
@@ -485,196 +477,92 @@ function noSignal(message, watchUrl){
   }
   $('nosig').classList.add('on');
 }
-function hideNosig(){ $('nosig').classList.remove('on'); }
+function hideNosig() { $('nosig').classList.remove('on'); }
 
-/* ---- knob controls --------------------------------------------------------*/
-$('hot-ch').addEventListener('click', e => {
+/* ---- controls ---- */
+$('ch-btn').addEventListener('click', e => {
   e.stopPropagation();
   emit({ action: 'channel-up' });
 });
 
-/* Volume knob: horizontal drag maps 0–100 % across ~140 px at the reference
-   card width; the 3D TV_VOL_KNOB mirrors it (−135°…+135°) and the YT player
-   gets each change. setPointerCapture keeps moves coming while the cursor
-   leaves the knob — and even the iframe. */
-let volDrag = null;
-const volAngle = v => (-135 + (v / 100) * 270) * Math.PI / 180;
-function applyVolume(v, notify){
+function applyVolume(v, notify) {
   state.volume = Math.max(0, Math.min(100, Math.round(v)));
-  setKnobZ(getThreeNode('TV_VOL_KNOB'), volAngle(state.volume));
-  if (player){ try { player.setVolume(state.volume); } catch (e) {} }
+  const input = $('vol');
+  if (Number(input.value) !== state.volume) input.value = String(state.volume);
+  if (player) { try { player.setVolume(state.volume); } catch (e) {} }
   if (notify) emit({ action: 'volume', volume: state.volume });
 }
-$('hot-vol').addEventListener('pointerdown', e => {
-  e.preventDefault(); e.stopPropagation();
-  volDrag = { id: e.pointerId, x: e.clientX, v: state.volume };
-  try { e.target.setPointerCapture(e.pointerId); } catch (err) {}
+$('vol').addEventListener('input', e => {
+  applyVolume(Number(e.target.value), true);
 });
-$('hot-vol').addEventListener('pointermove', e => {
-  if (!volDrag || e.pointerId !== volDrag.id) return;
-  applyVolume(volDrag.v + (e.clientX - volDrag.x) * 0.7, true);
-});
-const endVolDrag = e => {
-  if (!volDrag || e.pointerId !== volDrag.id) return;
-  volDrag = null;
-  try { e.target.releasePointerCapture(e.pointerId); } catch (err) {}
-};
-$('hot-vol').addEventListener('pointerup', endVolDrag);
-$('hot-vol').addEventListener('pointercancel', endVolDrag);
 
-/* ---- resize from the cabinet bezel (widget only) --------------------------/
-   Anywhere on the model that is not the screen or a knob is the cabinet: a
-   drag there resizes the widget (the parent snaps to grid columns). A
-   pointerdown whose target is exactly #mv means the WebGL canvas itself was
-   hit — hotspot buttons and the tube overlay stop their events / live above
-   it, so they never reach here. Deltas use screenX/screenY, not clientX/Y:
-   a widening widget re-wraps the grid and moves this iframe, which would
-   shift every clientX mid-drag and oscillate the size. clientX/Y only pick
-   the start side, so they ride along as x/y for the parent. */
-if (window.self !== window.top){
-  let bezelDrag = null;
+/* ---- resize from the corner grip ---- */
+if (window.self !== window.top) {
+  const grip = $('resize-grip');
+  let gripDrag = null;
   let lastMovedAt = 0;
   const px = e => (typeof e.screenX === 'number' ? e.screenX : e.clientX);
   const py = e => (typeof e.screenY === 'number' ? e.screenY : e.clientY);
-  const delta = e => ({ dx: px(e) - bezelDrag.x, dy: py(e) - bezelDrag.y,
-                        x: bezelDrag.cx, y: bezelDrag.cy, moved: bezelDrag.moved });
-  const endBezel = e => {
-    if (!bezelDrag || e.pointerId !== bezelDrag.id) return;
+  const delta = e => ({ dx: px(e) - gripDrag.x, dy: py(e) - gripDrag.y,
+                        x: gripDrag.cx, y: gripDrag.cy, moved: gripDrag.moved });
+  const endGrip = e => {
+    if (!gripDrag || e.pointerId !== gripDrag.id) return;
     emit({ action: 'resize', phase: 'end', ...delta(e) });
-    bezelDrag = null;
-    try { mv.releasePointerCapture(e.pointerId); } catch (err) {}
+    gripDrag = null;
+    try { grip.releasePointerCapture(e.pointerId); } catch (err) {}
   };
-  mv.addEventListener('pointerdown', e => {
-    if (e.button !== 0 || e.target !== mv) return;
-    bezelDrag = { id: e.pointerId, x: px(e), y: py(e),
-                  cx: e.clientX, cy: e.clientY, moved: false };
-    try { mv.setPointerCapture(e.pointerId); } catch (err) {}
+  grip.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
+    gripDrag = { id: e.pointerId, x: px(e), y: py(e),
+                 cx: e.clientX, cy: e.clientY, moved: false };
+    try { grip.setPointerCapture(e.pointerId); } catch (err) {}
     emit({ action: 'resize', phase: 'start', dx: 0, dy: 0, x: e.clientX, y: e.clientY });
     e.preventDefault();
+    e.stopPropagation();
   });
-  mv.addEventListener('pointermove', e => {
-    if (!bezelDrag || e.pointerId !== bezelDrag.id) return;
-    // a pointerup outside every document never arrives; buttons===0 on a move
-    // is the practical end of the drag.
-    if (e.buttons === 0){ endBezel(e); return; }
+  grip.addEventListener('pointermove', e => {
+    if (!gripDrag || e.pointerId !== gripDrag.id) return;
+    if (e.buttons === 0) { endGrip(e); return; }
     const d = delta(e);
-    if (Math.abs(d.dx) + Math.abs(d.dy) > 3){
-      bezelDrag.moved = true;
+    if (Math.abs(d.dx) + Math.abs(d.dy) > 3) {
+      gripDrag.moved = true;
       lastMovedAt = performance.now();
     }
     emit({ action: 'resize', phase: 'move', ...d });
   });
-  mv.addEventListener('pointerup', endBezel);
-  mv.addEventListener('pointercancel', endBezel);
-  mv.addEventListener('lostpointercapture', endBezel);
-  // Double-click the cabinet to drop a saved size; a drag that ended in two
-  // quick clicks must not read as a reset.
-  mv.addEventListener('dblclick', e => {
-    if (e.target !== mv) return;
+  grip.addEventListener('pointerup', endGrip);
+  grip.addEventListener('pointercancel', endGrip);
+  grip.addEventListener('lostpointercapture', endGrip);
+  grip.addEventListener('dblclick', e => {
     if (performance.now() - lastMovedAt < 400) return;
     emit({ action: 'resize', phase: 'reset' });
   });
 }
 
-/* ---- parent messages ------------------------------------------------------*/
+/* ---- parent messages ---- */
 addEventListener('message', e => {
   const d = e.data;
   if (!d || d.type !== 'crt') return;
   if (e.source !== window.parent) return;
   if (d.action === 'tune') tune(d);
   else if (d.action === 'error') noSignal(d.message, d.watchUrl);
-  else if (d.action === 'state'){
-    if (d.volume !== undefined){
+  else if (d.action === 'state') {
+    if (d.volume !== undefined) {
       state.volume = Math.max(0, Math.min(100, Number(d.volume) || 0));
-      if (player){ try { player.setVolume(state.volume); } catch (err) {} }
-      setKnobZ(getThreeNode('TV_VOL_KNOB'), volAngle(state.volume));
+      const input = $('vol');
+      if (input) input.value = String(state.volume);
+      if (player) { try { player.setVolume(state.volume); } catch (err) {} }
     }
   }
 });
 
-/* ---- coordinated 3D boot (poster paints immediately; model-viewer boots in turn) ---- */
-let readySent = false;
-function emitReadyOnce(){
-  if (!readySent){ readySent = true; emit({ action: 'ready' }); }
-}
-function handleModelFailure(reason, err){
-  if (err) console.error('[crt] ' + reason + ':', err);
-  syncScreen();
-  const yt = $('yt');
-  const ytShowing = !!(yt && yt.style.visibility !== 'hidden');
-  if (!ytShowing) startNoise();
-  emitReadyOnce();
-}
-function boot3d(){
-  let q = null;
-  try {
-    if (window.self !== window.top && window.parent && window.parent.HN) {
-      q = window.parent.HN.media3dQueue || null;
-    }
-  } catch (e) {}
-  let abandoned = false;
-  window.addEventListener('pagehide', () => { abandoned = true; }, { once: true });
-  const assignSrc = (release) => {
-    if (abandoned || !mv.isConnected) { if (release) release(); return; }
-    let doneOnce = false;
-    const end = () => {
-      if (doneOnce) return;
-      doneOnce = true;
-      clearTimeout(t);
-      if (release) release();
-    };
-    const t = release ? setTimeout(() => { emitReadyOnce(); end(); }, 8000) : 0;
-    mv.addEventListener('load', end, { once: true });
-    mv.addEventListener('error', end, { once: true });
-    mv.setAttribute('loading', 'eager');
-    if (mv.dataset && mv.dataset.src && !mv.getAttribute('src')) {
-      mv.setAttribute('src', mv.dataset.src);
-    }
-  };
-  const start = (done) => {
-    let settled = false, slotExpired = false;
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(guard);
-      window.removeEventListener('pagehide', onHide);
-      if (done) done();
-    };
-    const onHide = () => { abandoned = true; finish(); };
-    const guard = done ? setTimeout(() => { slotExpired = true; emitReadyOnce(); finish(); }, 8000) : 0;
-    window.addEventListener('pagehide', onHide, { once: true });
-    import('/static/vendor/model-viewer.min.js')
-      .then(() => {
-        if (abandoned || !mv.isConnected) return;
-        if (slotExpired && q && typeof q.enqueue === 'function') q.enqueue('crt-src', assignSrc);
-        else assignSrc(finish);
-      })
-      .catch((err) => {
-        handleModelFailure('model-viewer import failed', err);
-        finish();
-      });
-  };
-  if (q && typeof q.enqueue === 'function') q.enqueue('crt', start);
-  else start();
-}
-
-/* ---- boot ------------------------------------------------------------------*/
+/* ---- boot ---- */
 if (window.self === window.top) document.documentElement.classList.add('standalone');
-mv.addEventListener('load', () => {
-  mv.setAttribute('data-loaded', '1');
-  knobCache = null;
-  syncScreen();
-  requestAnimationFrame(() => {
-    const poster = $('poster');
-    if (poster) poster.classList.add('hidden');
-    syncScreen();
-  });
-  emitReadyOnce();
-});
-// GLB missing/broken: never blank the page — the tube shows snow instead.
-mv.addEventListener('error', () => handleModelFailure('model load error'));
-syncScreen();
-boot3d();
+let readySent = false;
+if (!readySent) {
+  readySent = true;
+  requestAnimationFrame(() => emit({ action: 'ready' }));
+}
 
 // standalone demo helpers: ?video=…&title=…&channel=… tunes without a parent
 const q = new URLSearchParams(location.search);

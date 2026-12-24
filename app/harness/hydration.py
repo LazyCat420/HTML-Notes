@@ -47,7 +47,7 @@ WIDGET_CATALOG: Tuple[Dict[str, Any], ...] = (
     {"type": "kpi_row", "description": "Compact row of headline metric KPIs (title, metrics[{label, value, delta}])", "is_singleton": False},
     {"type": "chart", "description": "Line/bar/pie chart (title, chart_type, labels[], datasets[])", "is_singleton": False},
     {"type": "multi_chart", "description": "Multi-series comparison chart", "is_singleton": False},
-    {"type": "youtube_player", "description": "3D CRT YouTube video player (video_id, title, candidates[], query)", "is_singleton": True},
+    {"type": "youtube_player", "description": "16:9 TV video widget (video_id, title, candidates[], query)", "is_singleton": True},
     {"type": "mini_music_player", "description": "3D Walkman music player supporting explicit track queues (local/favorites/playlists/smart mixes) or genre/artist SSE radio", "is_singleton": True},
     {"type": "weather", "description": "Weather forecast card (location, current, hourly, daily)", "is_singleton": True},
     {"type": "map", "description": "Interactive Leaflet map with markers and optional traffic", "is_singleton": True},

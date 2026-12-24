@@ -465,8 +465,8 @@ window.WidgetResizer = {
         // The walkman deck is a 0.300 x 0.150 m object: its height is derived
         // from its width by the widget itself (walkmanBaseH = width / 2).
         // A stored height from the old corner grip would crop the deck on
-        // both sides, so a music widget never takes one. Same for the CRT
-        // cabinet (0.600 x 0.330 m): tvBaseH = width / 1.8182, derived.
+        // both sides, so a music widget never takes one. Same for the 16:9 TV
+        // window: tvBaseH = width / (16/9), derived.
         if (size.height && !el.classList.contains('music-widget-root')
                           && !el.classList.contains('youtube-player')) {
             el.style.height = `${size.height}px`;
@@ -478,7 +478,7 @@ window.WidgetResizer = {
         // The music widget has no frame box: it is resized by the deck's own
         // bottom-right corner grip inside the iframe (the card posts that drag
         // back), so it must not get the widget-frame corner grip. Same for the
-        // CRT cabinet — its own bezel is the grip (tvResize).
+        // TV window — its own card grip is the resize surface (tvResize).
         if (el.classList.contains('music-widget-root')
             || el.classList.contains('youtube-player')) return;
         const handle = document.createElement('div');
@@ -1043,7 +1043,7 @@ document.addEventListener("DOMContentLoaded", () => {
             if (!el || el.querySelector('.widget-expand-toggle')) return;
             // The walkman deck has no compressible body: a "full / compact"
             // chip on it would be a stray box that toggles nothing. Same for
-            // the CRT cabinet — one object, no drawer.
+            // the 16:9 TV window — one object, no drawer.
             if (el.classList.contains('music-widget-root')
                 || el.classList.contains('youtube-player')) return;
             const btn = document.createElement('button');
@@ -2967,10 +2967,10 @@ document.addEventListener("DOMContentLoaded", () => {
             el.style.removeProperty('height');
         });
 
-        // Same for the CRT cabinet: its height is the :style binding
-        // (tvHeight = width / 1.8182); baking the resolved pixels in would let
+        // Same for the TV window: its height is the :style binding
+        // (tvHeight = width * 9 / 16); baking the resolved pixels in would let
         // a stale height survive a column-width change on rehydrate. The
-        // widget's init/adopt() re-derives it from the width.
+        // widget's init() re-derives it from the width.
         temp.querySelectorAll('[x-data*="youtubePlayerWidget"]').forEach(el => {
             el.style.removeProperty('height');
         });
@@ -4416,16 +4416,16 @@ document.addEventListener("DOMContentLoaded", () => {
                     }
                     newWidget.setAttribute('x-data', `youtubePlayerWidget(${JSON.stringify(videoId)}, ${JSON.stringify(title)})`);
                     // Object form via setAttribute, same as the music twin:
-                    // the derived cabinet height is an Alpine binding and
+                    // the derived TV window height is an Alpine binding and
                     // must survive the rebuild without wiping grid-column.
                     newWidget.setAttribute(':style', "{ height: tvHeight + 'px' }");
-                    // Mirror of factory.render_youtube_player (2026-11-06 CRT
-                    // cutover): the card owns the player and draws every
-                    // state, so the rebuild is the aspect-locked box + the
-                    // hover chips only. candidates/searchQuery keep their
-                    // empty defaults — the widget re-searches via title.
+                    // Mirror of factory.render_youtube_player (2D Paper Negative
+                    // TV window): the card owns the player and draws every
+                    // state, so the rebuild is the 16:9 box + hover chips.
+                    // candidates/searchQuery keep their empty defaults — the
+                    // widget re-searches via title.
                     newWidget.innerHTML = `
-                        <iframe x-ref="crt" :src="'/static/crt/player.html?v=2'" class="w-full h-full border-none block" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen title="YouTube on a CRT"></iframe>
+                        <iframe x-ref="crt" :src="'/static/crt/player.html?v=3'" class="w-full h-full border-none block" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen title="YouTube video widget"></iframe>
 
                         <div class="absolute top-2 left-2 z-20 max-w-[60%] truncate bg-black/60 text-emerald-300 font-mono text-[11px] px-2 py-0.5 rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none" x-text="title"></div>
                         <button title="Close Widget" @click="window.WidgetManager.dismiss($el.closest('.widget-container'))" class="close-widget-btn absolute top-2 right-2 z-20 text-white/60 hover:text-white opacity-0 group-hover:opacity-100 transition-opacity">
@@ -4651,10 +4651,10 @@ document.addEventListener("DOMContentLoaded", () => {
             // the CSS auto height (min 180 / max 540), a 4:1 box around a 2:1
             // device. It is never a legacy tiler coordinate — canvas saves
             // strip it before persisting.
-            // The music widget and the CRT cabinet drive their height from an
+            // The music widget and the TV window drive their height from an
             // Alpine :style binding (tvHeight / walkmanHeight); stripping the
             // inline value here would drop them to the CSS auto height until
-            // the next adopt().
+            // the next init().
             const savedSize = item.id && window.WidgetResizer ? window.WidgetResizer.getSizes()[item.id] : null;
             if (!savedSize?.height
                 && !item.classList.contains('music-widget-root')

@@ -1322,3 +1322,294 @@ body.rail-expanded .rail-settings-drawer {
         border-radius: 0 !important;
     }
 }
+
+/* ════════════════════════════════════════════════════════════════
+   PAPER NEGATIVE WIDGET SHELL
+   ----------------------------------------------------------------
+   The Paper Negative direction from the Walkman study, applied to
+   every canvas widget: a soft paper-white shell around a deep carbon
+   face, matte rounded corners, bone readouts, ash secondary text.
+   Flat and quiet — no HUD cuts, brackets, glow or light sweeps.
+   The music widget keeps its own boxless device (it draws its own
+   shell inside the iframe); the TV card gets the same paper frame.
+   ════════════════════════════════════════════════════════════════ */
+:root {
+    --pn-paper: #e8e6df;
+    --pn-bone: #f1f0ea;
+    --pn-carbon: #111111;
+    --pn-ash: #8c8c86;
+    --pn-line: #353532;
+    --pn-muted: #b7b5ae;
+}
+
+/* Frame: white shell (border) around black face, rounded and matte.
+   `filter: grayscale(1)` keeps any hard-coded accent colors in widget
+   markup (news badges, charts, photos, the CRT model) in the same
+   black/white palette without touching every template. */
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) {
+    background: var(--pn-carbon) !important;
+    background-image: none !important;
+    border: 10px solid var(--pn-paper) !important;
+    border-radius: 24px !important;
+    color: var(--pn-bone) !important;
+    clip-path: none !important;
+    box-shadow:
+        0 2px 0 #050505,
+        0 18px 46px rgba(0, 0, 0, 0.48) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    overflow: hidden !important;
+    transform: none !important;
+    transition: border-color 0.18s ease, box-shadow 0.18s ease !important;
+    filter: grayscale(1) contrast(1.04) brightness(1.02);
+    isolation: isolate;
+}
+
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card):hover {
+    background: var(--pn-carbon) !important;
+    border-color: var(--pn-bone) !important;
+    box-shadow:
+        0 2px 0 #050505,
+        0 22px 52px rgba(0, 0, 0, 0.55) !important;
+    transform: none !important;
+}
+
+/* No HUD corners or light sweep on the paper shell. */
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)::before,
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)::after {
+    content: none !important;
+    display: none !important;
+}
+
+/* Content palette inside the carbon face. */
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .text-white,
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) h3 {
+    color: var(--pn-bone) !important;
+    text-shadow: none !important;
+}
+
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .text-slate-100,
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .text-slate-200 {
+    color: #d8d6cf !important;
+}
+
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .text-slate-300 {
+    color: var(--pn-muted) !important;
+}
+
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .text-slate-400,
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .text-slate-500 {
+    color: var(--pn-ash) !important;
+}
+
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .text-purple-200,
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .text-purple-300,
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .text-purple-400,
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .text-emerald-300,
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .text-green-300,
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .text-cyan-300,
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .text-blue-300,
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .text-amber-300,
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .text-orange-300,
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .text-rose-300,
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .text-red-500 {
+    color: var(--pn-paper) !important;
+}
+
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .text-purple-300\/70 {
+    color: #a6a49d !important;
+}
+
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .font-mono,
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .text-4xl,
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .metric-value {
+    color: var(--pn-bone) !important;
+    text-shadow: none !important;
+}
+
+/* Inset panels, chips and list surfaces stay flat neutral blocks. */
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .bg-black\/30,
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .bg-black\/40,
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .bg-slate-900\/60,
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .bg-slate-950\/40,
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .bg-slate-950\/60,
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .bg-white\/5,
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .bg-white\/10 {
+    background-color: rgba(255, 255, 255, 0.045) !important;
+    background-image: none !important;
+}
+
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .border-white\/5,
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .border-white\/10,
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .border-white\/15,
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .border-slate-700,
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .border-purple-400\/30,
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .border-purple-400\/40 {
+    border-color: var(--pn-line) !important;
+}
+
+/* Paper-LCD header: reversed light strip on top of the black face. */
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .widget-header {
+    background: var(--pn-bone) !important;
+    background-image: none !important;
+    border-bottom: 1px solid var(--pn-carbon) !important;
+    box-shadow: none !important;
+    color: var(--pn-carbon) !important;
+    padding: 10px 14px !important;
+    min-height: 46px;
+}
+
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .widget-header::after {
+    content: none !important;
+    display: none !important;
+}
+
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .widget-header h3 {
+    color: var(--pn-carbon) !important;
+    font-family: "Inter", ui-sans-serif, system-ui, sans-serif !important;
+    text-transform: uppercase !important;
+    letter-spacing: 0.1em !important;
+    font-weight: 700 !important;
+    font-size: 0.78rem !important;
+    text-shadow: none !important;
+}
+
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .widget-header .material-symbols-outlined {
+    color: var(--pn-carbon) !important;
+    filter: none !important;
+}
+
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .widget-header .text-slate-400 {
+    color: #55544f !important;
+}
+
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .widget-header .close-widget-btn {
+    color: var(--pn-carbon) !important;
+}
+
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .widget-header .close-widget-btn:hover {
+    color: #66645e !important;
+}
+
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .widget-header .live-chrome {
+    color: #55544f !important;
+}
+
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .widget-header .live-chrome button {
+    color: var(--pn-carbon) !important;
+}
+
+/* News / data card details. */
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .data-card-figure {
+    background: #1a1a18 !important;
+    border: 1px solid var(--pn-line) !important;
+    border-radius: 14px !important;
+    box-shadow: none !important;
+}
+
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .data-card-figure img {
+    filter: grayscale(1) contrast(1.05);
+}
+
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .item-badge,
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .quality-flag-badge {
+    background: transparent !important;
+    color: var(--pn-paper) !important;
+    border: 1px solid var(--pn-ash) !important;
+    border-radius: 6px !important;
+    box-shadow: none !important;
+}
+
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .item-thumb {
+    background: #232321 !important;
+    background-image: none !important;
+    border-radius: 10px !important;
+    box-shadow: none !important;
+    --tw-ring-color: #4a4a46 !important;
+    filter: grayscale(1) contrast(1.05);
+}
+
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .item-source,
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .answer-prose a {
+    color: var(--pn-bone) !important;
+    text-decoration-color: var(--pn-ash);
+}
+
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .item-source:hover,
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) .answer-prose a:hover {
+    color: #ffffff !important;
+}
+
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) blockquote {
+    border-left-color: var(--pn-paper) !important;
+    color: var(--pn-muted) !important;
+}
+
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) table {
+    color: var(--pn-bone) !important;
+}
+
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) th,
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) td {
+    border-color: var(--pn-line) !important;
+}
+
+/* TV + other iframe cards: the CRT sits inside the same paper frame. */
+:is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card) iframe {
+    border-radius: 14px !important;
+}
+
+.widget-container.youtube-player {
+    background: var(--pn-carbon) !important;
+    border: 10px solid var(--pn-paper) !important;
+    border-radius: 24px !important;
+    clip-path: none !important;
+    overflow: hidden !important;
+    filter: grayscale(1) contrast(1.04) brightness(1.02);
+}
+
+.widget-container.youtube-player iframe {
+    background: var(--pn-carbon) !important;
+    border-radius: 14px !important;
+}
+
+.widget-container.youtube-player .close-widget-btn {
+    color: var(--pn-carbon) !important;
+    background: var(--pn-bone) !important;
+    border-radius: 8px !important;
+    padding: 2px !important;
+}
+
+.widget-container.youtube-player .group-hover\:opacity-100 {
+    color: var(--pn-carbon) !important;
+}
+
+.widget-container.youtube-player .bg-black\/60 {
+    background-color: var(--pn-bone) !important;
+    border: 1px solid var(--pn-carbon) !important;
+    border-radius: 6px !important;
+    color: var(--pn-carbon) !important;
+}
+
+/* Widget chrome controls follow the paper shell instead of cyan HUD. */
+.widget-container .widget-expand-toggle,
+.widget-container .widget-move-handle {
+    background: var(--pn-bone) !important;
+    color: var(--pn-carbon) !important;
+    border: 1px solid var(--pn-carbon) !important;
+    border-radius: 8px !important;
+    box-shadow: none !important;
+}
+
+.widget-container .widget-expand-toggle:hover,
+.widget-container .widget-move-handle:hover {
+    background: #cfcdc5 !important;
+    color: var(--pn-carbon) !important;
+    border-color: var(--pn-carbon) !important;
+}
+
+.widget-container .widget-resize-handle {
+    background-image:
+        linear-gradient(135deg, transparent 44%, var(--pn-paper) 44%, var(--pn-paper) 56%, transparent 56%),
+        linear-gradient(135deg, transparent 64%, var(--pn-ash) 64%, var(--pn-ash) 76%, transparent 76%) !important;
+}
