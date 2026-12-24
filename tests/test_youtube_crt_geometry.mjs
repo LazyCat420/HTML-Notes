@@ -1,31 +1,37 @@
-// The CRT cabinet is one object: 0.600 x 0.330 m (aspect 1.8182), drawn edge
-// to edge in app/static/crt/player.html. So the widget box must stay at the
-// cabinet's own aspect — height DERIVED from width, never stored — and the
-// cabinet's own bezel (the card's drag target) is the only resize grip. These
-// tests run the real youtubePlayerWidget factory from widgets.js.
+// The TV card is a plain 16:9 2D video window drawn in
+// app/static/crt/player.html. The widget box must stay at that aspect —
+// height DERIVED from width, never stored — and the card's own corner grip
+// is the only resize surface. These tests run the real youtubePlayerWidget
+// factory from widgets.js.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import vm from "node:vm";
 import { dirname, join } from "node:path";
-import { mountCrt, fromCard } from "./_crt_widget_harness.mjs";
+import { mountCrt, fromCard, TV_FRAME_BORDER } from "./_crt_widget_harness.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const indexCss = readFileSync(join(here, "..", "app", "static", "index.css"), "utf8");
+const hudThemeCss = readFileSync(join(here, "..", "app", "static", "hud-theme.css"), "utf8");
 
-const ASPECT = 0.6 / 0.33;
+const ASPECT = 16 / 9;
+const CHROME_H = 34;
+const MOVE_BAR_H = 18;
+const FRAME_Y = TV_FRAME_BORDER * 2;
 
-// The cabinet and the deck paint themselves, so the holographic frame must be
-// suppressed entirely: hud-theme.css clips the frame to an octagon (which would
-// shave the cabinet's corners), lifts it 2px on hover, and draws cyan L-brackets
-// on ::before plus a light-sweep on ::after. None of that may reach these cards.
-test("index.css opts the boxless deck and CRT out of the frame chrome", () => {
+// The walkman deck paints itself and stays boxless; the TV is now a framed
+// 2D paper widget. Both still suppress the HUD bracket/sweep pseudo-elements,
+// and the TV must not keep the old boxless frame/hover reset.
+test("index.css keeps the boxless deck and suppresses HUD pseudo-elements on both media cards", () => {
   const from = indexCss.indexOf("/* ─── BOXLESS WIDGETS");
   const to = indexCss.indexOf("/* ─── HOLOGRAPHIC WIDGET FRAMES");
   assert.ok(from > 0 && to > from, "the BOXLESS WIDGETS block must exist");
   const rules = indexCss.slice(from, to);
-  assert.match(rules, /clip-path:\s*none\s*!important/, "the octagon clip would crop the cabinet");
-  assert.match(rules, /transform:\s*none\s*!important/, "the hover lift would slide the device");
+  assert.match(rules, /clip-path:\s*none\s*!important/, "the octagon clip would crop the walkman deck");
+  assert.match(rules, /transform:\s*none\s*!important/, "the hover lift would slide the walkman deck");
+  assert.ok(!/\.widget-container\.youtube-player,\s*\n\s*\.widget-container\.youtube-player:hover\s*\{/.test(rules),
+    "the framed TV must not use the boxless frame reset");
   for (const sel of [".widget-container.youtube-player::before",
                      ".widget-container.music-widget-root::before"]) {
     const at = rules.indexOf(sel);
@@ -35,19 +41,138 @@ test("index.css opts the boxless deck and CRT out of the frame chrome", () => {
   }
 });
 
-test("height is the width over the cabinet's 1.8182 aspect", async () => {
-  const { w } = await mountCrt(732);
-  assert.equal(w.tvBaseH, Math.round(732 / ASPECT), "732 px wide cabinet must be 403 px tall");
-  assert.equal(w.tvHeight, 403, "tvHeight is the binding the template renders");
+test("Paper Negative shell uses a layout border so adjacent frames keep their gutter", () => {
+  const selector = ":root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] {";
+  const at = hudThemeCss.indexOf(selector);
+  assert.ok(at >= 0, "the common [class] shell rule must exist so it outranks Brute Ink/light themes");
+  const decl = hudThemeCss.slice(at, hudThemeCss.indexOf("}", at));
+  assert.match(decl, /border:\s*10px solid var\(--pn-paper\)\s*!important/,
+    "the 10px paper frame must participate in layout");
+  assert.ok(!/0 0 0 10px/.test(decl), "an outward shadow ring would fuse across grid gaps");
+  const hoverAt = hudThemeCss.indexOf(selector.replace(" {", ":hover {"));
+  assert.ok(hoverAt > at, "hover rule must exist");
+  const hoverDecl = hudThemeCss.slice(hoverAt, hudThemeCss.indexOf("}", hoverAt));
+  assert.match(hoverDecl, /border-color:\s*var\(--pn-bone\)\s*!important/,
+    "hover may change frame color, never frame geometry");
+  assert.match(hudThemeCss, /\[class\]\s*\[class\*="text-white\/"\]\s*\{/,
+    "light-theme opacity text overrides must be answered on the carbon face");
+  const tvRuleAt = hudThemeCss.indexOf(":root body .widget-container.youtube-player {");
+  assert.ok(tvRuleAt > 0, "TV shell rule must exist");
+  const tvDecl = hudThemeCss.slice(tvRuleAt, hudThemeCss.indexOf("}", tvRuleAt));
+  assert.match(tvDecl, /min-width:\s*0\s*!important/,
+    "the TV must be allowed to fit narrow tracks");
+  assert.ok(!/min-width:\s*356px/.test(hudThemeCss), "no restored 356px TV minimum width");
 });
 
-test("a rect read mid entry animation does not shrink the cabinet", async () => {
-  // The widget fades in scaled to ~0.98, so getBoundingClientRect reports ~717
-  // for a 732 px card. adopt() must read the layout width (clientWidth).
+test("Paper Negative keeps content media colour while the TV card owns its strip", () => {
+  const shell = ":root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] {";
+  const shellAt = hudThemeCss.indexOf(shell);
+  assert.ok(shellAt >= 0);
+  const decl = hudThemeCss.slice(shellAt, hudThemeCss.indexOf("}", shellAt));
+  assert.doesNotMatch(decl, /filter:\s*grayscale/,
+    "a fleet-wide grayscale filter would desaturate user photos and charts");
+  assert.ok(!/data-card-figure img\s*\{[^}]*grayscale/.test(hudThemeCss),
+    "news figures must keep their colour");
+  assert.ok(!/item-thumb\s*\{[^}]*grayscale/.test(hudThemeCss),
+    "item thumbnails must keep their colour");
+  const owner = readFileSync(join(here, "..", "app", "static", "crt", "player.html"), "utf8");
+  assert.match(owner, /class="ctl-btn ctl-vote" data-feedback="like"[^>]*aria-pressed="false">LIKE</);
+  assert.match(owner, /class="ctl-btn ctl-vote" data-feedback="dislike"[^>]*aria-pressed="false">DISLIKE</);
+  assert.match(owner, /class="ctl-btn ctl-vote" data-feedback="queue_add"/);
+  assert.match(owner, /<button id="close-btn"/);
+  assert.match(owner, /\.ctl-vote\[aria-pressed="true"\]\s*\{\s*background:\s*#111;\s*color:\s*#f1f0ea;/,
+    "pressed feedback must invert to a visible monochrome state");
+});
+
+test("Paper Negative keeps notes, header toggles and glass chrome readable", () => {
+  const owner = readFileSync(join(here, "..", "app", "static", "crt", "player.html"), "utf8");
+  assert.match(owner, /\.ctl-btn\s*\{[^}]*white-space:\s*nowrap/);
+  assert.match(owner, /@media \(max-width: 340px\)[\s\S]*?\.ctl-ch-label \{ display: none; \}/,
+    "narrow tracks must compact the channel prefix and slider");
+  assert.match(owner, /@media \(max-width: 260px\)[\s\S]*?\.ctl-btn \{ padding: 0 2px; font-size: 9px; \}[\s\S]*?#resize-grip \{ width: 20px; height: 22px; \}/,
+    "the 224px track must fit every control without horizontal overflow");
+  assert.match(hudThemeCss, /live-chrome button\[aria-pressed="false"\][\s\S]*?color:\s*var\(--pn-ash\)/);
+  assert.match(hudThemeCss, /live-chrome button\[aria-pressed="true"\][\s\S]*?background:\s*var\(--pn-bone\)/);
+  assert.match(hudThemeCss, /\.notes-preview\s*\{[\s\S]*?color:\s*var\(--pn-bone\)\s*!important/,
+    "notes preview text must switch to bone on the carbon widget face");
+  assert.match(hudThemeCss, /\.glass-card-header\s*\{[\s\S]*?background:\s*var\(--pn-paper\)/);
+  assert.match(hudThemeCss, /\.glass-card \.widget-expand-toggle/);
+  const frameAt = hudThemeCss.indexOf(":root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] iframe {");
+  assert.ok(frameAt > 0);
+  const frameDecl = hudThemeCss.slice(frameAt, hudThemeCss.indexOf("}", frameAt));
+  assert.match(frameDecl, /box-shadow:\s*none\s*!important/);
+});
+
+test("TV chrome CSS override and embedded radii stay single-source", () => {
+  const owner = readFileSync(join(here, "..", "app", "static", "crt", "player.html"), "utf8");
+  assert.match(owner, /html:not\(\.standalone\) #card,\s*html:not\(\.standalone\) #screen \{ border-radius: 0; \}/,
+    "embedded screen corners must sit flush under the drag bar");
+  assert.match(hudThemeCss, /\.widget-container\.youtube-player\[class\] > \.widget-header\s*\{[\s\S]*?flex:\s*0 0 18px[\s\S]*?height:\s*18px/);
+  assert.match(hudThemeCss, /\.widget-container\.youtube-player\[class\] iframe\s*\{[\s\S]*?border:\s*0\s*!important/,
+    "the TV iframe override must outrank the generic frame border");
+  const headerHover = hudThemeCss.match(/\.widget-header \.close-widget-btn:hover/g) || [];
+  assert.equal(headerHover.length, 1, "the header close-hover rule must be defined once");
+});
+
+test("glass titles outside paper headers stay legible on carbon", () => {
+  assert.match(hudThemeCss, /\.glass-card-header \.glass-card-title\s*\{[\s\S]*?color:\s*var\(--pn-carbon\)/);
+  assert.doesNotMatch(hudThemeCss, /\[class\] \.glass-card-title\s*\{/, "titles outside the paper header must stay bone on carbon");
+});
+
+test("canvas decoration skips the TV close button and leaves drag chrome to its header", () => {
+  const indexJs = readFileSync(join(here, "..", "app", "static", "index.js"), "utf8");
+  assert.match(indexJs, /widget\.classList\.contains\('music-widget-root'\) \|\| widget\.classList\.contains\('youtube-player'\)/,
+    "canvas fallback close-button injection must skip the TV");
+  const factoryPy = readFileSync(join(here, "..", "app", "widgets", "factory.py"), "utf8");
+  const markup = factoryPy.match(/<div class="widget-header tv-drag-bar"[\s\S]*?<iframe x-ref="crt"[\s\S]*?<\/iframe>/)[0];
+  assert.ok(!markup.includes("button") && !markup.includes("close-widget-btn"),
+    "the TV header must be a drag surface with no injected buttons over the player");
+});
+
+test("embedded chart labels use the Paper Negative face while page charts keep the theme", () => {
+  const indexJs = readFileSync(join(here, "..", "app", "static", "index.js"), "utf8");
+  const source = indexJs.match(/window\.HN\.chartColors = function[\s\S]*?\n    };/)[0];
+  const vars = { "--hud-ink": "#123456", "--hud-ink-dim": "#abcdef", "--hud-line-rgb": "1,2,3" };
+  const context = {
+    window: { HN: {} }, document: { documentElement: {} },
+    getComputedStyle: () => ({ getPropertyValue: name => vars[name] || "" }),
+  };
+  vm.runInNewContext(source, context);
+  const embedded = JSON.parse(JSON.stringify(context.window.HN.chartColors({ closest: () => ({}) })));
+  assert.deepEqual(embedded, { tick: "#b9b7ae", grid: "rgba(241, 240, 234, 0.12)", ink: "#f1f0ea" });
+  const standalone = JSON.parse(JSON.stringify(context.window.HN.chartColors({ closest: () => null })));
+  assert.equal(standalone.ink, "#123456");
+  assert.equal(standalone.tick, "#abcdef");
+});
+
+test("height is the 16:9 inner video area plus drag bar, controls and the 20px vertical paper border", async () => {
   const { w } = await mountCrt(732);
-  w.$el.getBoundingClientRect = () => ({ width: 717, height: 394 });
+  assert.equal(w.$el.clientWidth, 712, "732px outer width minus two 10px paper borders");
+  assert.equal(w.tvBaseH, Math.round(712 / ASPECT) + MOVE_BAR_H + CHROME_H + FRAME_Y,
+    "712px inner width yields 401px video + 18px drag bar + 34px controls + 20px border = 473px");
+  assert.equal(w.tvHeight, 473, "tvHeight is the binding the template renders");
+});
+
+test("a distinct outer width and client width derive the 16:9 video area", async () => {
+  // Outer width includes the 10px borders; clientWidth is the face. A stale
+  // scaled rect must not become either measure.
+  const { w } = await mountCrt(732);
+  w.$el.getBoundingClientRect = () => ({ width: 780, height: 500 });
   w.tvResizeListener();
-  assert.equal(w.tvBaseH, 403, "the layout width, not the scaled rect");
+  assert.equal(w.$el.offsetWidth, 732);
+  assert.equal(w.$el.clientWidth, 712);
+  const videoH = w.tvBaseH - MOVE_BAR_H - CHROME_H - FRAME_Y;
+  assert.equal(videoH, Math.round(712 / ASPECT), "video area follows the inner width");
+  assert.ok(Math.abs(712 / videoH - ASPECT) < 0.01, "the resulting video area is 16:9");
+});
+
+test("a rect read mid entry animation does not shrink the TV window", async () => {
+  // The widget fades in scaled to ~0.98, so getBoundingClientRect reports ~717
+  // for a 732 px card. adopt() must read the layout widths (client/offset).
+  const { w } = await mountCrt(732);
+  w.$el.getBoundingClientRect = () => ({ width: 717, height: 437 });
+  w.tvResizeListener();
+  assert.equal(w.tvBaseH, 473, "the layout width, not the scaled rect");
 });
 
 test("a video id is tuned into the card with a zero-based channel", async () => {
@@ -157,7 +282,7 @@ test("dragging the bezel sets a column span and saves only cols", async () => {
   fromCard(ctx, { type: "crt", action: "resize", phase: "move", dx: 340, dy: 0, x: 1040, y: 200 });
   assert.equal(ctx.el.style.gridColumn, "span 3", "732 + 340 px at 340+20 px per column");
   fromCard(ctx, { type: "crt", action: "resize", phase: "end", dx: 340, dy: 0, x: 1040, y: 200 });
-  assert.deepEqual(ctx.resizer.saved, [["yt-1", { cols: 3 }]], "a free height would crop the cabinet");
+  assert.deepEqual(ctx.resizer.saved, [["yt-1", { cols: 3 }]], "a free height would distort the 16:9 window");
 });
 
 test("a stationary click on the bezel is not a resize", async () => {
@@ -178,12 +303,35 @@ test("dragging out and returning within 3 px of start still reconciles the final
   assert.deepEqual(ctx.resizer.saved, [["yt-1", { cols: 2 }]]);
 });
 
-test("a vertical bezel drag grows the cabinet along its aspect", async () => {
+test("a vertical grip drag snaps across the 16:9 column boundary", async () => {
+  const small = await mountCrt(732);
+  fromCard(small, { type: "crt", action: "resize", phase: "start", x: 700, y: 430 });
+  // 83 px down = +147.6 px of width; 732+147.6+20 = 899.6 → span 2.
+  // The old 0.6/0.33 cabinet ratio would round this to span 3.
+  fromCard(small, { type: "crt", action: "resize", phase: "move", dx: 0, dy: 83, x: 700, y: 513 });
+  assert.equal(small.el.style.gridColumn, "span 2", "83 px stays below the 16:9 boundary");
+
+  const large = await mountCrt(732);
+  fromCard(large, { type: "crt", action: "resize", phase: "start", x: 700, y: 430 });
+  fromCard(large, { type: "crt", action: "resize", phase: "move", dx: 0, dy: 84, x: 700, y: 514 });
+  assert.equal(large.el.style.gridColumn, "span 3", "84 px crosses to the 3-column span");
+});
+
+test("column snapping can collapse the TV to one narrow column", async () => {
   const ctx = await mountCrt(732);
-  fromCard(ctx, { type: "crt", action: "resize", phase: "start", x: 300, y: 380 });
-  // 100 px down on the bottom bezel = 100 * 1.818 px of width = +182 px
-  fromCard(ctx, { type: "crt", action: "resize", phase: "move", dx: 0, dy: 100, x: 300, y: 480 });
-  assert.equal(ctx.el.style.gridColumn, "span 3", "914 px / 360 px per column → 3");
+  fromCard(ctx, { type: "crt", action: "resize", phase: "start", x: 700, y: 430 });
+  fromCard(ctx, { type: "crt", action: "resize", phase: "move", dx: -600, dy: 0, x: 100, y: 430 });
+  assert.equal(ctx.el.style.gridColumn, "span 1", "a single narrow track is allowed; the screen height floors at 200px");
+});
+
+test("narrow mobile tracks fit the TV and floor the video area at 200px", async () => {
+  // A 390px phone with the navigation rail leaves ~314px for the canvas;
+  // subtract two 10px paper borders to get the 294px inner face.
+  const { w, el } = await mountCrt(314);
+  assert.equal(el.clientWidth, 294);
+  assert.equal(w.tvBaseH, 200 + MOVE_BAR_H + CHROME_H + FRAME_Y,
+    "294px inner width would be 165px at 16:9, so the 200px floor applies -> 272px outer height");
+  assert.equal(w.tvBaseH - MOVE_BAR_H - CHROME_H - FRAME_Y, 200, "the iframe screen keeps the 200px YouTube minimum");
 });
 
 test("a top/left bezel drag outward grows the widget", async () => {
@@ -196,12 +344,95 @@ test("a top/left bezel drag outward grows the widget", async () => {
 test("a reset drops the saved size but never strips the derived height", async () => {
   const ctx = await mountCrt(732);
   ctx.el.style.gridColumn = "span 3";
-  ctx.el.style.height = "403px";
+  ctx.el.style.height = "473px";
   fromCard(ctx, { type: "crt", action: "resize", phase: "reset" });
   assert.deepEqual(ctx.resizer.saved, [["yt-1", null]]);
   assert.equal(ctx.el.style.gridColumn, undefined);
-  assert.equal(ctx.el.style.height, "403px",
-    "the Alpine :style binding owns the height; stripping it drops the cabinet to auto");
+  assert.equal(ctx.el.style.height, "473px",
+    "the Alpine :style binding owns the height; stripping it drops the TV window to auto");
+});
+
+test("tuning another video clears the selected feedback buttons", () => {
+  const html = readFileSync(join(here, "..", "app", "static", "crt", "player.html"), "utf8");
+  const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+  const listeners = new Map();
+  const ctx2d = { createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }), putImageData() {}, fillRect() {} };
+  const makeEl = (id, dataset = {}) => {
+    const attrs = new Map();
+    const events = new Map();
+    const classes = new Set();
+    return {
+      id, dataset, textContent: "", value: "100", href: "", style: {}, width: 160, height: 90,
+      classList: { add: c => classes.add(c), remove: c => classes.delete(c), contains: c => classes.has(c) },
+      addEventListener: (type, fn) => events.set(type, fn),
+      events,
+      setAttribute: (key, value) => attrs.set(key, String(value)),
+      getAttribute: key => attrs.has(key) ? attrs.get(key) : null,
+      removeAttribute: key => attrs.delete(key),
+      getContext: () => ctx2d,
+    };
+  };
+  const like = makeEl("vote-like", { feedback: "like" });
+  const dislike = makeEl("vote-dislike", { feedback: "dislike" });
+  const queue = makeEl("vote-queue", { feedback: "queue_add" });
+  for (const vote of [like, dislike, queue]) vote.setAttribute("aria-pressed", "false");
+  const votes = [like, dislike, queue];
+  const msg = makeEl("msg");
+  const elements = new Map([
+    ["screen", makeEl("screen")], ["static", makeEl("static")], ["nosig", makeEl("nosig")],
+    ["nosig-link", makeEl("nosig-link")], ["controls", makeEl("controls")],
+    ["ch-btn", makeEl("ch-btn")], ["ch-num", makeEl("ch-num")], ["title-label", makeEl("title-label")],
+    ["vol", makeEl("vol")], ["close-btn", makeEl("close-btn")], ["resize-grip", makeEl("resize-grip")],
+  ]);
+  elements.get("nosig").querySelector = selector => selector === ".msg" ? msg : null;
+  const messageListeners = [];
+  const parent = { postMessage() {} };
+  const document = {
+    hidden: false,
+    documentElement: makeEl("html"),
+    getElementById: id => elements.get(id) || null,
+    querySelectorAll: selector => {
+      if (selector === ".ctl-vote") return votes;
+      if (selector.includes('data-feedback="like"') && selector.includes('data-feedback="dislike"')) return [like, dislike];
+      return [];
+    },
+    addEventListener() {},
+    createElement: tag => makeEl(tag),
+    head: { appendChild() {} },
+  };
+  const context = {
+    document, parent,
+    setTimeout: () => 1, clearTimeout() {},
+    requestAnimationFrame: () => 1, cancelAnimationFrame() {},
+    performance: { now: () => 0 }, location: { search: "" }, URLSearchParams,
+    addEventListener: (type, fn) => { if (type === "message") messageListeners.push(fn); },
+  };
+  context.window = context;
+  context.self = context;
+  context.top = {};
+  vm.runInNewContext(script, context);
+
+  like.events.get("click")({ stopPropagation() {} });
+  assert.equal(like.getAttribute("aria-pressed"), "true");
+  assert.equal(dislike.getAttribute("aria-pressed"), "false");
+  for (const fn of messageListeners) {
+    fn({ data: { type: "crt", action: "tune", video: "bbbbbbbbbbb", title: "Next", channel: 1 }, source: parent });
+  }
+  assert.equal(elements.get("ch-num").textContent, "02");
+  assert.equal(like.getAttribute("aria-pressed"), "false", "the old video's like must not carry over");
+  assert.equal(dislike.getAttribute("aria-pressed"), "false", "the old video's dislike must not carry over");
+});
+
+test("feedback and close actions from the strip reach the parent", async () => {
+  const ctx = await mountCrt(732, { videoId: "abc123DEF45", title: "T" });
+  const choices = [];
+  ctx.w.wallgardenFeedback = choice => { choices.push(choice); return Promise.resolve(); };
+  const closed = [];
+  ctx.window.WidgetManager = { dismiss: el => closed.push(el) };
+  fromCard(ctx, { type: "crt", action: "wallgarden", choice: "like" });
+  fromCard(ctx, { type: "crt", action: "close" });
+  assert.deepEqual(choices, ["like"]);
+  assert.deepEqual(closed, [ctx.el]);
 });
 
 test("destroy removes the card listener", async () => {

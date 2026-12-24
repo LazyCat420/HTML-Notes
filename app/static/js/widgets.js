@@ -1,16 +1,16 @@
 // Global Alpine.js widget registry for the Smart Dashboard Lego System
 
 document.addEventListener('alpine:init', () => {
-    // Shared 3D media-card frame helpers (used by both Walkman music player and CRT YouTube player).
+    // Shared 3D media-card frame helpers (used by the Walkman music player and the 16:9 TV player).
     // Kept inside this closure so standalone harness tests (tests/_music_widget_harness.mjs) run self-contained.
-    function attachAspectRatioFrameObserver(widgetContext, { aspectRatio, heightProp, listenerProp, observerProp, minHeight = 120 }) {
+    function attachAspectRatioFrameObserver(widgetContext, { aspectRatio, heightProp, listenerProp, observerProp, minHeight = 120, chromeHeight = 0, minVideoHeight = 0 }) {
         const updateHeight = () => {
             const el = widgetContext.$el;
             if (!el || !el.id) return;
             // clientWidth, not getBoundingClientRect: initial entry animation scales the card to ~0.98.
             const width = el.clientWidth || el.getBoundingClientRect().width;
             if (width > 40) {
-                const nextHeight = Math.max(minHeight, Math.round(width / aspectRatio));
+                const nextHeight = Math.max(minHeight, Math.max(minVideoHeight, Math.round(width / aspectRatio)) + chromeHeight + Math.max(0, (el.offsetWidth || width) - width));
                 if (nextHeight !== widgetContext[heightProp]) widgetContext[heightProp] = nextHeight;
             }
         };
@@ -143,7 +143,7 @@ document.addEventListener('alpine:init', () => {
             const line = up ? '#34d399' : '#fb7185';
             // Axis colors from the active palette (readable on light themes too).
             const tc = (window.HN && window.HN.chartColors)
-                ? window.HN.chartColors()
+                ? window.HN.chartColors(canvas)
                 : { tick: 'rgba(255,255,255,0.35)', grid: 'rgba(255,255,255,0.06)' };
 
             const gradient = canvas.getContext('2d').createLinearGradient(0, 0, 0, 170);
@@ -327,7 +327,7 @@ document.addEventListener('alpine:init', () => {
             const up = (this.snapshot.change_pct ?? 0) >= 0;
             const line = up ? '#34d399' : '#fb7185';
             const tc = (window.HN && window.HN.chartColors)
-                ? window.HN.chartColors()
+                ? window.HN.chartColors(canvas)
                 : { tick: 'rgba(255,255,255,0.35)', grid: 'rgba(255,255,255,0.06)' };
             const gradient = canvas.getContext('2d').createLinearGradient(0, 0, 0, 150);
             gradient.addColorStop(0, up ? 'rgba(52,211,153,0.28)' : 'rgba(251,113,133,0.28)');
@@ -2893,17 +2893,16 @@ document.addEventListener('alpine:init', () => {
     // 5. YouTube Player Widget
     // candidates: alternate video ids to try when a video refuses to embed
     // (music-label videos frequently block embedding — error 101/150).
-    // The video itself lives INSIDE the CRT-TV card (app/static/crt/player.html):
-    // the card owns the YouTube player, the channel-change static, the knobs
-    // and the power-on flash; this component owns video resolution, the
-    // candidate fallback and grid sizing — the same split as the music widget
-    // and its walkman deck.
+    // The video itself lives INSIDE the 2D TV card (app/static/crt/player.html):
+    // the card owns the YouTube player, channel-change static, the paper
+    // control strip; this component owns video
+    // resolution, candidate fallback and grid sizing.
     Alpine.data('youtubePlayerWidget', (initialVideoId = '', title = 'YouTube Player', candidates = [], searchQuery = '') => {
-        // The cabinet is one object: 0.600 x 0.330 m → aspect 1.8182
-        // (.agents/PLAN-youtube-crt-tv.md). Height is DERIVED from the width,
-        // never stored — a free height would break the camera fit and crop
-        // the cabinet.
-        const TV_ASPECT = 0.6 / 0.33;
+        // A standard 16:9 video window plus the card's own control strip.
+        // Height is DERIVED from the inner width, never stored — a free height
+        // would letterbox or crop the video. Narrow tracks keep a 200px screen
+        // floor so YouTube's embedded viewport stays usable (video letterboxes).
+        const TV_ASPECT = 16 / 9;
         return {
         videoId: initialVideoId,
         isLoading: false,
@@ -2914,10 +2913,10 @@ document.addEventListener('alpine:init', () => {
         searchQuery: searchQuery || '',
         attemptedIds: [],
         fetchedMoreCandidates: false,
-        // Closed height; adopt() keeps it at width / TV_ASPECT. The card's
-        // silver bezel is the resize grip (tvResize below), so WidgetResizer
+        // Closed height; init() keeps it at width / TV_ASPECT. The card's
+        // corner grip is the resize surface (tvResize below), so WidgetResizer
         // never decorates a corner handle nor applies a stored height here.
-        tvBaseH: 330,
+        tvBaseH: 360,
         tvResizeListener: null,
         tvFitObserver: null,
         crtListener: null,
@@ -2927,7 +2926,7 @@ document.addEventListener('alpine:init', () => {
         crtPowerOn: true,
         wgState: '',
         get tvHeight() {
-            // No drawer: the cabinet's height IS the widget's height.
+            // No drawer: the 16:9 video window's height IS the widget's height.
             return this.tvBaseH;
         },
 
@@ -2937,15 +2936,16 @@ document.addEventListener('alpine:init', () => {
             this.crtListener = (e) => this.onCrtMessage(e);
             window.addEventListener('message', this.crtListener);
 
-            // The widget's frame IS the cabinet, so the height always follows
+            // The widget's frame IS the 16:9 window, so the height always follows
             // the width. Same clientWidth-not-rect rule as the music deck:
             // the first adopt() runs while the entry animation scales the
             // widget to ~0.98, and a rect read there would size it short.
+            // The 18px drag bar sits above, the 34px control strip below; 200px
+            // is YouTube's minimum embedded viewport height on narrow tracks.
             attachAspectRatioFrameObserver(this, {
-                aspectRatio: TV_ASPECT,
-                heightProp: 'tvBaseH',
-                listenerProp: 'tvResizeListener',
-                observerProp: 'tvFitObserver',
+                aspectRatio: TV_ASPECT, heightProp: 'tvBaseH',
+                listenerProp: 'tvResizeListener', observerProp: 'tvFitObserver',
+                chromeHeight: 52, minVideoHeight: 200,
             });
 
             if (this.videoId) {
@@ -2964,15 +2964,16 @@ document.addEventListener('alpine:init', () => {
             });
         },
 
-        // ── CRT card plumbing ────────────────────────────────────────────
+        // ── TV card plumbing ────────────────────────────────────────────
         sendCrt(msg) {
             const f = this.$refs.crt;
             if (!f || !f.contentWindow) return;
             try { f.contentWindow.postMessage({ type: 'crt', ...msg }, '*'); } catch (e) {}
         },
 
-        // The card draws every state (static, NO SIGNAL, OSD) — the parent has
-        // no overlays any more — so each error set must reach the card.
+        // The card draws every state (static, NO SIGNAL) and owns the
+        // controls strip — the parent has no overlays — so each error set
+        // must reach the card.
         setError(msg) {
             this.error = msg;
             if (msg) this.sendCrt({ action: 'error', message: msg, watchUrl: this.watchUrl || '' });
@@ -3002,10 +3003,11 @@ document.addEventListener('alpine:init', () => {
                     return;
                 case 'embed-error': return this.handleEmbedError(payload.code);
                 case 'channel-up': return this.channelUp();
-                // knobs work inside the card; we only remember the settings
+                // controls work inside the card; we only remember settings
                 case 'volume': this.crtVolume = payload.volume; return;
                 case 'power': this.crtPowerOn = !!payload.playing; return;
-                // the cabinet's bezel is this widget's resize grip
+                case 'wallgarden': return this.wallgardenFeedback(payload.choice); case 'close': return window.WidgetManager?.dismiss(this.$el);
+                // the card's corner grip is this widget's resize grip
                 case 'resize': return this.tvResize(payload);
                 default: return;
             }
@@ -3098,7 +3100,7 @@ document.addEventListener('alpine:init', () => {
             this.wgState = '';
             this.attemptedIds.push(id);
             // The card owns everything YouTube: the static burst, the dial
-            // spin, the iframe swap, the power-on flash and the OSD. channel
+            // spin, the iframe swap and the control strip. channel
             // is this attempt's 0-based index into the tuning history.
             this.sendCrt({ action: 'tune', video: id, title: this.title, channel: this.attemptedIds.length - 1 });
             // Sync watched event back to Wallgarden through same-origin hub proxy
@@ -3128,14 +3130,14 @@ document.addEventListener('alpine:init', () => {
             }
         },
 
-        // Resize from the cabinet's own bezel. The card (crt/player.html) owns
+        // Resize from the TV card's corner grip. The card (crt/player.html) owns
         // the pointer capture and posts {phase:'start'|'move'|'end'|'reset',
         // dx, dy, x, y} in ITS OWN viewport coordinates; the iframe's top-left
         // edge never moves during a resize, so those deltas are stable. Width
         // snaps to grid columns (the layout is the grid); height is never
-        // touched here — tvBaseH follows the width (1.8182:1) through
+        // touched here — tvBaseH follows the width (16:9) through
         // ResizeObserver.
-        // Resize from the cabinet's own bezel (shared TV_ASPECT column-snap handler).
+        // Resize from the TV card's corner grip (shared TV_ASPECT column-snap handler).
         tvResize(resizePayload) {
             applyMediaCardBezelResize(this, resizePayload, TV_ASPECT);
         },

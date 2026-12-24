@@ -63,7 +63,7 @@ def live_chrome(ttl: int) -> str:
     return (
         f'<span x-data="liveWidget({{ttl: {int(ttl)}}})" class="live-chrome flex items-center gap-1.5 shrink-0 self-center text-[0.6rem] text-slate-400">'
         f'<span x-text="ago" title="last updated"></span>'
-        f'<button type="button" @click="toggle()" :class="auto ? \'text-emerald-300\' : \'text-white/40\'" '
+        f'<button type="button" @click="toggle()" :aria-pressed="auto" :class="auto ? \'text-emerald-300\' : \'text-white/40\'" '
         f':title="auto ? \'Auto-refresh on\' : \'Auto-refresh off\'" class="uppercase tracking-wider hover:text-white">auto</button>'
         f'<button type="button" @click="refresh()" title="Refresh now" class="text-white/50 hover:text-white flex" :class="busy ? \'animate-spin\' : \'\'">'
         f'<span class="material-symbols-outlined text-[0.95rem]">refresh</span></button>'
@@ -1276,7 +1276,7 @@ def render_iframe_app(widget_id: str, config: dict) -> str:
     return f"""
     <div id="{widget_id}" class="widget-container col-span-2 relative overflow-hidden rounded-[2rem] shadow-2xl bg-slate-900/60 backdrop-blur-xl border border-white/10 text-white flex flex-col h-[380px] group">
         <!-- Title Bar -->
-        <div class="flex items-center justify-between bg-black/30 p-3 border-b border-white/10 relative z-20">
+        <div class="widget-header flex items-center justify-between bg-black/30 p-3 border-b border-white/10 relative z-20">
             <div class="flex items-center gap-2">
                 <span class="text-xl">{esc(icon)}</span>
                 <h3 class="font-bold text-white tracking-wide truncate max-w-[250px]">{esc(title)}</h3>
@@ -1352,23 +1352,14 @@ def render_youtube_player(widget_id: str, config: dict) -> str:
 
     return f"""
     <div id="{widget_id}" class="widget-container youtube-player col-span-2 relative overflow-hidden text-white flex flex-col group" :style="{{ height: tvHeight + 'px' }}" x-data="youtubePlayerWidget({json_escape(video_id)}, {json_escape(title)}, {json_escape(candidates)}, {json_escape(query)})">
-        <!-- The whole widget IS the CRT card (app/static/crt/player.html, the
-             walkman split): the card draws the cabinet, the tube, the static,
-             the NO SIGNAL screen and the channel OSD; this frame contributes
-             only the aspect-locked box, the hover close chip and the hover
-             title chip. No rounded/backdrop/border — the 3D cabinet is the
-             surface. -->
-        <iframe x-ref="crt" :src="'/static/crt/player.html?v=2'" class="w-full h-full border-none block" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen title="YouTube on a CRT"></iframe>
-
-        <div class="absolute top-2 left-2 z-20 max-w-[55%] truncate bg-black/60 text-emerald-300 font-mono text-[11px] px-2 py-0.5 rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none" x-text="title"></div>
-        <div class="absolute top-2 right-9 z-20 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-            <button title="Like in Wallgarden" @click="wallgardenFeedback('like')" class="bg-black/60 hover:bg-emerald-600/80 text-white/80 hover:text-white rounded px-1.5 py-0.5 text-[11px]" :class="wgState === 'like' ? 'bg-emerald-600/90 text-white' : ''">👍</button>
-            <button title="Dislike in Wallgarden" @click="wallgardenFeedback('dislike')" class="bg-black/60 hover:bg-rose-600/80 text-white/80 hover:text-white rounded px-1.5 py-0.5 text-[11px]" :class="wgState === 'dislike' ? 'bg-rose-600/90 text-white' : ''">👎</button>
-            <button title="Save to Wallgarden Queue" @click="wallgardenFeedback('queue_add')" class="bg-black/60 hover:bg-indigo-600/80 text-white/80 hover:text-white rounded px-1.5 py-0.5 text-[11px]">+Q</button>
+        <!-- The window chrome and drag bar sit outside the embedded player;
+             the TV card (app/static/crt/player.html) owns the screen and the
+             bottom control strip. No controls overlay the video. -->
+        <div class="widget-header tv-drag-bar" title="Drag to move">
+            <span class="tv-drag-label">TV</span>
+            <span class="material-symbols-outlined tv-drag-icon">drag_indicator</span>
         </div>
-        <button title="Close Widget" @click="window.WidgetManager.dismiss($el.closest('.widget-container'))" class="close-widget-btn absolute top-2 right-2 z-20 text-white/60 hover:text-white opacity-0 group-hover:opacity-100 transition-opacity">
-            <span class="material-symbols-outlined text-[1.1rem]">close</span>
-        </button>
+        <iframe x-ref="crt" :src="'/static/crt/player.html?v=3'" class="w-full flex-1 min-h-0 border-none block" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen title="YouTube video widget"></iframe>
     </div>
     """
 

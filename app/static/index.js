@@ -465,8 +465,8 @@ window.WidgetResizer = {
         // The walkman deck is a 0.300 x 0.150 m object: its height is derived
         // from its width by the widget itself (walkmanBaseH = width / 2).
         // A stored height from the old corner grip would crop the deck on
-        // both sides, so a music widget never takes one. Same for the CRT
-        // cabinet (0.600 x 0.330 m): tvBaseH = width / 1.8182, derived.
+        // both sides, so a music widget never takes one. Same for the 16:9 TV
+        // window: tvBaseH = width / (16/9), derived.
         if (size.height && !el.classList.contains('music-widget-root')
                           && !el.classList.contains('youtube-player')) {
             el.style.height = `${size.height}px`;
@@ -478,7 +478,7 @@ window.WidgetResizer = {
         // The music widget has no frame box: it is resized by the deck's own
         // bottom-right corner grip inside the iframe (the card posts that drag
         // back), so it must not get the widget-frame corner grip. Same for the
-        // CRT cabinet — its own bezel is the grip (tvResize).
+        // TV window — its own card grip is the resize surface (tvResize).
         if (el.classList.contains('music-widget-root')
             || el.classList.contains('youtube-player')) return;
         const handle = document.createElement('div');
@@ -752,9 +752,9 @@ document.addEventListener("DOMContentLoaded", () => {
     window.HN = window.HN || {};
     window.__hnCharts = window.__hnCharts || new Set();
 
-    // Serialize heavy 3D <model-viewer> iframe boots (Walkman + CRT) one at a
-    // time so their WebGL2 shader compiles never stack back-to-back on the
-    // shared same-origin main thread, and pause Rail3D while a 3D card boots.
+    // Serialize heavy 3D <model-viewer> iframe boots (the Walkman) one at a
+    // time so its WebGL2 shader compile never stacks on the shared same-origin
+    // main thread, and pause Rail3D while a 3D card boots.
     window.HN.media3dQueue = (function () {
         const pending = [];
         let active = false;
@@ -934,14 +934,12 @@ document.addEventListener("DOMContentLoaded", () => {
         window.dispatchEvent(new CustomEvent("hn:iconstyle", { detail: { style: valid } }));
     };
 
-    window.HN.chartColors = function () {
+    window.HN.chartColors = function (container) {
+        const host = container && container.closest ? container.closest(".widget-container, .canvas-widget, .glass-card") : null;
+        if (host) return { tick: "#b9b7ae", grid: "rgba(241, 240, 234, 0.12)", ink: "#f1f0ea" };
         const cs = getComputedStyle(document.documentElement);
         const v = (n, d) => (cs.getPropertyValue(n).trim() || d);
-        return {
-            tick: v("--hud-ink-dim", "#8fb2cc"),
-            grid: `rgba(${v("--hud-line-rgb", "120,210,255")}, 0.10)`,
-            ink: v("--hud-ink", "#d7ecfb"),
-        };
+        return { tick: v("--hud-ink-dim", "#8fb2cc"), grid: `rgba(${v("--hud-line-rgb", "120,210,255")}, 0.10)`, ink: v("--hud-ink", "#d7ecfb") };
     };
     window.HN.registerChart = function (chart) {
         if (!chart) return;
@@ -950,7 +948,7 @@ document.addEventListener("DOMContentLoaded", () => {
     };
     window.HN.themeChart = function (chart) {
         try {
-            const c = window.HN.chartColors();
+            const c = window.HN.chartColors(chart.canvas);
             const o = chart.options || (chart.options = {});
             o.color = c.ink;
             const leg = o.plugins && o.plugins.legend && o.plugins.legend.labels;
@@ -1043,7 +1041,7 @@ document.addEventListener("DOMContentLoaded", () => {
             if (!el || el.querySelector('.widget-expand-toggle')) return;
             // The walkman deck has no compressible body: a "full / compact"
             // chip on it would be a stray box that toggles nothing. Same for
-            // the CRT cabinet — one object, no drawer.
+            // the 16:9 TV window — one object, no drawer.
             if (el.classList.contains('music-widget-root')
                 || el.classList.contains('youtube-player')) return;
             const btn = document.createElement('button');
@@ -2967,10 +2965,10 @@ document.addEventListener("DOMContentLoaded", () => {
             el.style.removeProperty('height');
         });
 
-        // Same for the CRT cabinet: its height is the :style binding
-        // (tvHeight = width / 1.8182); baking the resolved pixels in would let
+        // Same for the TV window: its height is the :style binding
+        // (tvHeight = width * 9 / 16); baking the resolved pixels in would let
         // a stale height survive a column-width change on rehydrate. The
-        // widget's init/adopt() re-derives it from the width.
+        // widget's init() re-derives it from the width.
         temp.querySelectorAll('[x-data*="youtubePlayerWidget"]').forEach(el => {
             el.style.removeProperty('height');
         });
@@ -4138,7 +4136,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 
                 // Theme-aware defaults: ticks/grid read the active palette so
                 // charts stay legible on light themes (egg/pastel) too.
-                const cc = window.HN.chartColors();
+                const cc = window.HN.chartColors(canvasContainer);
                 Chart.defaults.color = cc.ink;
                 Chart.defaults.borderColor = cc.grid;
 
@@ -4367,74 +4365,9 @@ document.addEventListener("DOMContentLoaded", () => {
             }
             
             // 3. Self-heal youtube player widgets that lost Alpine attributes,
-            //    predate the CRT card cutover, or lost their CRT iframe.
+            //    predate the TV card cutover, or lost their player iframe.
             if (resolvedType === 'youtube' || resolvedType === 'youtube_player' || resolvedType === 'video') {
-                const hasXData = widget.getAttribute('x-data') && widget.getAttribute('x-data').includes('youtubePlayerWidget');
-                const isOldFormat = hasXData && widget.getAttribute('x-data').includes("youtubePlayerWidget('");
-                const hasCrtIframe = !!widget.querySelector('iframe[x-ref="crt"]');
-                
-                if (!hasXData || isOldFormat || !hasCrtIframe || widget.children.length === 0) {
-                    let videoId = '';
-                    let title = 'YouTube Player';
-                    
-                    const xdata = widget.getAttribute('x-data') || '';
-                    const xdataMatch = xdata.match(/youtubePlayerWidget\s*\(\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')(?:\s*,\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))?/);
-                    if (xdataMatch) {
-                        const unquote = (raw) => {
-                            if (!raw) return '';
-                            if (raw.startsWith('"')) {
-                                try { return JSON.parse(raw); } catch (e) {}
-                            }
-                            return raw.slice(1, -1).replace(/\\'/g, "'").replace(/\\"/g, '"');
-                        };
-                        videoId = unquote(xdataMatch[1]) || '';
-                        title = unquote(xdataMatch[2]) || title;
-                    }
-                    
-                    if (!videoId) {
-                        const iframe = widget.querySelector('iframe');
-                        if (iframe && iframe.src) {
-                            const match = iframe.src.match(/\/embed\/([a-zA-Z0-9_-]{11})/);
-                            if (match) {
-                                videoId = match[1];
-                            }
-                        }
-                    }
-                    
-                    const titleHeader = widget.querySelector('h3');
-                    if (titleHeader && titleHeader.textContent && (!title || title === 'YouTube Player')) {
-                        title = titleHeader.textContent.trim();
-                    }
-                    
-                    const newWidget = document.createElement('div');
-                    newWidget.id = widget.id;
-                    newWidget.className = 'widget-container youtube-player col-span-2 relative overflow-hidden text-white flex flex-col group';
-                    for (const attr of ['data-sig', 'data-widget-type', 'data-widget-title']) {
-                        if (widget.hasAttribute(attr)) {
-                            newWidget.setAttribute(attr, widget.getAttribute(attr));
-                        }
-                    }
-                    newWidget.setAttribute('x-data', `youtubePlayerWidget(${JSON.stringify(videoId)}, ${JSON.stringify(title)})`);
-                    // Object form via setAttribute, same as the music twin:
-                    // the derived cabinet height is an Alpine binding and
-                    // must survive the rebuild without wiping grid-column.
-                    newWidget.setAttribute(':style', "{ height: tvHeight + 'px' }");
-                    // Mirror of factory.render_youtube_player (2026-11-06 CRT
-                    // cutover): the card owns the player and draws every
-                    // state, so the rebuild is the aspect-locked box + the
-                    // hover chips only. candidates/searchQuery keep their
-                    // empty defaults — the widget re-searches via title.
-                    newWidget.innerHTML = `
-                        <iframe x-ref="crt" :src="'/static/crt/player.html?v=2'" class="w-full h-full border-none block" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen title="YouTube on a CRT"></iframe>
-
-                        <div class="absolute top-2 left-2 z-20 max-w-[60%] truncate bg-black/60 text-emerald-300 font-mono text-[11px] px-2 py-0.5 rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none" x-text="title"></div>
-                        <button title="Close Widget" @click="window.WidgetManager.dismiss($el.closest('.widget-container'))" class="close-widget-btn absolute top-2 right-2 z-20 text-white/60 hover:text-white opacity-0 group-hover:opacity-100 transition-opacity">
-                            <span class="material-symbols-outlined text-[1.1rem]">close</span>
-                        </button>
-                    `;
-                    widget.parentNode.replaceChild(newWidget, widget);
-                    widget = newWidget;
-                }
+                widget = window.YouTubeCardUpgrade.upgradeYoutubeWidget(widget);
             }
             
             // 4. Self-heal checklist widgets that lost Alpine attributes or are empty
@@ -4500,9 +4433,9 @@ document.addEventListener("DOMContentLoaded", () => {
             }
             
             // 3. Ensure close button exists and attach vanilla fallback click listener.
-            // The music player carries its own close key on the 3D deck, and it
-            // must stay boxless: never bolt a floating × onto it.
-            const boxless = widget.classList.contains('music-widget-root');
+            // The Walkman deck and TV card carry their own close controls
+            // (deck key / control strip); never bolt another × over them.
+            const boxless = widget.classList.contains('music-widget-root') || widget.classList.contains('youtube-player');
             let closeBtn = widget.querySelector('.close-widget-btn') || widget.querySelector('button[title="Close Widget"]');
             if (!closeBtn && !boxless) {
                 widget.classList.add('group');
@@ -4651,10 +4584,10 @@ document.addEventListener("DOMContentLoaded", () => {
             // the CSS auto height (min 180 / max 540), a 4:1 box around a 2:1
             // device. It is never a legacy tiler coordinate — canvas saves
             // strip it before persisting.
-            // The music widget and the CRT cabinet drive their height from an
+            // The music widget and the TV window drive their height from an
             // Alpine :style binding (tvHeight / walkmanHeight); stripping the
             // inline value here would drop them to the CSS auto height until
-            // the next adopt().
+            // the next init().
             const savedSize = item.id && window.WidgetResizer ? window.WidgetResizer.getSizes()[item.id] : null;
             if (!savedSize?.height
                 && !item.classList.contains('music-widget-root')

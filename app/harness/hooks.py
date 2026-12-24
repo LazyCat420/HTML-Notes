@@ -346,7 +346,7 @@ def _widget_fallback_summary(w: CommittedWidget) -> str:
         label = cfg.get("queueLabel") or cfg.get("genre") or "your music"
         return f"Started playing {label} in the Walkman player."
     if w.widget_type == "youtube_player":
-        return f"Loaded \"{w.title or 'the requested video'}\" on the CRT player."
+        return f"Loaded \"{w.title or 'the requested video'}\" on the TV player."
     if w.widget_type == "checklist":
         return f"Added your checklist \"{w.title}\" ({len(cfg.get('items') or [])} items) to the canvas."
     if w.widget_type == "action_confirm":

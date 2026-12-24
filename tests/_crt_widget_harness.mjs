@@ -6,9 +6,12 @@
 
 import { loadFactory } from "./_music_widget_harness.mjs";
 
-export function crtElement(width, height = Math.round(width / (0.6 / 0.33))) {
+export const TV_FRAME_BORDER = 10;
+
+export function crtElement(width, height = Math.round(Math.max(200, (width - 2 * TV_FRAME_BORDER) / (16 / 9)) + 18 + 34 + 2 * TV_FRAME_BORDER)) {
   const classes = new Set(["widget-container", "youtube-player"]);
   const grid = { id: "dashboard-grid" };
+  const clientWidth = Math.max(0, width - 2 * TV_FRAME_BORDER);
   // A real CSSStyleDeclaration treats style.gridColumn and
   // removeProperty('grid-column') as the same property; a plain object does
   // not, so normalise both spellings.
@@ -24,7 +27,8 @@ export function crtElement(width, height = Math.round(width / (0.6 / 0.33))) {
       contains: c => classes.has(c),
       toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)),
     },
-    clientWidth: width,
+    clientWidth,
+    offsetWidth: width,
     getBoundingClientRect: () => ({ width, height }),
     closest: sel => (sel === ".dashboard-grid" ? grid : null),
     querySelector: () => null,

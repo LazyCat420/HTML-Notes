@@ -16,7 +16,7 @@ const indexJs = readFileSync(join(staticDir, "index.js"), "utf8");
 const indexHtml = readFileSync(join(staticDir, "index.html"), "utf8");
 const railJs = readFileSync(join(staticDir, "js", "rail-3d-icons.js"), "utf8");
 
-test("Walkman and CRT share /static/vendor/ model-viewer.min.js + studio.hdr with no duplicates", () => {
+test("Walkman uses the shared vendor model-viewer.min.js + studio.hdr with no duplicates", () => {
   assert.ok(existsSync(join(staticDir, "vendor", "model-viewer.min.js")));
   assert.ok(existsSync(join(staticDir, "vendor", "studio.hdr")));
   assert.ok(!existsSync(join(staticDir, "walkman", "model-viewer.min.js")), "duplicate walkman model-viewer must be removed");
@@ -24,25 +24,32 @@ test("Walkman and CRT share /static/vendor/ model-viewer.min.js + studio.hdr wit
   assert.ok(!existsSync(join(staticDir, "crt", "model-viewer.min.js")), "duplicate crt model-viewer must be removed");
   assert.ok(!existsSync(join(staticDir, "crt", "models", "studio.hdr")), "duplicate crt studio.hdr must be removed");
 
-  for (const [name, html] of [["walkman", walkmanHtml], ["crt", crtHtml]]) {
-    assert.ok(html.includes("/static/vendor/model-viewer.min.js"), `${name} must load shared vendor model-viewer.min.js`);
-    assert.ok(html.includes('environment-image="/static/vendor/studio.hdr"'), `${name} must use shared vendor studio.hdr`);
-    assert.ok(html.includes('shadow-intensity="0"'), `${name} must disable edge-on shadow pass`);
-    assert.ok(!html.includes('shadow-intensity="1"'), `${name} must not keep shadow-intensity=1`);
-    assert.ok(html.includes("data-src="), `${name} must defer model-viewer src via data-src`);
-    assert.ok(html.includes("media3dQueue"), `${name} must coordinate boot through parent media3dQueue`);
-  }
+  assert.ok(walkmanHtml.includes("/static/vendor/model-viewer.min.js"), "walkman must load shared vendor model-viewer.min.js");
+  assert.ok(walkmanHtml.includes('environment-image="/static/vendor/studio.hdr"'), "walkman must use shared vendor studio.hdr");
+  assert.ok(walkmanHtml.includes('shadow-intensity="0"'), "walkman must disable edge-on shadow pass");
+  assert.ok(!walkmanHtml.includes('shadow-intensity="1"'), "walkman must not keep shadow-intensity=1");
+  assert.ok(walkmanHtml.includes("data-src="), "walkman must defer model-viewer src via data-src");
+  assert.ok(walkmanHtml.includes("media3dQueue"), "walkman must coordinate boot through parent media3dQueue");
 });
 
-test("Both cards ship lightweight transparent WebP posters on disk", () => {
-  for (const rel of ["walkman/poster.webp", "crt/poster.webp"]) {
-    const p = join(staticDir, rel);
-    assert.ok(existsSync(p), `missing poster ${rel}`);
-    const sz = statSync(p).size;
-    assert.ok(sz > 4096 && sz < 100 * 1024, `poster ${rel} size ${sz}B out of expected range`);
-  }
+test("2D TV card boots without model-viewer, poster or 3D queue", () => {
+  assert.ok(!crtHtml.includes("<model-viewer") && !crtHtml.includes("/static/vendor/model-viewer"),
+    "2D TV card must not load model-viewer");
+  assert.ok(!crtHtml.includes("poster.webp"), "2D TV card must not depend on the 3D poster");
+  assert.ok(!crtHtml.includes("media3dQueue"), "2D TV card must not queue behind the 3D cards");
+  assert.ok(crtHtml.includes("emit({ action: 'ready' })"), "2D TV card keeps the ready handshake");
+  assert.ok(crtHtml.includes("id=\"controls\""), "2D TV card keeps its own control row");
+  assert.ok(crtHtml.includes("id=\"resize-grip\""), "2D TV card keeps its corner resize grip");
+  assert.ok(crtHtml.includes("id=\"nosig-link\""), "2D TV card keeps the watch-on-YouTube fallback link");
+});
+
+test("Walkman ships a lightweight transparent WebP poster; the retired CRT poster is not referenced", () => {
+  const p = join(staticDir, "walkman/poster.webp");
+  assert.ok(existsSync(p), "missing poster walkman/poster.webp");
+  const sz = statSync(p).size;
+  assert.ok(sz > 4096 && sz < 100 * 1024, `poster walkman/poster.webp size ${sz}B out of expected range`);
   assert.ok(walkmanHtml.includes('src="/static/walkman/poster.webp"'));
-  assert.ok(crtHtml.includes('src="/static/crt/poster.webp"'));
+  assert.ok(!crtHtml.includes('src="/static/crt/poster.webp"'));
 });
 
 test("Walkman eliminates 60fps syncScreen thrashing, 4x backing store, and per-pixel shadowBlur", () => {
@@ -156,15 +163,14 @@ test("SpeechRecognition wake-word guards isSecureContext and backs off instead o
 test("Round 1 cross-review fixes: lamps z-index, eager boot guard, CRT import fallback, volume push skips library scan", async () => {
   // R1-F3: Walkman lamps must sit above model-viewer (z-index:1)
   assert.match(walkmanHtml, /\.lamp\{[^}]*z-index:\s*2/, "Walkman .lamp overlays must paint above model-viewer");
-  // R1-F4 & R2-F1: Both cards set loading=eager inside boot slot, guard disconnect/pagehide, and re-enqueue on slow import
-  for (const [name, html] of [["walkman", walkmanHtml], ["crt", crtHtml]]) {
+  // The Walkman sets loading=eager inside its boot slot, guards disconnect/pagehide, and re-enqueues on slow import
+  for (const [name, html] of [["walkman", walkmanHtml]]) {
     assert.ok(html.includes("mv.setAttribute('loading', 'eager')"), `${name} must force eager load while owning boot slot`);
     assert.ok(html.includes("if (abandoned || !mv.isConnected) return;"), `${name} must ignore late import resolution after pagehide/disconnect`);
     assert.ok(html.includes("slotExpired && q"), `${name} must re-enqueue on late import after slot expiry instead of stranding on poster`);
   }
-  // R1-F5 & R2-F2: CRT import failure triggers fallback + ready handshake without covering visible standalone video
-  assert.ok(crtHtml.includes("handleModelFailure('model-viewer import failed'"), "CRT must route import failures through fallback + emitReadyOnce");
-  assert.ok(crtHtml.includes("if (!ytShowing) startNoise();"), "CRT failure handler must not cover an already visible video with snow");
+  // The 2D TV card has no model import path; errors still show NO SIGNAL and stop snow.
+  assert.ok(crtHtml.includes("stopNoise();\n  $('nosig')"), "TV error state must stop snow before showing NO SIGNAL");
   // R1-F7: Walkman load() restarts standalone tick
   assert.match(walkmanHtml, /function load\(i\)\{[\s\S]*?ensureTick\(\);/, "Walkman load() must call ensureTick()");
 
