@@ -57,7 +57,7 @@ export const CONFIG = {
     brandInk: '#111111', brandSub: '#666660',
     bodyRough: 0.82, bodyMetal: 0.08, faceRough: 0.84, faceMetal: 0.02,
     brandTitle: 'MONO SERIES', model: 'M-01 / CHAMFER',
-    lcdHeader: 'MONO / 01 · SIDE A', lcdLayout: { x: 0, y: 0.42, w: 2.42, h: 0.66 },
+    lcdHeader: 'MONO / 01', lcdLayout: { x: 0, y: 0.42, w: 2.42, h: 0.66 },
     light: { hemiSky: '#f6f6f3', hemiGround: '#252525', hemiInt: 1.1, key: '#ffffff', keyInt: 2.0, rim: '#c8c8c4', rimInt: 0.7 },
   },
   'paper-negative': {
@@ -69,20 +69,20 @@ export const CONFIG = {
     brandInk: '#f1f0ea', brandSub: '#b7b6ae',
     bodyRough: 0.68, bodyMetal: 0.02, faceRough: 0.78, faceMetal: 0.04,
     brandTitle: 'MONO SERIES', model: 'M-02 / NEGATIVE',
-    lcdHeader: 'MONO / 02 · SIDE A', lcdLayout: { x: 0, y: 0.42, w: 2.3, h: 0.68 },
+    lcdHeader: 'MONO / 02', lcdLayout: { x: 0, y: 0.42, w: 2.3, h: 0.68 },
     light: { hemiSky: '#ffffff', hemiGround: '#4a4a4a', hemiInt: 1.15, key: '#ffffff', keyInt: 1.75, rim: '#dcdcd8', rimInt: 0.6 },
   },
   'graphite-slab': {
     body: '#1b1b1b', bodyBevel: 0.012, bodyBevelSeg: 1, bodyDepth: 0.17,
     face: '#c9c8c1', bodyShape: 'chamfer', bodyCuts: { tl: 0.06, tr: 0.06, br: 0.06, bl: 0.06 },
     faceShape: 'chamfer', faceCuts: { tl: 0.03, tr: 0.03, br: 0.03, bl: 0.03 },
-    trim: '#101010', frame: '#0a0a0a', dark: '#050505', key: '#0f0f0f', keyInk: '#f2f1ec',
+    trim: '#c9c8c1', frame: '#0a0a0a', dark: '#050505', key: '#0f0f0f', keyInk: '#f2f1ec',
     auxMat: '#2f2f2f', accent: '#0f0f0f', edge: '#ffffff', edgeOpacity: 0.14,
     lcdBg: '#0a0a0a', lcdFg: '#f2f1ec', lcdAccent: '#f2f1ec', lcdDim: '#8a8a85',
     brandInk: '#101010', brandSub: '#5b5b57',
     bodyRough: 0.78, bodyMetal: 0.12, faceRough: 0.8, faceMetal: 0.08,
     brandTitle: 'MONO SERIES', model: 'M-03 / SLAB',
-    lcdHeader: 'MONO / 03 · SIDE A', lcdLayout: { x: -0.55, y: 0.42, w: 2.45, h: 0.64 },
+    lcdHeader: 'MONO / 03', lcdLayout: { x: -0.55, y: 0.42, w: 2.45, h: 0.64 },
     light: { hemiSky: '#f4f4f1', hemiGround: '#2b2b2b', hemiInt: 1.08, key: '#ffffff', keyInt: 1.95, rim: '#cfcfca', rimInt: 0.65 },
   },
 };
@@ -97,11 +97,11 @@ export const L = {
   bodyW: 4.2, bodyH: 2.1,
   faceW: 3.86, faceH: 1.82,
   lcd: { x: 1.28, y: 0.50, w: 1.10, h: 0.52 },
-  keysY: -0.58, keyW: 0.34, keyH: 0.20, keyXs: [-1.56, -1.12, -0.68, -0.24, 0.20],
+  keysY: -0.58, keyW: 0.34, keyH: 0.20, keyXs: [-1.56, -1.12, -0.68, -0.24],
   auxY: -0.82, auxW: 0.085, auxH: 0.09, auxXs: [0.80, 0.96, 1.12, 1.28, 1.44, 1.60],
   vol: { x0: 0.80, x1: 1.62, y: -0.57 },
   brand: { x: -1.27, y: -0.82 },
-  keyKinds: ['prev', 'play', 'stop', 'next', 'eject'],
+  keyKinds: ['prev', 'play', 'stop', 'next'],
 };
 
 /* ---------- deterministic helpers ---------- */
@@ -185,9 +185,6 @@ function drawGlyph(ctx, kind, ink) {
     ctx.fillRect(70, 21, 12, 38);
   } else if (kind === 'stop') {
     ctx.fillRect(45, 21, 38, 38);
-  } else if (kind === 'eject') {
-    ctx.moveTo(64, 20); ctx.lineTo(86, 48); ctx.lineTo(42, 48); ctx.closePath(); ctx.fill();
-    ctx.fillRect(42, 54, 44, 7);
   }
 }
 
@@ -233,7 +230,7 @@ export function drawLcd(lcd, cfg, state) {
   ctx.font = `600 ${Math.round(H * 0.082)}px ui-monospace, "DejaVu Sans Mono", "Liberation Mono", monospace`;
   ctx.fillStyle = cfg.lcdDim;
   ctx.textAlign = 'left';
-  ctx.fillText(cfg.lcdHeader || 'MONO SERIES · SIDE A', pad * 2, H * 0.18);
+  ctx.fillText(cfg.lcdHeader || 'MONO SERIES', pad * 2, H * 0.18);
   ctx.textAlign = 'right';
   ctx.fillStyle = cfg.lcdAccent;
   ctx.fillText(state.playing ? 'PLAY' : 'PAUSE', W - pad * 2, H * 0.18);
@@ -287,7 +284,7 @@ export function makeVolLabelTexture(cfg) {
   c.width = 128; c.height = 64;
   const x = c.getContext('2d');
   x.clearRect(0, 0, 128, 64);
-  x.fillStyle = cfg.lcdDim;
+  x.fillStyle = cfg.brandSub;
   x.font = '700 28px ui-monospace, "DejaVu Sans Mono", "Liberation Mono", monospace';
   x.textBaseline = 'middle';
   x.textAlign = 'center';

@@ -14,6 +14,8 @@ function makeMaterials(cfg) {
     trimMat: std(cfg.trim, 0.55, 0.3), frameMat: std(cfg.frame, 0.6, 0.2),
     darkMat: std(cfg.dark, 0.75, 0.12), keyMat: std(cfg.key, 0.72, 0.06),
     auxMat: std(cfg.auxMat, 0.68, 0.1),
+    controlInkMat: std(cfg.keyInk, 0.72, 0.04),
+    edgeMat: std(cfg.edge, 0.45, 0.4),
     accentMat: new THREE.MeshBasicMaterial({ color: cfg.accent, toneMapped: false }),
   };
 }
@@ -171,7 +173,7 @@ function addAuxKeys(deck, refs, cfg, mats, faceFront) {
     cap.position.z = 0.02;
     cap.userData = { action: 'aux', index: i };
     g.add(cap);
-    const line = new THREE.Mesh(auxLineGeo, i === 2 ? std(cfg.dark, 0.7, 0.1) : mats.accentMat);
+    const line = new THREE.Mesh(auxLineGeo, mats.controlInkMat);
     line.position.z = 0.029;
     cap.add(line);
     deck.add(g);
@@ -188,14 +190,14 @@ function addVolumeSlider(deck, refs, cfg, mats, faceFront, state) {
   track.position.set(trackMid, vol.y, faceFront + 0.02);
   track.userData = { action: 'volume' };
   deck.add(track);
-  const groove = new THREE.Mesh(new THREE.BoxGeometry(trackW - 0.12, 0.009, 0.006), mats.accentMat);
+  const groove = new THREE.Mesh(new THREE.BoxGeometry(trackW - 0.12, 0.009, 0.006), mats.edgeMat);
   groove.position.set(trackMid, vol.y, faceFront + 0.034);
   deck.add(groove);
   const knob = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.125, 0.07), mats.keyMat);
   knob.position.set(vol.x0 + state.volume * (vol.x1 - vol.x0), vol.y, faceFront + 0.052);
   knob.userData = { action: 'volume' };
   deck.add(knob);
-  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.009, 0.082, 0.004), mats.darkMat);
+  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.009, 0.082, 0.004), mats.controlInkMat);
   grip.position.z = 0.037;
   knob.add(grip);
   refs.knob = knob;

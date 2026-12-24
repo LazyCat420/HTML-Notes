@@ -7,7 +7,7 @@ import { buildDeck } from './pnw-theme-deck.js';
 
 export { THEMES };
 
-function makeFallback(canvas, theme) {
+export function makeFallback(canvas, theme) {
   if (canvas && canvas.parentElement) {
     canvas.style.display = 'none';
     const host = canvas.parentElement;
@@ -17,10 +17,10 @@ function makeFallback(canvas, theme) {
       el.className = 'webgl-fallback';
       host.appendChild(el);
     }
-    el.textContent = theme.name + ' — 3D preview unavailable: WebGL is not available in this browser.';
+    el.textContent = theme.name + ' — 3D preview unavailable: WebGL could not start.';
   }
   return {
-    key: theme.key, theme, failed: true, state: null,
+    key: theme.key, theme, canvas, failed: true, state: null,
     render() {}, setPlaying() {}, dispose() {
       if (!canvas || !canvas.parentElement) return;
       const el = canvas.parentElement.querySelector('.webgl-fallback');
@@ -67,6 +67,44 @@ function schedule(ctl) {
   if (!ctl.rafId) ctl.rafId = requestAnimationFrame(ts => tick(ctl, ts));
 }
 
+function clearClock(ctl) {
+  if (ctl.clockTimer) { clearTimeout(ctl.clockTimer); ctl.clockTimer = 0; }
+}
+
+function advanceClock(ctl) {
+  const now = performance.now();
+  if (!ctl.lastClock) ctl.lastClock = now;
+  const dt = Math.min(1, (now - ctl.lastClock) / 1000);
+  ctl.lastClock = now;
+  if (!ctl.state.playing || ctl.reducedMotion) return false;
+  ctl.state.elapsed += dt;
+  const tr = TRACKS[ctl.state.track];
+  if (ctl.state.elapsed >= tr.dur) {
+    ctl.state.track = (ctl.state.track + 1) % TRACKS.length;
+    ctl.state.elapsed = 0;
+    ctl.lastSecond = -1;
+  }
+  const sec = Math.floor(ctl.state.elapsed);
+  if (sec !== ctl.lastSecond) {
+    ctl.lastSecond = sec;
+    refreshLcd(ctl);
+    return true;
+  }
+  return false;
+}
+
+function scheduleClock(ctl) {
+  clearClock(ctl);
+  if (ctl.reducedMotion || !ctl.visible || !ctl.pageVisible || !ctl.state.playing) return;
+  ctl.lastClock = performance.now();
+  const delay = Math.max(60, 1000 - (ctl.state.elapsed % 1) * 1000);
+  ctl.clockTimer = setTimeout(() => {
+    ctl.clockTimer = 0;
+    if (advanceClock(ctl)) render(ctl);
+    scheduleClock(ctl);
+  }, delay);
+}
+
 function render(ctl) {
   ctl.renderer.render(ctl.scene, ctl.camera);
 }
@@ -100,11 +138,8 @@ function perfAction(ctl, action, index) {
     ctl.state.track = (ctl.state.track + 1) % TRACKS.length;
     ctl.state.elapsed = 0; ctl.lastSecond = 0;
     refreshLcd(ctl);
-  } else if (index === 4) {
-    ctl.state.playing = false;
-    refreshLcd(ctl);
-    ctl.refs.refreshPlayGlyph();
   }
+  scheduleClock(ctl);
 }
 
 function updatePointer(ctl, e) {
@@ -159,8 +194,7 @@ function pressMoving(ctl) {
 
 function loopNeeded(ctl) {
   if (ctl.reducedMotion || !ctl.visible || !ctl.pageVisible) return false;
-  if (ctl.state.playing) return true;
-  return ctl.interactive && (tiltMoving(ctl) || pressMoving(ctl));
+  return ctl.interactive && (tiltMoving(ctl) || pressMoving(ctl) || ctl.dragging);
 }
 
 function tick(ctl, ts) {
@@ -186,17 +220,7 @@ function tick(ctl, ts) {
       applyPress(item);
     }
   }
-  if (ctl.state.playing && !ctl.reducedMotion) {
-    ctl.state.elapsed += dt;
-    const tr = TRACKS[ctl.state.track];
-    if (ctl.state.elapsed >= tr.dur) {
-      ctl.state.track = (ctl.state.track + 1) % TRACKS.length;
-      ctl.state.elapsed = 0;
-      ctl.lastSecond = -1;
-    }
-    const sec = Math.floor(ctl.state.elapsed);
-    if (sec !== ctl.lastSecond) { ctl.lastSecond = sec; refreshLcd(ctl); }
-  }
+  advanceClock(ctl);
   render(ctl);
   if (loopNeeded(ctl)) schedule(ctl); else ctl.lastTs = 0;
 }
@@ -292,17 +316,18 @@ function bindLifecycle(ctl) {
   if (typeof IntersectionObserver !== 'undefined') {
     ctl.io = new IntersectionObserver(entries => {
       for (let i = 0; i < entries.length; i++) ctl.visible = entries[i].isIntersecting;
-      if (ctl.visible) schedule(ctl);
+      if (ctl.visible) { schedule(ctl); scheduleClock(ctl); } else clearClock(ctl);
     }, { rootMargin: '60px', threshold: 0.01 });
     ctl.io.observe(ctl.canvas);
   }
   document.addEventListener('visibilitychange', () => {
     ctl.pageVisible = !document.hidden;
-    if (ctl.pageVisible) schedule(ctl);
+    if (ctl.pageVisible) { schedule(ctl); scheduleClock(ctl); } else clearClock(ctl);
   }, { signal: sig });
 }
 
 function disposeCtl(ctl) {
+  clearClock(ctl);
   if (ctl.rafId) cancelAnimationFrame(ctl.rafId);
   ctl.rafId = 0;
   ctl.ac.abort();
@@ -334,7 +359,8 @@ function makePlayerApi(ctl) {
       ctl.state.playing = !!next;
       refreshLcd(ctl);
       ctl.refs.refreshPlayGlyph();
-      if (ctl.reducedMotion) render(ctl); else schedule(ctl);
+      if (ctl.reducedMotion) render(ctl);
+      else { schedule(ctl); scheduleClock(ctl); }
     },
     renderer: ctl.renderer, canvas: ctl.canvas,
     dispose() { disposeCtl(ctl); },
@@ -353,24 +379,27 @@ export function createWalkman(canvas, themeKey, options = {}) {
     renderer = new THREE.WebGLRenderer({
       canvas, antialias: true, alpha: true, powerPreference: 'high-performance',
     });
+    const ctl = {
+      canvas, renderer, theme, cfg, interactive, reducedMotion,
+      ...setupView(renderer, theme.key, cfg),
+      visible: true, pageVisible: !document.hidden, rafId: 0, lastTs: 0,
+      clockTimer: 0, lastClock: 0, dragging: false, curRx: BASE_RX, curRy: BASE_RY,
+      tgtRx: BASE_RX, tgtRy: BASE_RY, lastSecond: Math.floor(TRACKS[0].start),
+      rect: canvas.getBoundingClientRect(), ac: new AbortController(), ro: null, io: null,
+    };
+    ctl.lastSecond = Math.floor(ctl.state.elapsed);
+    bindPointer(ctl);
+    bindLifecycle(ctl);
+    resizeView(ctl);
+    render(ctl);
+    if (!reducedMotion) { schedule(ctl); scheduleClock(ctl); }
+    return makePlayerApi(ctl);
   } catch (err) {
+    if (renderer) {
+      try { renderer.dispose(); } catch (disposeErr) { /* ignore */ }
+    }
     return makeFallback(canvas, theme);
   }
-  const ctl = {
-    canvas, renderer, theme, cfg, interactive, reducedMotion,
-    ...setupView(renderer, theme.key, cfg),
-    visible: true, pageVisible: !document.hidden, rafId: 0, lastTs: 0,
-    dragging: false, curRx: BASE_RX, curRy: BASE_RY,
-    tgtRx: BASE_RX, tgtRy: BASE_RY, lastSecond: Math.floor(TRACKS[0].start),
-    rect: canvas.getBoundingClientRect(), ac: new AbortController(), ro: null, io: null,
-  };
-  ctl.lastSecond = Math.floor(ctl.state.elapsed);
-  bindPointer(ctl);
-  bindLifecycle(ctl);
-  resizeView(ctl);
-  render(ctl);
-  if (!reducedMotion) schedule(ctl);
-  return makePlayerApi(ctl);
 }
 
 export default { THEMES, createWalkman };
