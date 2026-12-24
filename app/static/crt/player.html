@@ -98,7 +98,8 @@
   }
   #static.on { display: block; }
   /* A real bottom row below #screen, never an overlay over YouTube's own
-     controls. Its 34px height is mirrored by TV_CHROME_H in widgets.js. */
+     controls. Its 34px height is mirrored by chromeHeight in widgets.js and
+     TV_CHROME_H in scripts/tv_geometry.py. */
   #controls {
     position: relative;
     flex: 0 0 var(--ctl-h);
@@ -124,6 +125,7 @@
     padding: 0 8px;
     font: inherit;
     letter-spacing: inherit;
+    white-space: nowrap;
     cursor: pointer;
   }
   .ctl-btn:hover { background: #111; color: #f1f0ea; }
@@ -168,6 +170,22 @@
     .ctl-title, .ctl-vol-label { display: none; }
     #controls { gap: 4px; padding: 0 4px; }
     #vol { width: 42px; }
+  }
+  @media (max-width: 340px) {
+    .ctl-ch-label { display: none; }
+    #controls { gap: 3px; padding: 0 3px; }
+    .ctl-btn { padding: 0 3px; }
+    #close-btn { padding: 0 4px; }
+    #vol { width: 28px; }
+  }
+  /* The narrowest grid track is 224px; compact without scrolling the strip. */
+  @media (max-width: 260px) {
+    #controls { gap: 2px; padding: 0 2px; }
+    .ctl-btn { padding: 0 2px; font-size: 9px; }
+    .ctl-vote { padding: 0 2px; }
+    #close-btn { padding: 0 3px; font-size: 14px; }
+    #vol { width: 24px; }
+    #resize-grip { width: 20px; height: 22px; }
   }
 
   /* Opened directly (not embedded): dark page, one card at 16:9 plus the
@@ -215,7 +233,7 @@
     <canvas id="static" width="160" height="90"></canvas>
   </div>
   <div id="controls">
-    <button id="ch-btn" class="ctl-btn" title="Next channel">CH <span id="ch-num">01</span></button>
+    <button id="ch-btn" class="ctl-btn" title="Next channel"><span class="ctl-ch-label">CH </span><span id="ch-num">01</span></button>
     <span id="title-label" class="ctl-title">TV</span>
     <button class="ctl-btn ctl-vote" data-feedback="like" title="Like in Wallgarden" aria-pressed="false">LIKE</button>
     <button class="ctl-btn ctl-vote" data-feedback="dislike" title="Dislike in Wallgarden" aria-pressed="false">DISLIKE</button>
@@ -423,6 +441,7 @@ function tune({ video, title, channel }) {
 
 function noSignal(message, watchUrl) {
   ++tuneSeq;
+  clearVotes();
   clearTimeout(swapTimer); clearTimeout(revealTimer);
   if (player && typeof player.destroy === 'function') {
     try { player.destroy(); } catch (err) {}

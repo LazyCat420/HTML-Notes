@@ -934,14 +934,12 @@ document.addEventListener("DOMContentLoaded", () => {
         window.dispatchEvent(new CustomEvent("hn:iconstyle", { detail: { style: valid } }));
     };
 
-    window.HN.chartColors = function () {
+    window.HN.chartColors = function (container) {
+        const host = container && container.closest ? container.closest(".widget-container, .canvas-widget, .glass-card") : null;
+        if (host) return { tick: "#b9b7ae", grid: "rgba(241, 240, 234, 0.12)", ink: "#f1f0ea" };
         const cs = getComputedStyle(document.documentElement);
         const v = (n, d) => (cs.getPropertyValue(n).trim() || d);
-        return {
-            tick: v("--hud-ink-dim", "#8fb2cc"),
-            grid: `rgba(${v("--hud-line-rgb", "120,210,255")}, 0.10)`,
-            ink: v("--hud-ink", "#d7ecfb"),
-        };
+        return { tick: v("--hud-ink-dim", "#8fb2cc"), grid: `rgba(${v("--hud-line-rgb", "120,210,255")}, 0.10)`, ink: v("--hud-ink", "#d7ecfb") };
     };
     window.HN.registerChart = function (chart) {
         if (!chart) return;
@@ -950,7 +948,7 @@ document.addEventListener("DOMContentLoaded", () => {
     };
     window.HN.themeChart = function (chart) {
         try {
-            const c = window.HN.chartColors();
+            const c = window.HN.chartColors(chart.canvas);
             const o = chart.options || (chart.options = {});
             o.color = c.ink;
             const leg = o.plugins && o.plugins.legend && o.plugins.legend.labels;
@@ -4138,7 +4136,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 
                 // Theme-aware defaults: ticks/grid read the active palette so
                 // charts stay legible on light themes (egg/pastel) too.
-                const cc = window.HN.chartColors();
+                const cc = window.HN.chartColors(canvasContainer);
                 Chart.defaults.color = cc.ink;
                 Chart.defaults.borderColor = cc.grid;
 
@@ -4435,9 +4433,9 @@ document.addEventListener("DOMContentLoaded", () => {
             }
             
             // 3. Ensure close button exists and attach vanilla fallback click listener.
-            // The music player carries its own close key on the 3D deck, and it
-            // must stay boxless: never bolt a floating × onto it.
-            const boxless = widget.classList.contains('music-widget-root');
+            // The Walkman deck and TV card carry their own close controls
+            // (deck key / control strip); never bolt another × over them.
+            const boxless = widget.classList.contains('music-widget-root') || widget.classList.contains('youtube-player');
             let closeBtn = widget.querySelector('.close-widget-btn') || widget.querySelector('button[title="Close Widget"]');
             if (!closeBtn && !boxless) {
                 widget.classList.add('group');

@@ -17,6 +17,7 @@ const hudThemeCss = readFileSync(join(here, "..", "app", "static", "hud-theme.cs
 
 const ASPECT = 16 / 9;
 const CHROME_H = 34;
+const MOVE_BAR_H = 18;
 const FRAME_Y = TV_FRAME_BORDER * 2;
 
 // The walkman deck paints itself and stays boxless; the TV is now a framed
@@ -83,12 +84,58 @@ test("Paper Negative keeps content media colour while the TV card owns its strip
     "pressed feedback must invert to a visible monochrome state");
 });
 
-test("height is the 16:9 inner video area plus controls and the 20px vertical paper border", async () => {
+test("Paper Negative keeps notes, header toggles and glass chrome readable", () => {
+  const owner = readFileSync(join(here, "..", "app", "static", "crt", "player.html"), "utf8");
+  assert.match(owner, /\.ctl-btn\s*\{[^}]*white-space:\s*nowrap/);
+  assert.match(owner, /@media \(max-width: 340px\)[\s\S]*?\.ctl-ch-label \{ display: none; \}/,
+    "narrow tracks must compact the channel prefix and slider");
+  assert.match(owner, /@media \(max-width: 260px\)[\s\S]*?\.ctl-btn \{ padding: 0 2px; font-size: 9px; \}[\s\S]*?#resize-grip \{ width: 20px; height: 22px; \}/,
+    "the 224px track must fit every control without horizontal overflow");
+  assert.match(hudThemeCss, /live-chrome button\[aria-pressed="false"\][\s\S]*?color:\s*var\(--pn-ash\)/);
+  assert.match(hudThemeCss, /live-chrome button\[aria-pressed="true"\][\s\S]*?background:\s*var\(--pn-bone\)/);
+  assert.match(hudThemeCss, /\.notes-preview\s*\{[\s\S]*?color:\s*var\(--pn-bone\)\s*!important/,
+    "notes preview text must switch to bone on the carbon widget face");
+  assert.match(hudThemeCss, /\.glass-card-header\s*\{[\s\S]*?background:\s*var\(--pn-paper\)/);
+  assert.match(hudThemeCss, /\.glass-card \.widget-expand-toggle/);
+  const frameAt = hudThemeCss.indexOf(":root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] iframe {");
+  assert.ok(frameAt > 0);
+  const frameDecl = hudThemeCss.slice(frameAt, hudThemeCss.indexOf("}", frameAt));
+  assert.match(frameDecl, /box-shadow:\s*none\s*!important/);
+  assert.match(hudThemeCss, /\.widget-container\.youtube-player\[class\] > \.widget-header\s*\{[\s\S]*?height:\s*18px/);
+});
+
+test("canvas decoration skips the TV close button and leaves drag chrome to its header", () => {
+  const indexJs = readFileSync(join(here, "..", "app", "static", "index.js"), "utf8");
+  assert.match(indexJs, /widget\.classList\.contains\('music-widget-root'\) \|\| widget\.classList\.contains\('youtube-player'\)/,
+    "canvas fallback close-button injection must skip the TV");
+  const factoryPy = readFileSync(join(here, "..", "app", "widgets", "factory.py"), "utf8");
+  const markup = factoryPy.match(/<div class="widget-header tv-drag-bar"[\s\S]*?<iframe x-ref="crt"[\s\S]*?<\/iframe>/)[0];
+  assert.ok(!markup.includes("button") && !markup.includes("close-widget-btn"),
+    "the TV header must be a drag surface with no injected buttons over the player");
+});
+
+test("embedded chart labels use the Paper Negative face while page charts keep the theme", () => {
+  const indexJs = readFileSync(join(here, "..", "app", "static", "index.js"), "utf8");
+  const source = indexJs.match(/window\.HN\.chartColors = function[\s\S]*?\n    };/)[0];
+  const vars = { "--hud-ink": "#123456", "--hud-ink-dim": "#abcdef", "--hud-line-rgb": "1,2,3" };
+  const context = {
+    window: { HN: {} }, document: { documentElement: {} },
+    getComputedStyle: () => ({ getPropertyValue: name => vars[name] || "" }),
+  };
+  vm.runInNewContext(source, context);
+  const embedded = JSON.parse(JSON.stringify(context.window.HN.chartColors({ closest: () => ({}) })));
+  assert.deepEqual(embedded, { tick: "#b9b7ae", grid: "rgba(241, 240, 234, 0.12)", ink: "#f1f0ea" });
+  const standalone = JSON.parse(JSON.stringify(context.window.HN.chartColors({ closest: () => null })));
+  assert.equal(standalone.ink, "#123456");
+  assert.equal(standalone.tick, "#abcdef");
+});
+
+test("height is the 16:9 inner video area plus drag bar, controls and the 20px vertical paper border", async () => {
   const { w } = await mountCrt(732);
   assert.equal(w.$el.clientWidth, 712, "732px outer width minus two 10px paper borders");
-  assert.equal(w.tvBaseH, Math.round(712 / ASPECT) + CHROME_H + FRAME_Y,
-    "712px inner width yields 401px video + 34px controls + 20px border = 455px");
-  assert.equal(w.tvHeight, 455, "tvHeight is the binding the template renders");
+  assert.equal(w.tvBaseH, Math.round(712 / ASPECT) + MOVE_BAR_H + CHROME_H + FRAME_Y,
+    "712px inner width yields 401px video + 18px drag bar + 34px controls + 20px border = 473px");
+  assert.equal(w.tvHeight, 473, "tvHeight is the binding the template renders");
 });
 
 test("a distinct outer width and client width derive the 16:9 video area", async () => {
@@ -99,7 +146,7 @@ test("a distinct outer width and client width derive the 16:9 video area", async
   w.tvResizeListener();
   assert.equal(w.$el.offsetWidth, 732);
   assert.equal(w.$el.clientWidth, 712);
-  const videoH = w.tvBaseH - CHROME_H - FRAME_Y;
+  const videoH = w.tvBaseH - MOVE_BAR_H - CHROME_H - FRAME_Y;
   assert.equal(videoH, Math.round(712 / ASPECT), "video area follows the inner width");
   assert.ok(Math.abs(712 / videoH - ASPECT) < 0.01, "the resulting video area is 16:9");
 });
@@ -110,7 +157,7 @@ test("a rect read mid entry animation does not shrink the TV window", async () =
   const { w } = await mountCrt(732);
   w.$el.getBoundingClientRect = () => ({ width: 717, height: 437 });
   w.tvResizeListener();
-  assert.equal(w.tvBaseH, 455, "the layout width, not the scaled rect");
+  assert.equal(w.tvBaseH, 473, "the layout width, not the scaled rect");
 });
 
 test("a video id is tuned into the card with a zero-based channel", async () => {
@@ -267,9 +314,9 @@ test("narrow mobile tracks fit the TV and floor the video area at 200px", async 
   // subtract two 10px paper borders to get the 294px inner face.
   const { w, el } = await mountCrt(314);
   assert.equal(el.clientWidth, 294);
-  assert.equal(w.tvBaseH, 200 + CHROME_H + FRAME_Y,
-    "294px inner width would be 165px at 16:9, so the 200px floor applies -> 254px outer height");
-  assert.equal(w.tvBaseH - CHROME_H - FRAME_Y, 200, "the iframe screen keeps the 200px YouTube minimum");
+  assert.equal(w.tvBaseH, 200 + MOVE_BAR_H + CHROME_H + FRAME_Y,
+    "294px inner width would be 165px at 16:9, so the 200px floor applies -> 272px outer height");
+  assert.equal(w.tvBaseH - MOVE_BAR_H - CHROME_H - FRAME_Y, 200, "the iframe screen keeps the 200px YouTube minimum");
 });
 
 test("a top/left bezel drag outward grows the widget", async () => {
@@ -282,11 +329,11 @@ test("a top/left bezel drag outward grows the widget", async () => {
 test("a reset drops the saved size but never strips the derived height", async () => {
   const ctx = await mountCrt(732);
   ctx.el.style.gridColumn = "span 3";
-  ctx.el.style.height = "455px";
+  ctx.el.style.height = "473px";
   fromCard(ctx, { type: "crt", action: "resize", phase: "reset" });
   assert.deepEqual(ctx.resizer.saved, [["yt-1", null]]);
   assert.equal(ctx.el.style.gridColumn, undefined);
-  assert.equal(ctx.el.style.height, "455px",
+  assert.equal(ctx.el.style.height, "473px",
     "the Alpine :style binding owns the height; stripping it drops the TV window to auto");
 });
 

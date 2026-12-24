@@ -72,6 +72,13 @@ function makeWidget(xdata, { iframe = true, heading = "", iframeSrc = "/static/c
     if (selector === "h3") return nodes.find(node => node.tag === "h3") || null;
     return null;
   };
+  widget.insertBefore = (newEl, refEl) => {
+    const index = widget.children.indexOf(refEl);
+    if (index < 0) widget.children.push(newEl);
+    else widget.children.splice(index, 0, newEl);
+    newEl.parentNode = widget;
+    return newEl;
+  };
   const parent = { replaced: null, replaceChild(newEl, oldEl) { this.replaced = { newEl, oldEl }; return oldEl; } };
   widget.parentNode = parent;
   return { widget, iframeEl, parent };
@@ -87,7 +94,9 @@ test("saved v2 cards keep their iframe and drop old overlay children in place", 
   assert.equal(iframeEl.getAttribute(":src"), "'/static/crt/player.html?v=3'");
   assert.equal(iframeEl.getAttribute("src"), "/static/crt/player.html?v=3");
   assert.equal(iframeEl.getAttribute("title"), "YouTube video widget");
-  assert.deepEqual(widget.children, [iframeEl], "old overlay children must be removed");
+  assert.equal(widget.children.length, 2, "only the drag bar and player iframe remain");
+  assert.ok(widget.children[0].className.includes("tv-drag-bar"));
+  assert.equal(widget.children[1], iframeEl);
 });
 
 test("legacy rebuilds preserve candidates, search query and drop overlays", () => {
@@ -99,8 +108,11 @@ test("legacy rebuilds preserve candidates, search query and drop overlays", () =
   assert.equal(parent.replaced.oldEl, widget);
   assert.equal(result.getAttribute("x-data"),
     'youtubePlayerWidget("old_video_id", "Old Title", ["bbbbbbbbbbb","ccccccccccc"], "lofi, beats")');
-  assert.match(result.innerHTML, /^\s*<iframe\b[^>]*\/static\/crt\/player\.html\?v=3[^>]*><\/iframe>\s*$/,
-    "the rebuilt card must contain only the player iframe, no legacy overlay children");
+  assert.match(result.innerHTML, /widget-header tv-drag-bar/);
+  assert.match(result.innerHTML, /\/static\/crt\/player\.html\?v=3/);
+  assert.equal((result.innerHTML.match(/<iframe\b/g) || []).length, 1);
+  assert.doesNotMatch(result.innerHTML, /x-text="title"|close-widget-btn|<button|ctl-vote/,
+    "legacy title, close and feedback overlays must not be rebuilt over the video");
   assert.equal(result.getAttribute(":style"), "{ height: tvHeight + 'px' }");
 });
 

@@ -11,11 +11,11 @@ from tv_geometry import (  # noqa: E402 — scripts dir is added above before im
 
 
 def test_shared_geometry_matches_js_rounding_and_mobile_floor():
-    # 712px inner width -> 401px video + 34px controls + 20px borders = 455px.
-    assert expected_height(712) == 455
-    # 294px inner width floors the video at 200px -> 254px outer height.
-    assert expected_height(294) == 254
-    assert derived_height({"clientWidth": 294, "h": 254}) is True
+    # 712px inner width -> 401px video + 18px drag bar + 34px controls + 20px borders = 473px.
+    assert expected_height(712) == 473
+    # 294px inner width floors the video at 200px -> 272px outer height.
+    assert expected_height(294) == 272
+    assert derived_height({"clientWidth": 294, "h": 272}) is True
     root = Path(__file__).resolve().parent.parent / "scripts"
     for name in ("youtube_crt_check.py", "youtube_crt_flow_check.py"):
         source = (root / name).read_text()

@@ -5,6 +5,7 @@ import re
 
 TV_ASPECT = 16 / 9
 TV_CHROME_H = 34
+TV_MOVE_BAR_H = 18
 TV_FRAME_BORDER = 10
 TV_MIN_VIDEO_H = 200
 
@@ -18,7 +19,7 @@ def _js_round(value: float) -> int:
 
 def expected_height(client_width: float) -> int:
     video_h = max(TV_MIN_VIDEO_H, _js_round(client_width / TV_ASPECT))
-    return video_h + TV_CHROME_H + 2 * TV_FRAME_BORDER
+    return video_h + TV_MOVE_BAR_H + TV_CHROME_H + 2 * TV_FRAME_BORDER
 
 
 def derived_height(box: dict) -> bool:

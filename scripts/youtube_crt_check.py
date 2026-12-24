@@ -1,9 +1,9 @@
 """Live check: the YouTube widget is a 2D Paper Negative TV window.
 
 The card (app/static/crt/player.html) is a plain 16:9 screen plus a separate
-34px control row; the widget's height is max(200px, inner width / (16/9)) +
-34px controls + 20px paper border, and its own corner grip is the only resize
-surface.
+34px control row, below an 18px drag bar; the widget's height is
+max(200px, inner width / (16/9)) + 34px controls + 18px drag bar + 20px paper
+border, and its own corner grip is the only resize surface.
 The channel change is the product: a tune must put snow on the screen, swap
 the player and update the control strip — and a second tune must do it again.
 
@@ -12,7 +12,6 @@ Run: .venv/bin/python scripts/youtube_crt_check.py
 """
 import atexit
 import os
-import re
 import sys
 import time
 from playwright.sync_api import sync_playwright
@@ -207,16 +206,19 @@ with sync_playwright() as p:
           c["votes"] == 3 and c["closeBtn"] and c["chText"] == "01" and c["titleText"],
           f"votes={c['votes']} close={c['closeBtn']} ch={c['chText']!r} title={c['titleText']!r}")
 
-    # ── first tune: snow, then the player, then the control strip updates ───
-    fr.wait_for_function("() => document.getElementById('yt') && document.getElementById('yt').src.includes('embed')",
-                         timeout=25000)
+    # ── first tune: snow clears, the player appears, the strip updates ──────
+    fr.wait_for_function(
+        "() => { const s = document.getElementById('static'); const sc = s ? getComputedStyle(s) : null;"
+        " const still = sc && sc.opacity !== '0' && sc.display !== 'none'; const y = document.getElementById('yt');"
+        " const ns = document.getElementById('nosig'); return !still && ((y && y.src.includes('embed'))"
+        " || (ns && ns.classList.contains('on'))); }", timeout=25000)
     c = fr.evaluate(CARD)
     check("the tuned player carries the video id", VIDEO_A in c["ytSrc"], c["ytSrc"][:80])
     check("the control strip names the tuned channel",
           c["chText"] == "01" and c["titleText"] == "Test Channel",
           f"ch={c['chText']!r} title={c['titleText']!r}")
 
-    # ── channel change: snow first, then the new channel ────────────────────
+    # ── channel change: snow first, then the new channel or NO SIGNAL ───────
     pg.evaluate("(v) => window.__crt.playById(v)", VIDEO_B)
     saw_static = False
     for _ in range(40):
@@ -226,10 +228,18 @@ with sync_playwright() as p:
             break
         pg.wait_for_timeout(50)
     check("changing the channel puts snow on the screen", saw_static)
-    fr.wait_for_function("(v) => { const y = document.getElementById('yt'); return y && y.src.includes(v); }",
-                         arg=VIDEO_B, timeout=25000)
+    fr.wait_for_function(
+        "(v) => { const s = document.getElementById('static'); const sc2 = s ? getComputedStyle(s) : null;"
+        " const still = sc2 && sc2.opacity !== '0' && sc2.display !== 'none'; if (still) return false;"
+        " const ns = document.getElementById('nosig'); if (ns && ns.classList.contains('on')) return true;"
+        " const y = document.getElementById('yt'); const c = y ? getComputedStyle(y) : null;"
+        " return y && y.src.includes(v) && c && c.visibility !== 'hidden' && c.opacity !== '0' && c.display !== 'none'; }",
+        arg=VIDEO_B, timeout=25000)
     c = fr.evaluate(CARD)
-    check("the new channel is playing", VIDEO_B in c["ytSrc"], c["ytSrc"][:80])
+    if c["nosigOn"]:
+        check("the new channel shows NO SIGNAL when its embed is blocked", True)
+    else:
+        check("the new channel is playing", VIDEO_B in c["ytSrc"], c["ytSrc"][:80])
     # On a live page a blocked embed walks the candidate list, so the screen can
     # land past the channel asked for. Poll until the strip's 1-based channel and
     # the parent's zero-based tune index agree.

@@ -1526,6 +1526,55 @@ body.rail-expanded .rail-settings-drawer {
     color: var(--pn-carbon) !important;
 }
 
+:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .widget-header .live-chrome button[aria-pressed="false"] {
+    color: var(--pn-ash) !important;
+    background: transparent !important;
+}
+
+:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .widget-header .live-chrome button[aria-pressed="true"] {
+    color: var(--pn-carbon) !important;
+    background: var(--pn-bone) !important;
+    border: 1px solid var(--pn-carbon) !important;
+    border-radius: 4px !important;
+    padding: 1px 4px !important;
+}
+
+:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .glass-card-header {
+    background: var(--pn-paper) !important;
+    border-bottom: 1px solid var(--pn-carbon) !important;
+    color: var(--pn-carbon) !important;
+}
+
+:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .glass-card-title {
+    color: var(--pn-carbon) !important;
+    text-shadow: none !important;
+}
+
+:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .glass-card-header .material-symbols-outlined,
+:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .glass-card-header .close-widget-btn {
+    color: var(--pn-carbon) !important;
+    text-shadow: none !important;
+}
+
+:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .notes-preview {
+    color: var(--pn-bone) !important;
+}
+
+:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .notes-preview a {
+    color: var(--pn-bone) !important;
+    text-decoration-color: var(--pn-ash) !important;
+}
+
+:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .close-widget-btn:hover {
+    color: var(--pn-bone) !important;
+    text-shadow: none !important;
+}
+
+:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .widget-header .close-widget-btn:hover,
+:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .glass-card-header .close-widget-btn:hover {
+    color: #66645e !important;
+}
+
 /* News / data card details. */
 :root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .data-card-figure {
     background: #1a1a18 !important;
@@ -1584,19 +1633,53 @@ body.rail-expanded .rail-settings-drawer {
     min-width: 0 !important;
 }
 
+:root body .widget-container.youtube-player[class] > .widget-header {
+    height: 18px !important;
+    min-height: 0 !important;
+    padding: 0 8px !important;
+    display: flex !important;
+    align-items: center;
+    justify-content: space-between;
+    box-sizing: border-box;
+    background: var(--pn-carbon) !important;
+    color: var(--pn-bone) !important;
+    border-bottom: 1px solid #2a2a28 !important;
+    cursor: grab;
+    touch-action: none;
+}
+
+:root body .widget-container.youtube-player[class] > .widget-header .tv-drag-label {
+    color: var(--pn-ash) !important;
+    font: 700 9px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+    letter-spacing: 0.18em;
+}
+
+:root body .widget-container.youtube-player[class] > .widget-header .tv-drag-icon {
+    color: var(--pn-ash) !important;
+    font-size: 14px !important;
+    line-height: 1;
+}
+
 :root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] iframe {
+    border: 1px solid #2a2a28 !important;
     border-radius: 14px !important;
+    background: #0b0b0b !important;
+    box-shadow: none !important;
 }
 
 :root body .widget-container.youtube-player iframe {
     background: var(--pn-carbon) !important;
     border: 0 !important;
-    border-radius: 14px !important;
+    border-radius: 0 0 14px 14px !important;
 }
 
 /* Widget chrome controls follow the paper shell instead of cyan HUD. */
 .widget-container .widget-expand-toggle,
-.widget-container .widget-move-handle {
+.canvas-widget .widget-expand-toggle,
+.glass-card .widget-expand-toggle,
+.widget-container .widget-move-handle,
+.canvas-widget .widget-move-handle,
+.glass-card .widget-move-handle {
     background: var(--pn-bone) !important;
     color: var(--pn-carbon) !important;
     border: 1px solid var(--pn-carbon) !important;
@@ -1605,13 +1688,19 @@ body.rail-expanded .rail-settings-drawer {
 }
 
 .widget-container .widget-expand-toggle:hover,
-.widget-container .widget-move-handle:hover {
+.canvas-widget .widget-expand-toggle:hover,
+.glass-card .widget-expand-toggle:hover,
+.widget-container .widget-move-handle:hover,
+.canvas-widget .widget-move-handle:hover,
+.glass-card .widget-move-handle:hover {
     background: #cfcdc5 !important;
     color: var(--pn-carbon) !important;
     border-color: var(--pn-carbon) !important;
 }
 
-.widget-container .widget-resize-handle {
+.widget-container .widget-resize-handle,
+.canvas-widget .widget-resize-handle,
+.glass-card .widget-resize-handle {
     background-image:
         linear-gradient(135deg, transparent 44%, var(--pn-paper) 44%, var(--pn-paper) 56%, transparent 56%),
         linear-gradient(135deg, transparent 64%, var(--pn-ash) 64%, var(--pn-ash) 76%, transparent 76%) !important;

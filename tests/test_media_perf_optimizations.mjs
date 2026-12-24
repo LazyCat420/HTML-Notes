@@ -44,12 +44,10 @@ test("2D TV card boots without model-viewer, poster or 3D queue", () => {
 });
 
 test("Walkman ships a lightweight transparent WebP poster; the retired CRT poster is not referenced", () => {
-  for (const rel of ["walkman/poster.webp", "crt/poster.webp"]) {
-    const p = join(staticDir, rel);
-    assert.ok(existsSync(p), `missing poster ${rel}`);
-    const sz = statSync(p).size;
-    assert.ok(sz > 4096 && sz < 100 * 1024, `poster ${rel} size ${sz}B out of expected range`);
-  }
+  const p = join(staticDir, "walkman/poster.webp");
+  assert.ok(existsSync(p), "missing poster walkman/poster.webp");
+  const sz = statSync(p).size;
+  assert.ok(sz > 4096 && sz < 100 * 1024, `poster walkman/poster.webp size ${sz}B out of expected range`);
   assert.ok(walkmanHtml.includes('src="/static/walkman/poster.webp"'));
   assert.ok(!crtHtml.includes('src="/static/crt/poster.webp"'));
 });

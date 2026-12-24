@@ -5,12 +5,13 @@ snow and the new channel comes up.
 This is the user-visible flow, not an injected widget: it drives the real chat
 input and the real SSE turn, so it also proves the widget the server renders
 carries the 2D TV card and the derived height (16:9 video, 200px floor,
-34px controls, 20px paper border).
+18px drag bar, 34px controls, 20px paper border).
 
 Requires the live stack: html-notes (:8035). Live check — not CI.
 
 Run: .venv/bin/python scripts/youtube_crt_flow_check.py
 """
+import re
 import sys
 import time
 from playwright.sync_api import sync_playwright
@@ -52,13 +53,31 @@ def static_on(fr):
         return False
 
 
+def video_id_from(url):
+    match = re.search(r"/embed/([^?&/]+)", url or "") or re.search(r"[?&]v=([^&#]+)", url or "")
+    return match.group(1) if match else ""
+
+
+def card_state(fr):
+    try:
+        return fr.evaluate("""() => {
+            const y = document.getElementById('yt'), ns = document.getElementById('nosig');
+            const link = document.getElementById('nosig-link');
+            const sc = y ? getComputedStyle(y) : null;
+            return {src: y ? (y.src || '') : '', nosig: !!(ns && ns.classList.contains('on')),
+                    watch: link ? (link.getAttribute('href') || '') : '',
+                    visible: !!(y && sc && sc.visibility !== 'hidden' && sc.opacity !== '0' && sc.display !== 'none')};
+        }""")
+    except Exception:  # noqa: BLE001 — frame can navigate mid-poll
+        return None
+
+
 def widget_boxes(pg):
-    return pg.evaluate("""() => [...document.querySelectorAll('.widget-container.youtube-player')].map(el => {
-        const r = el.getBoundingClientRect();
-        return {id: el.id, w: r.width, h: r.height, clientWidth: el.clientWidth,
-                iframes: el.querySelectorAll('iframe').length,
-                src: (el.querySelector('iframe') || {}).src || ''};
-    })""")
+    return pg.evaluate("""() => [...document.querySelectorAll('.widget-container.youtube-player')].map(el => ({
+        id: el.id, w: el.offsetWidth, h: el.offsetHeight, clientWidth: el.clientWidth,
+        iframes: el.querySelectorAll('iframe').length,
+        src: (el.querySelector('iframe') || {}).src || ''
+    }))""")
 
 
 with sync_playwright() as p:
@@ -105,21 +124,16 @@ with sync_playwright() as p:
     first_video = ""
     tuned_ok = False
     if mounted and fr is not None:
-        try:
-            fr.wait_for_function(
-                "() => { const y = document.getElementById('yt');"
-                " const s = document.getElementById('static'); const sc = s ? getComputedStyle(s) : null;"
-                " const still = sc && sc.opacity !== '0' && sc.display !== 'none';"
-                " return !still && ((y && y.src && y.src.includes('embed'))"
-                " || document.getElementById('nosig').classList.contains('on')); }",
-                timeout=45000)
-            tuned_ok = True
-            first_video = fr.evaluate(
-                "() => { const y = document.getElementById('yt');"
-                " const m = y && y.src.match(/\\/embed\\/([^?&/]+)/); return m ? m[1] : ''; }")
-        except Exception:
-            pass
-    check("the screen tunes to the video (or NO SIGNAL if it blocks embedding)", tuned_ok)
+        deadline = time.time() + 45
+        while time.time() < deadline:
+            state = card_state(fr) if not static_on(fr) else None
+            if state and ((state["src"] and "embed" in state["src"]) or state["nosig"]):
+                tuned_ok = True
+                first_video = video_id_from(state["watch"] if state["nosig"] else state["src"])
+                break
+            pg.wait_for_timeout(150)
+    check("the screen settles on the first video (or NO SIGNAL if it blocks embedding)", tuned_ok,
+          f"first={first_video!r}")
 
     # ── second ask: the channel changes, and it looks like static ───────────
     pg.fill("#chat-input", "now play a video of a dog")
@@ -135,22 +149,25 @@ with sync_playwright() as p:
     check("changing the video puts snow on the screen", saw_static)
 
     second_video = ""
+    second_blocked = False
     deadline = time.time() + 180
     while time.time() < deadline and not second_video:
         fr2 = crt_frame(pg)
-        if fr2 is not None:
-            try:
-                second_video = fr2.evaluate(
-                    "(first) => { const y = document.getElementById('yt');"
-                    " const m = y && y.src.match(/\\/embed\\/([^?&/]+)/);"
-                    " return m && m[1] !== first ? m[1] : ''; }", first_video)
-            except Exception:  # noqa: BLE001 — frame can navigate mid-poll
-                pass
-        if not second_video:
-            pg.wait_for_timeout(150)
-    check("the second turn tunes a different video",
+        if fr2 is not None and not static_on(fr2):
+            state = card_state(fr2)
+            if state:
+                candidate = video_id_from(state["watch"] if state["nosig"] else state["src"])
+                if state["nosig"]:
+                    second_blocked = True
+                    second_video = candidate
+                    break
+                if state["visible"] and candidate and candidate != first_video:
+                    second_video = candidate
+                    break
+        pg.wait_for_timeout(150)
+    check("the second turn clears snow and tunes a different video (or NO SIGNAL if it blocks embedding)",
           bool(second_video) and second_video != first_video,
-          f"first={first_video!r} second={second_video!r}")
+          f"first={first_video!r} second={second_video!r} blocked={second_blocked}")
 
     boxes2 = widget_boxes(pg)
     check("every TV widget still derives height from its 16:9 video area after the second turn",

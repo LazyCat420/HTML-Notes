@@ -63,7 +63,7 @@ def live_chrome(ttl: int) -> str:
     return (
         f'<span x-data="liveWidget({{ttl: {int(ttl)}}})" class="live-chrome flex items-center gap-1.5 shrink-0 self-center text-[0.6rem] text-slate-400">'
         f'<span x-text="ago" title="last updated"></span>'
-        f'<button type="button" @click="toggle()" :class="auto ? \'text-emerald-300\' : \'text-white/40\'" '
+        f'<button type="button" @click="toggle()" :aria-pressed="auto" :class="auto ? \'text-emerald-300\' : \'text-white/40\'" '
         f':title="auto ? \'Auto-refresh on\' : \'Auto-refresh off\'" class="uppercase tracking-wider hover:text-white">auto</button>'
         f'<button type="button" @click="refresh()" title="Refresh now" class="text-white/50 hover:text-white flex" :class="busy ? \'animate-spin\' : \'\'">'
         f'<span class="material-symbols-outlined text-[0.95rem]">refresh</span></button>'
@@ -1276,7 +1276,7 @@ def render_iframe_app(widget_id: str, config: dict) -> str:
     return f"""
     <div id="{widget_id}" class="widget-container col-span-2 relative overflow-hidden rounded-[2rem] shadow-2xl bg-slate-900/60 backdrop-blur-xl border border-white/10 text-white flex flex-col h-[380px] group">
         <!-- Title Bar -->
-        <div class="flex items-center justify-between bg-black/30 p-3 border-b border-white/10 relative z-20">
+        <div class="widget-header flex items-center justify-between bg-black/30 p-3 border-b border-white/10 relative z-20">
             <div class="flex items-center gap-2">
                 <span class="text-xl">{esc(icon)}</span>
                 <h3 class="font-bold text-white tracking-wide truncate max-w-[250px]">{esc(title)}</h3>
@@ -1352,11 +1352,14 @@ def render_youtube_player(widget_id: str, config: dict) -> str:
 
     return f"""
     <div id="{widget_id}" class="widget-container youtube-player col-span-2 relative overflow-hidden text-white flex flex-col group" :style="{{ height: tvHeight + 'px' }}" x-data="youtubePlayerWidget({json_escape(video_id)}, {json_escape(title)}, {json_escape(candidates)}, {json_escape(query)})">
-        <!-- The whole widget IS the TV card (app/static/crt/player.html): a
-             plain 2D 16:9 video window with its own paper control strip
-             below the screen. The parent frame only supplies the Paper
-             Negative shell; no controls overlay the embedded player. -->
-        <iframe x-ref="crt" :src="'/static/crt/player.html?v=3'" class="w-full h-full border-none block" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen title="YouTube video widget"></iframe>
+        <!-- The window chrome and drag bar sit outside the embedded player;
+             the TV card (app/static/crt/player.html) owns the screen and the
+             bottom control strip. No controls overlay the video. -->
+        <div class="widget-header tv-drag-bar" title="Drag to move">
+            <span class="tv-drag-label">TV</span>
+            <span class="material-symbols-outlined tv-drag-icon">drag_indicator</span>
+        </div>
+        <iframe x-ref="crt" :src="'/static/crt/player.html?v=3'" class="w-full flex-1 min-h-0 border-none block" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen title="YouTube video widget"></iframe>
     </div>
     """
 

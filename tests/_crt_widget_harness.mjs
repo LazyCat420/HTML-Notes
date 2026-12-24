@@ -8,7 +8,7 @@ import { loadFactory } from "./_music_widget_harness.mjs";
 
 export const TV_FRAME_BORDER = 10;
 
-export function crtElement(width, height = Math.round(Math.max(200, (width - 2 * TV_FRAME_BORDER) / (16 / 9)) + 34 + 2 * TV_FRAME_BORDER)) {
+export function crtElement(width, height = Math.round(Math.max(200, (width - 2 * TV_FRAME_BORDER) / (16 / 9)) + 18 + 34 + 2 * TV_FRAME_BORDER)) {
   const classes = new Set(["widget-container", "youtube-player"]);
   const grid = { id: "dashboard-grid" };
   const clientWidth = Math.max(0, width - 2 * TV_FRAME_BORDER);

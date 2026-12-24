@@ -81,6 +81,13 @@
         for (const child of Array.from(widget.children)) {
             if (child !== iframe) child.remove();
         }
+        if (!Array.from(widget.children).some(child => child.className && child.className.includes('tv-drag-bar'))) {
+            const header = document.createElement('div');
+            header.className = 'widget-header tv-drag-bar';
+            header.title = 'Drag to move';
+            header.innerHTML = '<span class="tv-drag-label">TV</span><span class="material-symbols-outlined tv-drag-icon">drag_indicator</span>';
+            widget.insertBefore(header, iframe);
+        }
     }
 
     function buildCard(widget, args) {
@@ -94,7 +101,8 @@
         newWidget.setAttribute('x-data', `youtubePlayerWidget(${data})`);
         newWidget.setAttribute(':style', "{ height: tvHeight + 'px' }");
         newWidget.innerHTML = `
-            <iframe x-ref="crt" :src="'${CARD_URL}'" class="w-full h-full border-none block" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen title="YouTube video widget"></iframe>
+            <div class="widget-header tv-drag-bar" title="Drag to move"><span class="tv-drag-label">TV</span><span class="material-symbols-outlined tv-drag-icon">drag_indicator</span></div>
+            <iframe x-ref="crt" :src="'${CARD_URL}'" class="w-full flex-1 min-h-0 border-none block" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen title="YouTube video widget"></iframe>
         `;
         widget.parentNode.replaceChild(newWidget, widget);
         return newWidget;

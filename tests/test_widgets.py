@@ -1,5 +1,5 @@
 import pytest
-from app.widgets.factory import generate_widget_html
+from app.widgets.factory import generate_widget_html, live_chrome
 
 def test_youtube_player_widget_escapes_quotes():
     config = {
@@ -112,6 +112,19 @@ def test_video_ask_overrides_widget_keywords():
     # recipes are now a synthesised ANSWER card, not a raw data ask
     assert ANSWER_ASK_RE.search("find me a recipe with chicken")
     assert not DATA_ASK_RE.search("find me a recipe with chicken")
+
+def test_youtube_player_chrome_sits_outside_the_embedded_frame():
+    out = generate_widget_html("youtube_player", "yt-chrome", {"video_id": "abc123DEF45", "title": "T"})
+    assert "widget-header tv-drag-bar" in out
+    assert out.index("tv-drag-bar") < out.index("<iframe")
+    assert "close-widget-btn" not in out
+    assert "tv-title-chip" not in out
+    assert 'class="w-full flex-1 min-h-0 border-none block"' in out
+
+
+def test_live_chrome_auto_button_exposes_pressed_state():
+    assert ':aria-pressed="auto"' in live_chrome(60)
+
 
 def test_youtube_player_bakes_candidates_and_query():
     config = {"video_id": "abc123DEF45", "title": "2Pac - I Get Around",

@@ -143,7 +143,7 @@ document.addEventListener('alpine:init', () => {
             const line = up ? '#34d399' : '#fb7185';
             // Axis colors from the active palette (readable on light themes too).
             const tc = (window.HN && window.HN.chartColors)
-                ? window.HN.chartColors()
+                ? window.HN.chartColors(canvas)
                 : { tick: 'rgba(255,255,255,0.35)', grid: 'rgba(255,255,255,0.06)' };
 
             const gradient = canvas.getContext('2d').createLinearGradient(0, 0, 0, 170);
@@ -327,7 +327,7 @@ document.addEventListener('alpine:init', () => {
             const up = (this.snapshot.change_pct ?? 0) >= 0;
             const line = up ? '#34d399' : '#fb7185';
             const tc = (window.HN && window.HN.chartColors)
-                ? window.HN.chartColors()
+                ? window.HN.chartColors(canvas)
                 : { tick: 'rgba(255,255,255,0.35)', grid: 'rgba(255,255,255,0.06)' };
             const gradient = canvas.getContext('2d').createLinearGradient(0, 0, 0, 150);
             gradient.addColorStop(0, up ? 'rgba(52,211,153,0.28)' : 'rgba(251,113,133,0.28)');
@@ -2940,12 +2940,12 @@ document.addEventListener('alpine:init', () => {
             // the width. Same clientWidth-not-rect rule as the music deck:
             // the first adopt() runs while the entry animation scales the
             // widget to ~0.98, and a rect read there would size it short.
-            // The 34px control strip sits below the screen; 200px is
-            // YouTube's minimum embedded viewport height on narrow tracks.
+            // The 18px drag bar sits above, the 34px control strip below; 200px
+            // is YouTube's minimum embedded viewport height on narrow tracks.
             attachAspectRatioFrameObserver(this, {
                 aspectRatio: TV_ASPECT, heightProp: 'tvBaseH',
                 listenerProp: 'tvResizeListener', observerProp: 'tvFitObserver',
-                chromeHeight: 34, minVideoHeight: 200,
+                chromeHeight: 52, minVideoHeight: 200,
             });
 
             if (this.videoId) {
