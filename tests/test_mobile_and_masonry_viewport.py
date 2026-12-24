@@ -206,3 +206,91 @@ def test_mobile_400px_desktop_1024_1440_and_masonry_and_toolbar():
             page.wait_for_selector("#w-clock")
         finally:
             browser.close()
+
+
+def test_widget_resizer_clamps_saved_spans_on_resize_and_density_change():
+    sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
+
+    widgets_html = '<div id="dashboard-grid" class="dashboard-grid">' + "".join(
+        f'<div id="g-card-{i}" class="widget-container" data-widget-type="note" '
+        f'data-widget-title="Card {i}" style="height:220px">'
+        f'<h3>Card {i}</h3><p>Simple body</p></div>'
+        for i in range(1, 7)
+    ) + "</div>"
+
+    exe = _find_chromium_executable()
+    launch_kwargs = {"headless": True}
+    if exe:
+        launch_kwargs["executable_path"] = exe
+
+    external_urls: list[str] = []
+    with sync_playwright() as p:
+        browser = p.chromium.launch(**launch_kwargs)
+        try:
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            _attach_app_routes(page, external_urls, widgets_html)
+            page.goto("http://hn.test/", wait_until="domcontentloaded")
+            page.wait_for_function(
+                "() => window.WidgetResizer && window.__masonryLayout && "
+                "document.querySelectorAll('#dashboard-grid > .widget-container').length === 6"
+            )
+            page.wait_for_function(
+                "() => document.querySelector('#dashboard-grid').classList.contains('density-compact')"
+            )
+
+            # A 4-column saved span is valid at 1440px (four explicit tracks).
+            page.evaluate("""() => {
+                const first = document.getElementById('g-card-1');
+                window.WidgetResizer.saveSize('g-card-1', { cols: 4, height: 240 });
+                window.WidgetResizer.apply(first);
+            }""")
+            page.evaluate(
+                "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
+            )
+
+            def measure():
+                return page.evaluate("""() => {
+                    const grid = document.getElementById('dashboard-grid');
+                    const tracks = getComputedStyle(grid).gridTemplateColumns
+                        .split(' ').filter(Boolean).map(parseFloat);
+                    const cards = Array.from(grid.querySelectorAll(':scope > .widget-container'));
+                    const first = document.getElementById('g-card-1');
+                    return {
+                        tracks,
+                        widths: cards.map(card => card.getBoundingClientRect().width),
+                        span: parseInt((first.style.gridColumn || '').replace('span', ''), 10),
+                    };
+                }""")
+
+            at_1440 = measure()
+            assert len(at_1440["tracks"]) == 4, at_1440
+            assert at_1440["span"] == 4, at_1440
+
+            # At 1024px the compact grid has only 3 tracks; the resize handler must
+            # re-clamp the saved span instead of creating implicit narrow columns.
+            page.set_viewport_size({"width": 1024, "height": 768})
+            page.evaluate(
+                "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
+            )
+            at_1024 = measure()
+            assert len(at_1024["tracks"]) < 4, at_1024
+            assert at_1024["span"] <= len(at_1024["tracks"]), at_1024
+            assert all(w >= 200 for w in at_1024["widths"]), at_1024
+            assert all(t >= 200 for t in at_1024["tracks"]), at_1024
+
+            # CanvasDensity.update() toggling compact must also reapply/clamp spans.
+            density = page.evaluate("""() => {
+                const grid = document.getElementById('dashboard-grid');
+                const first = document.getElementById('g-card-1');
+                first.style.gridColumn = 'span 4';
+                window.CanvasDensity.update(grid);
+                const tracks = getComputedStyle(grid).gridTemplateColumns
+                    .split(' ').filter(Boolean).map(parseFloat);
+                return {
+                    span: parseInt((first.style.gridColumn || '').replace('span', ''), 10),
+                    trackCount: tracks.length,
+                };
+            }""")
+            assert density["span"] <= density["trackCount"], density
+        finally:
+            browser.close()
