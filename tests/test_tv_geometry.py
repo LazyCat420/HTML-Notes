@@ -3,7 +3,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
-from tv_geometry import (  # noqa: E402
+from tv_geometry import (  # noqa: E402 — scripts dir is added above before importing the helper
     expected_height,
     derived_height,
     shadow_has_outward_spread,
