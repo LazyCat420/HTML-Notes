@@ -184,15 +184,14 @@ body::after {
 }
 
 /* ─── BOXLESS WIDGETS ───────────────────────────────────────────
-   A widget whose content is itself a self-contained object (the 3D walkman
-   deck or the 3D CRT television) opts out of the holographic frame: no fill,
-   no border, no radius, no shadow, no hairline. The object floats on the
-   canvas and carries its own controls as small chips. Every property here
-   needs !important to beat the frame rule below, which is itself !important. */
+   The 3D walkman deck is its own self-contained object and opts out of the
+   holographic frame: no fill, no border, no radius, no shadow, no hairline.
+   The object floats on the canvas and carries its own controls as small chips.
+   Every property here needs !important to beat the frame rule below, which is
+   itself !important. The 2D TV widget is NOT boxless: it wears the Paper
+   Negative shell in hud-theme.css and owns a plain 16:9 iframe. */
 .widget-container.music-widget-root,
-.widget-container.music-widget-root:hover,
-.widget-container.youtube-player,
-.widget-container.youtube-player:hover {
+.widget-container.music-widget-root:hover {
     background: none !important;
     background-image: none !important;
     background-color: transparent !important;
@@ -220,8 +219,7 @@ body::after {
    draw an opaque #02060c rectangle with a cyan border and glow around the deck —
    the box the user sees. The card is same-origin and paints its own device, so
    the iframe must be a window, not a panel. */
-.widget-container.music-widget-root iframe,
-.widget-container.youtube-player iframe {
+.widget-container.music-widget-root iframe {
     background: transparent !important;
     border: 0 !important;
     border-radius: 0 !important;
@@ -230,8 +228,8 @@ body::after {
 /* No frame means no frame to drag by: the walkman's own bottom-right corner
    grip inside the iframe IS the resize surface. The card posts that drag to the
    widget, so the frame corner grip is never decorated onto a music widget
-   (WidgetResizer skips it) — and no box is drawn while that drag runs. The CRT
-   cabinet works the same way: its bezel is the grip (youtubePlayerWidget.tvResize). */
+   (WidgetResizer skips it) — and no box is drawn while that drag runs. The TV
+   card works the same way: its corner grip posts to youtubePlayerWidget.tvResize. */
 .widget-container.music-widget-root.is-resizing-bezel,
 .widget-container.music-widget-root.is-moving {
     outline: none !important;

@@ -4371,24 +4371,76 @@ document.addEventListener("DOMContentLoaded", () => {
             if (resolvedType === 'youtube' || resolvedType === 'youtube_player' || resolvedType === 'video') {
                 const hasXData = widget.getAttribute('x-data') && widget.getAttribute('x-data').includes('youtubePlayerWidget');
                 const isOldFormat = hasXData && widget.getAttribute('x-data').includes("youtubePlayerWidget('");
-                const hasCrtIframe = !!widget.querySelector('iframe[x-ref="crt"]');
-                
+                const crtIframeEl = widget.querySelector('iframe[x-ref="crt"]');
+                const hasCrtIframe = !!crtIframeEl;
+                const crtBinding = crtIframeEl
+                    ? (crtIframeEl.getAttribute(':src') || crtIframeEl.getAttribute('src') || '')
+                    : '';
+                const hasCurrentCard = hasCrtIframe && /\/static\/crt\/player\.html\?v=3(?:['"&]|$)/.test(crtBinding);
+
+                // Saved widgets from the v2 card keep the old cached iframe
+                // binding. Upgrade the card in place so the video, candidates
+                // and search query stay on the same Alpine component.
+                if (hasXData && !isOldFormat && hasCrtIframe && !hasCurrentCard && widget.children.length > 0) {
+                    const bumpCardUrl = (url) => url.replace(/(\/static\/crt\/player\.html)(?:\?v=\d+)?/, '$1?v=3');
+                    if (crtIframeEl.hasAttribute(':src')) {
+                        crtIframeEl.setAttribute(':src', bumpCardUrl(crtIframeEl.getAttribute(':src')));
+                    }
+                    if (crtIframeEl.hasAttribute('src')) {
+                        crtIframeEl.setAttribute('src', bumpCardUrl(crtIframeEl.getAttribute('src')));
+                    }
+                    crtIframeEl.setAttribute('title', 'YouTube video widget');
+                    const titleChip = widget.querySelector('[x-text="title"]');
+                    if (titleChip) titleChip.classList.add('tv-title-chip');
+                }
+
                 if (!hasXData || isOldFormat || !hasCrtIframe || widget.children.length === 0) {
                     let videoId = '';
                     let title = 'YouTube Player';
-                    
+                    let candidates = [];
+                    let searchQuery = '';
+
                     const xdata = widget.getAttribute('x-data') || '';
-                    const xdataMatch = xdata.match(/youtubePlayerWidget\s*\(\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')(?:\s*,\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))?/);
-                    if (xdataMatch) {
-                        const unquote = (raw) => {
-                            if (!raw) return '';
-                            if (raw.startsWith('"')) {
-                                try { return JSON.parse(raw); } catch (e) {}
+                    const callMatch = xdata.match(/youtubePlayerWidget\s*\(([\s\S]*)\)\s*$/);
+                    if (callMatch) {
+                        const args = [];
+                        let start = 0;
+                        let depth = 0;
+                        let quote = null;
+                        let escaped = false;
+                        const src = callMatch[1];
+                        for (let i = 0; i < src.length; i++) {
+                            const ch = src[i];
+                            if (quote) {
+                                if (escaped) escaped = false;
+                                else if (ch === '\\') escaped = true;
+                                else if (ch === quote) quote = null;
+                                continue;
                             }
-                            return raw.slice(1, -1).replace(/\\'/g, "'").replace(/\\"/g, '"');
+                            if (ch === '"' || ch === "'") { quote = ch; continue; }
+                            if (ch === '[' || ch === '{' || ch === '(') depth++;
+                            else if (ch === ']' || ch === '}' || ch === ')') depth--;
+                            else if (ch === ',' && depth === 0) {
+                                args.push(src.slice(start, i).trim());
+                                start = i + 1;
+                            }
+                        }
+                        if (src.slice(start).trim()) args.push(src.slice(start).trim());
+                        const lit = (raw, fallback) => {
+                            if (!raw) return fallback;
+                            try { return JSON.parse(raw); } catch (e) {}
+                            if ((raw[0] === '"' && raw.at(-1) === '"') || (raw[0] === "'" && raw.at(-1) === "'")) {
+                                return raw.slice(1, -1).replace(/\\'/g, "'").replace(/\\"/g, '"');
+                            }
+                            return fallback;
                         };
-                        videoId = unquote(xdataMatch[1]) || '';
-                        title = unquote(xdataMatch[2]) || title;
+                        videoId = lit(args[0], '') || '';
+                        title = lit(args[1], title) || title;
+                        const parsedCandidates = lit(args[2], []);
+                        candidates = Array.isArray(parsedCandidates)
+                            ? parsedCandidates.filter(id => typeof id === 'string' && id)
+                            : [];
+                        searchQuery = lit(args[3], '') || '';
                     }
                     
                     if (!videoId) {
@@ -4414,7 +4466,7 @@ document.addEventListener("DOMContentLoaded", () => {
                             newWidget.setAttribute(attr, widget.getAttribute(attr));
                         }
                     }
-                    newWidget.setAttribute('x-data', `youtubePlayerWidget(${JSON.stringify(videoId)}, ${JSON.stringify(title)})`);
+                    newWidget.setAttribute('x-data', `youtubePlayerWidget(${JSON.stringify(videoId)}, ${JSON.stringify(title)}, ${JSON.stringify(candidates)}, ${JSON.stringify(searchQuery)})`);
                     // Object form via setAttribute, same as the music twin:
                     // the derived TV window height is an Alpine binding and
                     // must survive the rebuild without wiping grid-column.
@@ -4422,12 +4474,10 @@ document.addEventListener("DOMContentLoaded", () => {
                     // Mirror of factory.render_youtube_player (2D Paper Negative
                     // TV window): the card owns the player and draws every
                     // state, so the rebuild is the 16:9 box + hover chips.
-                    // candidates/searchQuery keep their empty defaults — the
-                    // widget re-searches via title.
                     newWidget.innerHTML = `
                         <iframe x-ref="crt" :src="'/static/crt/player.html?v=3'" class="w-full h-full border-none block" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen title="YouTube video widget"></iframe>
 
-                        <div class="absolute top-2 left-2 z-20 max-w-[60%] truncate bg-black/60 text-emerald-300 font-mono text-[11px] px-2 py-0.5 rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none" x-text="title"></div>
+                        <div class="absolute top-2 left-2 z-20 max-w-[60%] truncate bg-black/60 text-emerald-300 font-mono text-[11px] px-2 py-0.5 rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none tv-title-chip" x-text="title"></div>
                         <button title="Close Widget" @click="window.WidgetManager.dismiss($el.closest('.widget-container'))" class="close-widget-btn absolute top-2 right-2 z-20 text-white/60 hover:text-white opacity-0 group-hover:opacity-100 transition-opacity">
                             <span class="material-symbols-outlined text-[1.1rem]">close</span>
                         </button>

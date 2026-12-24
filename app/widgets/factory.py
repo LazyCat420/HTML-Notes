@@ -1358,7 +1358,7 @@ def render_youtube_player(widget_id: str, config: dict) -> str:
              shell, hover chips and close button. -->
         <iframe x-ref="crt" :src="'/static/crt/player.html?v=3'" class="w-full h-full border-none block" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen title="YouTube video widget"></iframe>
 
-        <div class="absolute top-2 left-2 z-20 max-w-[55%] truncate bg-black/60 text-emerald-300 font-mono text-[11px] px-2 py-0.5 rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none" x-text="title"></div>
+        <div class="absolute top-2 left-2 z-20 max-w-[55%] truncate bg-black/60 text-emerald-300 font-mono text-[11px] px-2 py-0.5 rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none tv-title-chip" x-text="title"></div>
         <div class="absolute top-2 right-9 z-20 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
             <button title="Like in Wallgarden" @click="wallgardenFeedback('like')" class="bg-black/60 hover:bg-emerald-600/80 text-white/80 hover:text-white rounded px-1.5 py-0.5 text-[11px]" :class="wgState === 'like' ? 'bg-emerald-600/90 text-white' : ''">👍</button>
             <button title="Dislike in Wallgarden" @click="wallgardenFeedback('dislike')" class="bg-black/60 hover:bg-rose-600/80 text-white/80 hover:text-white rounded px-1.5 py-0.5 text-[11px]" :class="wgState === 'dislike' ? 'bg-rose-600/90 text-white' : ''">👎</button>

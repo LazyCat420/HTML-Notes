@@ -1,10 +1,10 @@
-"""End-to-end: asking the LIVE app for a video spawns a CRT television, and
-asking for a second video changes the channel — the tube goes to snow, the dial
-turns, and the new channel comes up.
+"""End-to-end: asking the LIVE app for a video spawns a 2D Paper Negative TV
+window, and asking for a second video changes the channel — the screen goes to
+snow and the new channel comes up.
 
 This is the user-visible flow, not an injected widget: it drives the real chat
 input and the real SSE turn, so it also proves the widget the server renders
-carries the CRT card and the derived 1.8182:1 box.
+carries the 2D TV card and the derived height (16:9 video + 34px controls).
 
 Requires the live stack: html-notes (:8035). Live check — not CI.
 
@@ -15,7 +15,8 @@ import time
 from playwright.sync_api import sync_playwright
 
 HOST = "http://10.0.0.16:8035"
-CABINET_ASPECT = 0.6 / 0.33
+TV_ASPECT = 16 / 9
+TV_CHROME_H = 34
 
 results, failures = [], 0
 
@@ -53,10 +54,14 @@ def static_on(fr):
 def widget_boxes(pg):
     return pg.evaluate("""() => [...document.querySelectorAll('.widget-container.youtube-player')].map(el => {
         const r = el.getBoundingClientRect();
-        return {id: el.id, w: r.width, h: r.height, ratio: r.width / r.height,
+        return {id: el.id, w: r.width, h: r.height, clientWidth: el.clientWidth,
                 iframes: el.querySelectorAll('iframe').length,
                 src: (el.querySelector('iframe') || {}).src || ''};
     })""")
+
+
+def derived_height(box):
+    return abs(box["h"] - (box["clientWidth"] / TV_ASPECT + TV_CHROME_H)) <= 2
 
 
 with sync_playwright() as p:
@@ -71,30 +76,30 @@ with sync_playwright() as p:
     try:
         pg.wait_for_function("() => document.querySelectorAll('.widget-container.youtube-player').length > 0",
                              timeout=180000)
-        check("a video ask spawns a CRT widget", True)
+        check("a video ask spawns a TV widget", True)
     except Exception:
-        check("a video ask spawns a CRT widget", False, "no .youtube-player appeared")
+        check("a video ask spawns a TV widget", False, "no .youtube-player appeared")
 
-    # The card may take a moment to load the GLB.
+    # The card is a plain same-origin document; wait for its screen to mount.
     deadline = time.time() + 60
     fr = None
     while time.time() < deadline:
         fr = crt_frame(pg)
         if fr is not None:
             try:
-                fr.wait_for_function("() => document.getElementById('mv') && document.getElementById('mv').loaded",
+                fr.wait_for_function("() => document.getElementById('card') && document.getElementById('screen')",
                                      timeout=20000)
                 break
             except Exception:
                 pass
         pg.wait_for_timeout(500)
-    check("the spawned widget is the CRT card", fr is not None and "crt/player.html" in (fr.url or ""),
+    check("the spawned widget is the 2D TV card", fr is not None and "crt/player.html" in (fr.url or ""),
           (fr.url if fr else "no frame"))
 
     boxes = widget_boxes(pg)
-    check("the spawned widget is 1.8182:1",
-          any(abs(b["ratio"] - CABINET_ASPECT) < 0.02 for b in boxes),
-          str([(round(b["w"]), round(b["h"]), round(b["ratio"], 3)) for b in boxes]))
+    check("the spawned widget derives its height from the 16:9 video area",
+          any(derived_height(b) for b in boxes),
+          str([(round(b["w"]), round(b["h"]), b["clientWidth"]) for b in boxes]))
     check("the spawned widget holds exactly one iframe (the card)",
           all(b["iframes"] == 1 for b in boxes), str([b["iframes"] for b in boxes]))
 
@@ -104,9 +109,9 @@ with sync_playwright() as p:
                                  " return (y && y.src && y.src.includes('embed'))"
                                  " || document.getElementById('nosig').classList.contains('on'); }",
                                  timeout=45000)
-            check("the tube tunes to the video (or NO SIGNAL if it blocks embedding)", True)
+            check("the screen tunes to the video (or NO SIGNAL if it blocks embedding)", True)
         except Exception:
-            check("the tube tunes to the video (or NO SIGNAL if it blocks embedding)", False)
+            check("the screen tunes to the video (or NO SIGNAL if it blocks embedding)", False)
 
     # ── second ask: the channel changes, and it looks like static ───────────
     pg.fill("#chat-input", "now play a video of a dog")
@@ -119,12 +124,12 @@ with sync_playwright() as p:
             saw_static = True
             break
         pg.wait_for_timeout(120)
-    check("changing the video puts snow on the tube", saw_static)
+    check("changing the video puts snow on the screen", saw_static)
 
     boxes2 = widget_boxes(pg)
-    check("every CRT widget is still 1.8182:1 after the second turn",
-          all(abs(b["ratio"] - CABINET_ASPECT) < 0.02 for b in boxes2),
-          str([(round(b["w"]), round(b["h"]), round(b["ratio"], 3)) for b in boxes2]))
+    check("every TV widget still derives height from its 16:9 video area after the second turn",
+          all(derived_height(b) for b in boxes2),
+          str([(round(b["w"]), round(b["h"]), b["clientWidth"]) for b in boxes2]))
 
     b.close()
 

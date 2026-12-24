@@ -1,11 +1,11 @@
-"""Live check: the YouTube widget IS a CRT cabinet, and the cabinet's own bezel
-is its resize grip.
+"""Live check: the YouTube widget is a 2D Paper Negative TV window.
 
-The card (app/static/crt/player.html) draws a 0.600 x 0.330 m TV edge to edge,
-so the widget must stay at 1.8182:1 and the tube must sit inside the frame
-(16:9, centred) at every size. The channel change is the product: a tune must
-put snow on the tube, spin the dial, swap the player, flash the tube on and
-show the OSD — and a second tune must do it again.
+The card (app/static/crt/player.html) is a plain 16:9 screen plus a separate
+34px control row; the widget's height is derived from its width as
+width / (16/9) + 34 and its own corner grip is the only resize surface.
+The channel change is the product: a tune must put snow on the screen, swap
+the player, flash the tube on and show the OSD — and a second tune must do it
+again.
 
 Requires the live stack: html-notes (:8035). Run against the deployed app.
 Run: .venv/bin/python scripts/youtube_crt_check.py
@@ -19,7 +19,8 @@ from playwright.sync_api import sync_playwright
 
 HOST = os.environ.get("HN_HOST", "http://10.0.0.16:8035")
 WIDGET_ID = "crt-live-check"
-CABINET_ASPECT = 0.6 / 0.33           # 1.8182 — the widget's height follows it
+TV_ASPECT = 16 / 9
+TV_CHROME_H = 34
 VIDEO_A, VIDEO_B = "dQw4w9WgXcQ", "9bZkp7q19f0"
 
 results, failures = [], 0
@@ -45,8 +46,8 @@ INJECT = """
   el.setAttribute('x-data', `youtubePlayerWidget(${JSON.stringify(va)}, "Test Channel")`);
   el.setAttribute(':style', "{ height: tvHeight + 'px' }");
   el.innerHTML = `
-    <iframe x-ref="crt" :src="'/static/crt/player.html?v=1'" class="w-full h-full border-none block" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen title="YouTube on a CRT"></iframe>
-    <div class="absolute top-2 left-2 z-20 max-w-[60%] truncate bg-black/60 text-emerald-300 font-mono text-[11px] px-2 py-0.5 rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none" x-text="title"></div>
+    <iframe x-ref="crt" :src="'/static/crt/player.html?v=3'" class="w-full h-full border-none block" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen title="YouTube video widget"></iframe>
+    <div class="absolute top-2 left-2 z-20 max-w-[60%] truncate bg-black/60 text-emerald-300 font-mono text-[11px] px-2 py-0.5 rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none tv-title-chip" x-text="title"></div>
     <button title="Close Widget" @click="window.WidgetManager.dismiss($el.closest('.widget-container'))" class="close-widget-btn absolute top-2 right-2 z-20 text-white/60 hover:text-white opacity-0 group-hover:opacity-100 transition-opacity">
       <span class="material-symbols-outlined text-[1.1rem]">close</span>
     </button>`;
@@ -69,6 +70,7 @@ MEASURE = """
   const saved = (JSON.parse(localStorage.getItem('widget_sizes') || '{}'))[id] || null;
   return {
     w: r.width, h: r.height, ratio: r.width / r.height,
+    clientWidth: el.clientWidth,
     gridColumn: el.style.gridColumn || '',
     inlineHeight: el.style.height || '',
     radius: cs.borderTopLeftRadius,
@@ -89,23 +91,30 @@ MEASURE = """
 
 CARD = """
 () => {
-  const mv = document.getElementById('mv');
+  const card = document.getElementById('card');
   const screen = document.getElementById('screen');
+  const controls = document.getElementById('controls');
   const sr = screen ? screen.getBoundingClientRect() : null;
+  const cr = controls ? controls.getBoundingClientRect() : null;
+  const kc = card ? card.getBoundingClientRect() : null;
   const yt = document.getElementById('yt');
   const st = document.getElementById('static');
   const stc = st ? getComputedStyle(st) : null;
   const osd = document.getElementById('osd');
   const nosig = document.getElementById('nosig');
+  const ns = nosig ? getComputedStyle(nosig) : null;
   return {
-    loaded: !!(mv && mv.loaded),
-    cardW: document.getElementById('card').getBoundingClientRect().width,
-    cardH: document.getElementById('card').getBoundingClientRect().height,
+    cardW: kc ? kc.width : 0,
+    cardH: kc ? kc.height : 0,
     screen: sr ? {x: sr.x, y: sr.y, w: sr.width, h: sr.height} : null,
     screenRatio: sr ? sr.width / sr.height : 0,
+    controls: cr ? {x: cr.x, y: cr.y, w: cr.width, h: cr.height} : null,
     ytSrc: yt ? (yt.src || '') : '',
     ytVisible: yt ? (getComputedStyle(yt).visibility !== 'hidden' && getComputedStyle(yt).opacity !== '0' && getComputedStyle(yt).display !== 'none') : false,
     staticOn: stc ? (stc.opacity !== '0' && stc.display !== 'none') : false,
+    staticZ: stc ? stc.zIndex : '',
+    staticPointerEvents: stc ? stc.pointerEvents : '',
+    nosigZ: ns ? ns.zIndex : '',
     osdText: osd ? osd.textContent : '',
     osdOn: osd ? osd.classList.contains('on') : false,
     nosigOn: nosig ? nosig.classList.contains('on') : false,
@@ -115,20 +124,8 @@ CARD = """
 }
 """
 
-KNOB = """
-(name) => {
-  const mv = document.getElementById('mv');
-  const sym = Object.getOwnPropertySymbols(mv).find(s => String(s).includes('scene'));
-  const scene = sym ? mv[sym] : null;
-  let node = null;
-  if (scene && scene.getObjectByName) node = scene.getObjectByName(name);
-  return node ? node.rotation.z : null;
-}
-"""
-
 
 def card_frame(pg, timeout_ms=25000):
-    import time
     deadline = time.time() + timeout_ms / 1000.0
     while time.time() < deadline:
         for f in pg.frames:
@@ -136,6 +133,17 @@ def card_frame(pg, timeout_ms=25000):
                 return f
         pg.wait_for_timeout(200)
     return None
+
+
+def grip_box(fr):
+    """Page-viewport coordinates of the card's own resize grip."""
+    return fr.evaluate("""
+      () => {
+        const g = document.getElementById('resize-grip').getBoundingClientRect();
+        const f = window.frameElement.getBoundingClientRect();
+        return {x: f.x + g.x, y: f.y + g.y, w: g.width, h: g.height};
+      }
+    """)
 
 
 def report():
@@ -155,45 +163,42 @@ with sync_playwright() as p:
     pg.wait_for_function("() => window.Alpine && window.WidgetResizer")
     pg.evaluate(INJECT, {"id": WIDGET_ID, "video": VIDEO_A})
     fr = card_frame(pg)
-    check("the CRT card loads inside the widget", fr is not None)
+    check("the 2D TV card loads inside the widget", fr is not None)
     if fr is None:
-        print("\n".join(f"{'✓' if ok else '✗'} {n} {d}" for ok, n, d in results))
+        b.close()
         sys.exit(1)
-    fr.wait_for_function("() => document.getElementById('mv') && document.getElementById('mv').loaded",
-                         timeout=30000)
+    fr.wait_for_function("() => document.getElementById('card') && document.getElementById('screen')",
+                         timeout=15000)
 
-    # ── the box is the cabinet ──────────────────────────────────────────────
+    # ── the widget is the framed 16:9 window plus controls ──────────────────
     m = pg.evaluate(MEASURE, WIDGET_ID)
-    check("the widget is the cabinet's 1.8182:1", abs(m["ratio"] - CABINET_ASPECT) < 0.02,
-          f"{m['w']:.0f}x{m['h']:.0f} ratio {m['ratio']:.4f}")
-    check("no corner grip on the cabinet", not m["handle"])
-    check("no holographic frame or border drawn around it",
-          m["radius"] in ("0px", "") and m["borderWidth"] in ("0px", "")
-          and m["bgImage"] == "none" and m["boxShadow"] == "none"
-          and m["afterContent"] in ("none", ""),
-          f"radius={m['radius']} border={m['borderWidth']} bg={m['bgImage'][:24]} after={m['afterContent']}")
-    check("the card iframe has no border or panel background",
-          m["iframeBorder"] in ("0px", "") and m["iframeBg"] in ("rgba(0, 0, 0, 0)", "transparent"),
-          f"border={m['iframeBorder']} bg={m['iframeBg']}")
-    check("one iframe: the card owns the player", m["iframes"] == 1, str(m["iframes"]))
-    check("the iframe is the CRT card", "crt/player.html" in m["src"], m["src"])
+    video_h = m["h"] - TV_CHROME_H
+    check("the widget height is the 16:9 video area plus the 34px controls",
+          abs(m["h"] - (m["clientWidth"] / TV_ASPECT + TV_CHROME_H)) <= 2,
+          f"{m['w']:.0f}x{m['h']:.0f} client={m['clientWidth']} expected={m['clientWidth'] / TV_ASPECT + TV_CHROME_H:.1f}")
+    check("no corner grip on the frame (the TV card owns its grip)", not m["handle"])
+    check("the paper shell is rounded and drawn as a non-layout ring",
+          m["radius"] == "24px" and m["borderWidth"] == "0px"
+          and "232, 230, 223" in m["boxShadow"] and m["afterContent"] in ("none", ""),
+          f"radius={m['radius']} border={m['borderWidth']} shadow={m['boxShadow'][:60]} after={m['afterContent']}")
+    check("the TV keeps its own 16:9 iframe in the shell",
+          m["iframes"] == 1 and m["iframeBorder"] in ("0px", "")
+          and "crt/player.html?v=3" in m["src"],
+          f"iframes={m['iframes']} border={m['iframeBorder']} src={m['src']}")
 
-    # ── the tube sits inside the frame, 16:9 ────────────────────────────────
+    # ── the screen is 16:9 and the control row is outside it ───────────────
     c = fr.evaluate(CARD)
-    check("the GLB is loaded in the card", c["loaded"])
-    check("the tube is 16:9", abs(c["screenRatio"] - 16 / 9) < 0.06, f"{c['screenRatio']:.3f}")
-    check("the tube sits inside the frame",
-          c["screen"]["x"] > 0 and c["screen"]["y"] > 0
-          and c["screen"]["x"] + c["screen"]["w"] < c["cardW"]
-          and c["screen"]["y"] + c["screen"]["h"] < c["cardH"],
-          f"screen {c['screen']} in card {c['cardW']:.0f}x{c['cardH']:.0f}")
+    check("the screen is 16:9", abs(c["screenRatio"] - TV_ASPECT) < 0.02, f"{c['screenRatio']:.3f}")
+    check("the controls are a separate 34px row below the screen",
+          c["controls"]["h"] == TV_CHROME_H
+          and c["controls"]["y"] >= c["screen"]["y"] + c["screen"]["h"] - 1,
+          f"screen={c['screen']} controls={c['controls']}")
 
-    # ── first tune: static, then the player, then the OSD ───────────────────
+    # ── first tune: snow, then the player, then the OSD ─────────────────────
     fr.wait_for_function("() => document.getElementById('yt') && document.getElementById('yt').src.includes('embed')",
                          timeout=25000)
     c = fr.evaluate(CARD)
     check("the tuned player carries the video id", VIDEO_A in c["ytSrc"], c["ytSrc"][:80])
-    # The OSD is a 3 s flash on reveal, so it must be caught, not sampled late.
     try:
         fr.wait_for_function("() => { const o = document.getElementById('osd');"
                              " return o.classList.contains('on') && /CH \\d\\d/.test(o.textContent); }",
@@ -212,16 +217,14 @@ with sync_playwright() as p:
             saw_static = True
             break
         pg.wait_for_timeout(50)
-    check("changing the channel puts snow on the tube", saw_static)
+    check("changing the channel puts snow on the screen", saw_static)
     fr.wait_for_function("(v) => { const y = document.getElementById('yt'); return y && y.src.includes(v); }",
                          arg=VIDEO_B, timeout=25000)
     c = fr.evaluate(CARD)
     check("the new channel is playing", VIDEO_B in c["ytSrc"], c["ytSrc"][:80])
-    # On a live page a blocked embed walks the candidate list, so the tube can
-    # land past the channel that was asked for, and each new tune restarts the
-    # 3 s OSD. Poll until the OSD, the dial and the widget's own tune counter
-    # agree — that is the invariant, not a fixed channel number.
-    import re
+    # On a live page a blocked embed walks the candidate list, so the screen can
+    # land past the channel asked for; each tune restarts the OSD. Poll until
+    # the 1-based OSD channel and the parent's zero-based tune index agree.
     agreed = False
     last = ""
     deadline = time.time() + 60
@@ -229,16 +232,12 @@ with sync_playwright() as p:
         c = fr.evaluate(CARD)
         tuned = pg.evaluate("() => window.__crt.attemptedIds.length - 1")
         m = re.search(r"CH (\d+)", c["osdText"] or "")
-        if c["osdOn"] and m and int(m.group(1)) == tuned:
-            ang = fr.evaluate(KNOB, "TV_CH_KNOB")
-            if ang is not None and abs(ang - tuned * 3.14159265 / 6) < 0.06:
-                agreed = True
-                break
-            last = f"dial {ang} for CH {tuned}"
-        else:
-            last = f"OSD {c['osdText']!r} on={c['osdOn']} vs tuned {tuned}"
+        if c["osdOn"] and m and int(m.group(1)) == tuned + 1:
+            agreed = True
+            break
+        last = f"OSD {c['osdText']!r} on={c['osdOn']} vs tuned {tuned} (display {tuned + 1})"
         pg.wait_for_timeout(200)
-    check("the OSD, the dial and the tune counter agree", agreed, last)
+    check("the OSD channel and the tune counter agree", agreed, last)
 
     # ── a dead channel: NO SIGNAL + the watch link ──────────────────────────
     pg.evaluate("() => { window.__crt.watchUrl = 'https://www.youtube.com/watch?v=x';"
@@ -247,10 +246,14 @@ with sync_playwright() as p:
     c = fr.evaluate(CARD)
     check("a dead channel shows NO SIGNAL", c["nosigOn"], c["nosigMsg"])
     check("the no-signal screen offers the video's page", "on" in c["nosigLink"], c["nosigLink"])
+    check("the NO SIGNAL panel is not covered by snow",
+          c["staticPointerEvents"] == "none"
+          and (int(c["nosigZ"] or 0) > int(c["staticZ"] or 0) or not c["staticOn"]),
+          f"nosigZ={c['nosigZ']} staticZ={c['staticZ']} staticOn={c['staticOn']}")
 
-    # ── bezel drag: the cabinet's own bezel is the grip ─────────────────────
-    box = fr.evaluate("() => { const r = document.getElementById('mv').getBoundingClientRect(); return {x: r.x, y: r.y, w: r.width, h: r.height}; }")
-    sx, sy = box["x"] + box["w"] - 8, box["y"] + box["h"] / 2
+    # ── corner-grip drag widens the window by grid columns ──────────────────
+    box = grip_box(fr)
+    sx, sy = box["x"] + box["w"] / 2, box["y"] + box["h"] / 2
     pg.mouse.move(sx, sy)
     pg.mouse.down()
     for i in range(1, 7):
@@ -259,29 +262,34 @@ with sync_playwright() as p:
     pg.mouse.up()
     pg.wait_for_timeout(300)
     m = pg.evaluate(MEASURE, WIDGET_ID)
-    check("dragging the bezel widens the widget", m["gridColumn"].startswith("span ") and m["gridColumn"] != "span 2",
+    check("dragging the TV grip widens the widget", m["gridColumn"].startswith("span ") and m["gridColumn"] != "span 2",
           m["gridColumn"])
     check("the saved size is columns only", m["saved"] is not None and set(m["saved"]) == {"cols"},
           str(m["saved"]))
-    check("the widened widget is still 1.8182:1", abs(m["ratio"] - CABINET_ASPECT) < 0.02,
-          f"{m['w']:.0f}x{m['h']:.0f} ratio {m['ratio']:.4f}")
+    check("the widened widget still derives its height from the width",
+          abs(m["h"] - (m["clientWidth"] / TV_ASPECT + TV_CHROME_H)) <= 2,
+          f"{m['w']:.0f}x{m['h']:.0f}")
     check("the drag leaves no outline", not m["bezelClass"])
     fr.wait_for_timeout(400)
     c = fr.evaluate(CARD)
-    check("the tube still fits the wider frame",
-          c["screen"]["x"] > 0 and c["screen"]["x"] + c["screen"]["w"] < c["cardW"],
-          f"screen {c['screen']} in card {c['cardW']:.0f}")
+    check("the screen still fits the wider frame",
+          c["screen"]["x"] >= 0 and c["screen"]["x"] + c["screen"]["w"] <= c["cardW"] + 1
+          and abs(c["screenRatio"] - TV_ASPECT) < 0.02,
+          f"screen {c['screen']} in card {c['cardW']:.0f}x{c['cardH']:.0f}")
 
-    # ── double-click resets ────────────────────────────────────────────────
-    fr.dblclick("#mv", position={"x": box["w"] * 0.05, "y": box["h"] * 0.95})
+    # ── double-click on the grip resets ─────────────────────────────────────
+    box = grip_box(fr)
+    pg.mouse.dblclick(box["x"] + box["w"] / 2, box["y"] + box["h"] / 2)
     pg.wait_for_timeout(500)
     m = pg.evaluate(MEASURE, WIDGET_ID)
-    check("double-clicking the cabinet drops the saved size",
+    check("double-clicking the grip drops the saved size",
           m["gridColumn"] == "" and m["saved"] is None, f"grid={m['gridColumn']} saved={m['saved']}")
     check("…and the height is still the derived one",
-          m["inlineHeight"].endswith("px") and abs(m["h"] - round(m["w"] / CABINET_ASPECT)) <= 2,
+          m["inlineHeight"].endswith("px")
+          and abs(m["h"] - (m["clientWidth"] / TV_ASPECT + TV_CHROME_H)) <= 2,
           f"inline={m['inlineHeight']} {m['w']:.0f}x{m['h']:.0f}")
-    check("…still 1.8182:1", abs(m["ratio"] - CABINET_ASPECT) < 0.02, f"{m['ratio']:.4f}")
+    check("…still a 16:9 screen above the 34px control row",
+          abs(m["h"] - (m["clientWidth"] / TV_ASPECT + TV_CHROME_H)) <= 2, f"{m['w']:.0f}x{m['h']:.0f}")
 
     b.close()
 

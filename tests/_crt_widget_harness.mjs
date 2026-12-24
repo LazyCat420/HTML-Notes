@@ -6,7 +6,7 @@
 
 import { loadFactory } from "./_music_widget_harness.mjs";
 
-export function crtElement(width, height = Math.round(width / (0.6 / 0.33))) {
+export function crtElement(width, height = Math.round(width / (16 / 9) + 34)) {
   const classes = new Set(["widget-container", "youtube-player"]);
   const grid = { id: "dashboard-grid" };
   // A real CSSStyleDeclaration treats style.gridColumn and
