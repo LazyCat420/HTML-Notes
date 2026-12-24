@@ -8,19 +8,9 @@ document.addEventListener('alpine:init', () => {
             const el = widgetContext.$el;
             if (!el || !el.id) return;
             // clientWidth, not getBoundingClientRect: initial entry animation scales the card to ~0.98.
-            // offsetWidth (layout width) minus clientWidth gives the horizontal
-            // border total; a uniform frame has the same vertical total, which
-            // the border-box height must include.
-            const measured = el.clientWidth || el.getBoundingClientRect().width;
-            const outerWidth = el.offsetWidth || measured;
-            const frameY = Math.max(0, outerWidth - measured);
-            if (measured > 40) {
-                // chromeHeight is the non-video card row (the TV control strip),
-                // which sits outside the screen inside the iframe. Narrow tracks
-                // floor the screen height (video letterboxes there) so the
-                // embedded YouTube viewport never drops below 200px tall.
-                const videoHeight = Math.max(minVideoHeight, Math.round(measured / aspectRatio));
-                const nextHeight = Math.max(minHeight, videoHeight + chromeHeight + frameY);
+            const width = el.clientWidth || el.getBoundingClientRect().width;
+            if (width > 40) {
+                const nextHeight = Math.max(minHeight, Math.max(minVideoHeight, Math.round(width / aspectRatio)) + chromeHeight + Math.max(0, (el.offsetWidth || width) - width));
                 if (nextHeight !== widgetContext[heightProp]) widgetContext[heightProp] = nextHeight;
             }
         };
@@ -2913,8 +2903,6 @@ document.addEventListener('alpine:init', () => {
         // would letterbox or crop the video. Narrow tracks keep a 200px screen
         // floor so YouTube's embedded viewport stays usable (video letterboxes).
         const TV_ASPECT = 16 / 9;
-        const TV_CHROME_H = 34;
-        const TV_MIN_VIDEO_H = 200;
         return {
         videoId: initialVideoId,
         isLoading: false,
@@ -2952,13 +2940,13 @@ document.addEventListener('alpine:init', () => {
             // the width. Same clientWidth-not-rect rule as the music deck:
             // the first adopt() runs while the entry animation scales the
             // widget to ~0.98, and a rect read there would size it short.
+            // The 34px control strip sits below the screen; 200px is
+            // YouTube's minimum embedded viewport height on narrow tracks.
             attachAspectRatioFrameObserver(this, {
-                aspectRatio: TV_ASPECT,
-                heightProp: 'tvBaseH',
+                aspectRatio: TV_ASPECT, heightProp: 'tvBaseH',
                 listenerProp: 'tvResizeListener',
                 observerProp: 'tvFitObserver',
-                chromeHeight: TV_CHROME_H,
-                minVideoHeight: TV_MIN_VIDEO_H,
+                chromeHeight: 34, minVideoHeight: 200,
             });
 
             if (this.videoId) {

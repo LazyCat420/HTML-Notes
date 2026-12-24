@@ -165,7 +165,7 @@ test("SpeechRecognition wake-word guards isSecureContext and backs off instead o
 test("Round 1 cross-review fixes: lamps z-index, eager boot guard, CRT import fallback, volume push skips library scan", async () => {
   // R1-F3: Walkman lamps must sit above model-viewer (z-index:1)
   assert.match(walkmanHtml, /\.lamp\{[^}]*z-index:\s*2/, "Walkman .lamp overlays must paint above model-viewer");
-  // R1-F4 & R2-F1: The Walkman sets loading=eager inside its boot slot, guards disconnect/pagehide, and re-enqueues on slow import
+  // The Walkman sets loading=eager inside its boot slot, guards disconnect/pagehide, and re-enqueues on slow import
   for (const [name, html] of [["walkman", walkmanHtml]]) {
     assert.ok(html.includes("mv.setAttribute('loading', 'eager')"), `${name} must force eager load while owning boot slot`);
     assert.ok(html.includes("if (abandoned || !mv.isConnected) return;"), `${name} must ignore late import resolution after pagehide/disconnect`);
