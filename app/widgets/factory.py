@@ -1360,8 +1360,8 @@ def render_youtube_player(widget_id: str, config: dict) -> str:
 
         <div class="absolute top-2 left-2 z-20 max-w-[55%] truncate bg-black/60 text-emerald-300 font-mono text-[11px] px-2 py-0.5 rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none tv-title-chip" x-text="title"></div>
         <div class="absolute top-2 right-9 z-20 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-            <button title="Like in Wallgarden" @click="wallgardenFeedback('like')" class="bg-black/60 hover:bg-emerald-600/80 text-white/80 hover:text-white rounded px-1.5 py-0.5 text-[11px]" :class="wgState === 'like' ? 'bg-emerald-600/90 text-white' : ''">👍</button>
-            <button title="Dislike in Wallgarden" @click="wallgardenFeedback('dislike')" class="bg-black/60 hover:bg-rose-600/80 text-white/80 hover:text-white rounded px-1.5 py-0.5 text-[11px]" :class="wgState === 'dislike' ? 'bg-rose-600/90 text-white' : ''">👎</button>
+            <button title="Like in Wallgarden" @click="wallgardenFeedback('like')" class="bg-black/60 hover:bg-emerald-600/80 text-white/80 hover:text-white rounded px-1.5 py-0.5 text-[11px]" :class="wgState === 'like' ? 'bg-emerald-600/90 text-white' : ''" :aria-pressed="wgState === 'like'">👍</button>
+            <button title="Dislike in Wallgarden" @click="wallgardenFeedback('dislike')" class="bg-black/60 hover:bg-rose-600/80 text-white/80 hover:text-white rounded px-1.5 py-0.5 text-[11px]" :class="wgState === 'dislike' ? 'bg-rose-600/90 text-white' : ''" :aria-pressed="wgState === 'dislike'">👎</button>
             <button title="Save to Wallgarden Queue" @click="wallgardenFeedback('queue_add')" class="bg-black/60 hover:bg-indigo-600/80 text-white/80 hover:text-white rounded px-1.5 py-0.5 text-[11px]">+Q</button>
         </div>
         <button title="Close Widget" @click="window.WidgetManager.dismiss($el.closest('.widget-container'))" class="close-widget-btn absolute top-2 right-2 z-20 text-white/60 hover:text-white opacity-0 group-hover:opacity-100 transition-opacity">

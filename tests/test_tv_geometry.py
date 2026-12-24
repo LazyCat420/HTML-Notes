@@ -16,6 +16,12 @@ def test_shared_geometry_matches_js_rounding_and_mobile_floor():
     # 294px inner width floors the video at 200px -> 254px outer height.
     assert expected_height(294) == 254
     assert derived_height({"clientWidth": 294, "h": 254}) is True
+    root = Path(__file__).resolve().parent.parent / "scripts"
+    for name in ("youtube_crt_check.py", "youtube_crt_flow_check.py"):
+        source = (root / name).read_text()
+        assert "from tv_geometry import" in source, f"{name} must import shared geometry"
+        assert "def expected_height(" not in source, f"{name} must not duplicate expected_height"
+        assert "def derived_height(" not in source, f"{name} must not duplicate derived_height"
 
 
 def test_shadow_guard_rejects_serialized_outward_ring():
@@ -25,3 +31,10 @@ def test_shadow_guard_rejects_serialized_outward_ring():
         "rgb(5, 5, 5) 0px 2px 0px 0px, rgba(0, 0, 0, 0.48) 0px 18px 46px 0px"
     ) is False
     assert shadow_has_outward_spread("none") is False
+
+
+def test_shadow_guard_skips_inset_layers():
+    assert shadow_has_outward_spread("rgb(17, 17, 17) 0px 0px 0px 2px inset") is False
+    assert shadow_has_outward_spread(
+        "rgb(17, 17, 17) 0px 0px 0px 2px inset, rgb(232, 230, 223) 0px 0px 0px 10px"
+    ) is True

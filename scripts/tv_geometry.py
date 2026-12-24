@@ -37,6 +37,8 @@ def shadow_has_outward_spread(box_shadow: str) -> bool:
     cleaned = re.sub(r"rgba?\([^)]*\)", "", box_shadow)
     cleaned = re.sub(r"#[0-9a-fA-F]{3,8}", "", cleaned)
     for layer in cleaned.split(","):
+        if re.search(r"\binset\b", layer):
+            continue
         lengths = [float(match) for match in _LENGTH_RE.findall(layer)]
         if len(lengths) >= 4 and lengths[3] > 0:
             return True

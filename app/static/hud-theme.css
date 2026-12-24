@@ -1626,6 +1626,14 @@ body.rail-expanded .rail-settings-drawer {
     color: var(--pn-carbon) !important;
 }
 
+/* Invert the active Wallgarden selection so the recorded choice is visible. */
+:root body .widget-container.youtube-player[class] .bg-black\/60[aria-pressed="true"] {
+    background-color: var(--pn-bone) !important;
+    border-color: var(--pn-carbon) !important;
+    box-shadow: inset 0 0 0 2px var(--pn-carbon) !important;
+    color: var(--pn-carbon) !important;
+}
+
 :root body .widget-container.youtube-player[class] .tv-title-chip {
     background: var(--pn-bone) !important;
     color: var(--pn-carbon) !important;

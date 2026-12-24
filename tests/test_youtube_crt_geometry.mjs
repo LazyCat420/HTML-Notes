@@ -74,6 +74,19 @@ test("TV hover chips outrank the generic Paper Negative foreground rules", () =>
   assert.ok(hoverChipAt > genericAt, "hover chip wrapper must outrank the generic palette rules");
 });
 
+test("Wallgarden active selection stays visible on the TV", () => {
+  const factory = readFileSync(join(here, "..", "app", "widgets", "factory.py"), "utf8");
+  assert.match(factory, /:aria-pressed="wgState === 'like'"/);
+  assert.match(factory, /:aria-pressed="wgState === 'dislike'"/);
+  const baseAt = hudThemeCss.indexOf(':root body .widget-container.youtube-player[class] .bg-black\\/60 {');
+  const selectedAt = hudThemeCss.indexOf(':root body .widget-container.youtube-player[class] .bg-black\\/60[aria-pressed="true"]');
+  assert.ok(baseAt > 0 && selectedAt > baseAt, "selected rule must follow the base chip rule");
+  const decl = hudThemeCss.slice(selectedAt, hudThemeCss.indexOf("}", selectedAt));
+  assert.match(decl, /box-shadow:\s*inset 0 0 0 2px var\(--pn-carbon\)\s*!important/,
+    "active feedback needs a monochrome outline distinct from the idle chip");
+  assert.match(decl, /color:\s*var\(--pn-carbon\)\s*!important/);
+});
+
 test("height is the 16:9 inner video area plus controls and the 20px vertical paper border", async () => {
   const { w } = await mountCrt(732);
   assert.equal(w.$el.clientWidth, 712, "732px outer width minus two 10px paper borders");
