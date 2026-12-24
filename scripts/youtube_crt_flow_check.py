@@ -4,7 +4,8 @@ snow and the new channel comes up.
 
 This is the user-visible flow, not an injected widget: it drives the real chat
 input and the real SSE turn, so it also proves the widget the server renders
-carries the 2D TV card and the derived height (16:9 video + 34px controls).
+carries the 2D TV card and the derived height (16:9 video, 200px floor,
+34px controls, 20px paper border).
 
 Requires the live stack: html-notes (:8035). Live check — not CI.
 
@@ -14,11 +15,9 @@ import sys
 import time
 from playwright.sync_api import sync_playwright
 
+from tv_geometry import TV_ASPECT, derived_height, expected_height
+
 HOST = "http://10.0.0.16:8035"
-TV_ASPECT = 16 / 9
-TV_CHROME_H = 34
-TV_FRAME_BORDER = 10
-TV_MIN_VIDEO_H = 200
 
 results, failures = [], 0
 
@@ -60,15 +59,6 @@ def widget_boxes(pg):
                 iframes: el.querySelectorAll('iframe').length,
                 src: (el.querySelector('iframe') || {}).src || ''};
     })""")
-
-
-def expected_height(client_width):
-    video_h = max(TV_MIN_VIDEO_H, round(client_width / TV_ASPECT))
-    return video_h + TV_CHROME_H + 2 * TV_FRAME_BORDER
-
-
-def derived_height(box):
-    return abs(box["h"] - expected_height(box["clientWidth"])) <= 2
 
 
 with sync_playwright() as p:

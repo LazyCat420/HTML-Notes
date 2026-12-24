@@ -1605,25 +1605,28 @@ body.rail-expanded .rail-settings-drawer {
     border-radius: 14px !important;
 }
 
-:root body .widget-container.youtube-player .close-widget-btn {
+/* [class] matches the (0,5,1) specificity of the generic Paper Negative
+   foreground rules above; these rules come later, so the paper-backed TV
+   overlays keep dark carbon ink on the bone chips. */
+:root body .widget-container.youtube-player[class] .close-widget-btn {
     color: var(--pn-carbon) !important;
     background: var(--pn-bone) !important;
     border-radius: 8px !important;
     padding: 2px !important;
 }
 
-:root body .widget-container.youtube-player .group-hover\:opacity-100 {
+:root body .widget-container.youtube-player[class] .group-hover\:opacity-100 {
     color: var(--pn-carbon) !important;
 }
 
-:root body .widget-container.youtube-player .bg-black\/60 {
+:root body .widget-container.youtube-player[class] .bg-black\/60 {
     background-color: var(--pn-bone) !important;
     border: 1px solid var(--pn-carbon) !important;
     border-radius: 6px !important;
     color: var(--pn-carbon) !important;
 }
 
-:root body .widget-container.youtube-player .tv-title-chip {
+:root body .widget-container.youtube-player[class] .tv-title-chip {
     background: var(--pn-bone) !important;
     color: var(--pn-carbon) !important;
     border: 1px solid var(--pn-carbon) !important;

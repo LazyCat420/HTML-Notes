@@ -1,8 +1,9 @@
 """Live check: the YouTube widget is a 2D Paper Negative TV window.
 
 The card (app/static/crt/player.html) is a plain 16:9 screen plus a separate
-34px control row; the widget's height is derived from its width as
-width / (16/9) + 34 and its own corner grip is the only resize surface.
+34px control row; the widget's height is max(200px, inner width / (16/9)) +
+34px controls + 20px paper border, and its own corner grip is the only resize
+surface.
 The channel change is the product: a tune must put snow on the screen, swap
 the player, flash the tube on and show the OSD — and a second tune must do it
 again.
@@ -17,22 +18,17 @@ import sys
 import time
 from playwright.sync_api import sync_playwright
 
+from tv_geometry import (
+    TV_ASPECT,
+    TV_CHROME_H,
+    derived_height,
+    expected_height,
+    shadow_has_outward_spread,
+)
+
 HOST = os.environ.get("HN_HOST", "http://10.0.0.16:8035")
 WIDGET_ID = "crt-live-check"
-TV_ASPECT = 16 / 9
-TV_CHROME_H = 34
-TV_FRAME_BORDER = 10
-TV_MIN_VIDEO_H = 200
 VIDEO_A, VIDEO_B = "dQw4w9WgXcQ", "9bZkp7q19f0"
-
-
-def expected_height(client_width):
-    video_h = max(TV_MIN_VIDEO_H, round(client_width / TV_ASPECT))
-    return video_h + TV_CHROME_H + 2 * TV_FRAME_BORDER
-
-
-def derived_height(m):
-    return abs(m["h"] - expected_height(m["clientWidth"])) <= 2
 
 results, failures = [], 0
 
@@ -191,7 +187,8 @@ with sync_playwright() as p:
     check("the paper shell is rounded with a 10px layout border",
           m["radius"] == "24px" and m["borderWidth"] == "10px"
           and "232, 230, 223" in m["borderColor"]
-          and "0 0 0 10px" not in m["boxShadow"] and m["afterContent"] in ("none", ""),
+          and not shadow_has_outward_spread(m["boxShadow"])
+          and m["afterContent"] in ("none", ""),
           f"radius={m['radius']} border={m['borderWidth']} color={m['borderColor']} shadow={m['boxShadow'][:60]} after={m['afterContent']}")
     check("the TV keeps its own 16:9 iframe in the shell",
           m["iframes"] == 1 and m["iframeBorder"] in ("0px", "")

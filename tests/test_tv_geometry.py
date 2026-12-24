@@ -1,0 +1,27 @@
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+
+from tv_geometry import (  # noqa: E402
+    expected_height,
+    derived_height,
+    shadow_has_outward_spread,
+)
+
+
+def test_shared_geometry_matches_js_rounding_and_mobile_floor():
+    # 712px inner width -> 401px video + 34px controls + 20px borders = 455px.
+    assert expected_height(712) == 455
+    # 294px inner width floors the video at 200px -> 254px outer height.
+    assert expected_height(294) == 254
+    assert derived_height({"clientWidth": 294, "h": 254}) is True
+
+
+def test_shadow_guard_rejects_serialized_outward_ring():
+    # Chrome serializes a 10px spread ring with px units on every length.
+    assert shadow_has_outward_spread("rgb(232, 230, 223) 0px 0px 0px 10px") is True
+    assert shadow_has_outward_spread(
+        "rgb(5, 5, 5) 0px 2px 0px 0px, rgba(0, 0, 0, 0.48) 0px 18px 46px 0px"
+    ) is False
+    assert shadow_has_outward_spread("none") is False

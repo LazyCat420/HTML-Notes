@@ -54,6 +54,24 @@ test("Paper Negative shell uses a layout border so adjacent frames keep their gu
     "hover may change frame color, never frame geometry");
   assert.match(hudThemeCss, /\[class\]\s*\[class\*="text-white\/"\]\s*\{/,
     "light-theme opacity text overrides must be answered on the carbon face");
+  const tvRuleAt = hudThemeCss.indexOf(":root body .widget-container.youtube-player {");
+  assert.ok(tvRuleAt > 0, "TV shell rule must exist");
+  const tvDecl = hudThemeCss.slice(tvRuleAt, hudThemeCss.indexOf("}", tvRuleAt));
+  assert.match(tvDecl, /min-width:\s*0\s*!important/,
+    "the TV must be allowed to fit narrow tracks");
+  assert.ok(!/min-width:\s*356px/.test(hudThemeCss), "no restored 356px TV minimum width");
+});
+
+test("TV hover chips outrank the generic Paper Negative foreground rules", () => {
+  const genericAt = hudThemeCss.indexOf('[class] [class*="text-white/"]');
+  assert.ok(genericAt > 0, "generic white opacity rule must exist");
+  for (const suffix of [".close-widget-btn", ".bg-black\\/60", ".tv-title-chip"]) {
+    const selector = `:root body .widget-container.youtube-player[class] ${suffix}`;
+    const at = hudThemeCss.indexOf(selector);
+    assert.ok(at > genericAt, `${selector} must exist after the generic palette rules`);
+  }
+  const hoverChipAt = hudThemeCss.indexOf(":root body .widget-container.youtube-player[class] .group-hover\\:opacity-100");
+  assert.ok(hoverChipAt > genericAt, "hover chip wrapper must outrank the generic palette rules");
 });
 
 test("height is the 16:9 inner video area plus controls and the 20px vertical paper border", async () => {
