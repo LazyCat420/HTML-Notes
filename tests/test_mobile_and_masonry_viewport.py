@@ -278,7 +278,10 @@ def test_widget_resizer_clamps_saved_spans_on_resize_and_density_change():
             assert all(w >= 200 for w in at_1024["widths"]), at_1024
             assert all(t >= 200 for t in at_1024["tracks"]), at_1024
 
-            # CanvasDensity.update() toggling compact must also reapply/clamp spans.
+            # CanvasDensity.update() must re-run WidgetResizer.scan(grid): a forced
+            # span 4 on the already compact 3-track grid would otherwise create an
+            # implicit 0px track and leave trackCount at 4.
+            expected_tracks = len(at_1024["tracks"])
             density = page.evaluate("""() => {
                 const grid = document.getElementById('dashboard-grid');
                 const first = document.getElementById('g-card-1');
@@ -289,8 +292,11 @@ def test_widget_resizer_clamps_saved_spans_on_resize_and_density_change():
                 return {
                     span: parseInt((first.style.gridColumn || '').replace('span', ''), 10),
                     trackCount: tracks.length,
+                    tracks,
                 };
             }""")
-            assert density["span"] <= density["trackCount"], density
+            assert density["span"] == expected_tracks, density
+            assert density["trackCount"] == expected_tracks, density
+            assert all(t >= 200 for t in density["tracks"]), density
         finally:
             browser.close()
