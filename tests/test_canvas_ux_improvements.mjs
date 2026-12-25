@@ -9,6 +9,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const staticDir = join(here, "..", "app", "static");
 const indexJs = readFileSync(join(staticDir, "index.js"), "utf8");
 const indexHtml = readFileSync(join(staticDir, "index.html"), "utf8");
+const selfHealJs = readFileSync(join(staticDir, "js", "music-self-heal.js"), "utf8");
 
 test("teardownWidget runs destroy() at most once per node/Alpine instance (TCK-1025)", () => {
   const from = indexJs.indexOf("function teardownWidget(");
@@ -143,6 +144,7 @@ test("self-heal matches server mini_music_player widgets and ignores id substrin
     getAttribute(k) { return this._attrs.get(k) ?? null; },
     setAttribute(k, v) { this._attrs.set(k, String(v)); },
   };
+  const realSelfHeal = new Function(`${selfHealJs}\nreturn MusicSelfHeal;`)();
   const runSelfHeal = new Function(
     "origWidget", "document", "MusicSelfHeal",
     loopBody,
@@ -150,16 +152,17 @@ test("self-heal matches server mini_music_player widgets and ignores id substrin
   runSelfHeal(
     brokenMusicNode,
     { createElement: () => created },
-    {
-      needsRebuild: () => true,
-      recoverConfig: () => ({ term: "jazz", kind: "genre" }),
-    },
+    realSelfHeal,
   );
   assert.ok(replacedWith !== null, "broken mini_music_player node must be rebuilt");
   assert.equal(replacedWith.getAttribute("data-widget-type"), "mini_music_player");
   assert.match(replacedWith.getAttribute("x-data"), /^musicPlayerWidget\(/);
   assert.doesNotMatch(replacedWith.className, /\b(?:is-entering|crt-on)\b/,
     "replacement must not inherit animation classes whose cleanup stayed on the old node");
+  for (const cls of ["flex", "flex-col", "overflow-hidden"]) {
+    assert.match(replacedWith.className, new RegExp(`\\b${cls}\\b`),
+      `rebuilt music card must include ${cls}`);
+  }
   assert.match(indexHtml, /settleTries < 20/, "masonry's settle polling must be bounded");
 });
 
@@ -603,4 +606,91 @@ test("overlapping restores exclude requested targets from older closed lists (cl
   replies.b({ ok: true, json: async () => ({ restored_id: "b", content: item("b").html, version: 4, closed: [item("c")] }) });
   await restoreB;
   assert.deepEqual(wm.closedStack.map(x => x.id), ["c"], "B reply must not list a restored widget as closed");
+
+  // A delayed restore answer must not push newer local dismissals out of a full stack.
+  wm.closedStack = Array.from({ length: 10 }, (_, i) => item(`old${i}`));
+  const restoreOld = wm.restore("old0");
+  wm.closedStack = [item("newB"), item("newC"), ...wm.closedStack];
+  replies.old0({
+    ok: true,
+    json: async () => ({
+      restored_id: "old0",
+      content: item("old0").html,
+      version: 5,
+      closed: Array.from({ length: 9 }, (_, i) => item(`old${i + 1}`)),
+    }),
+  });
+  await restoreOld;
+  const mergedIds = wm.closedStack.map(x => x.id);
+  assert.deepEqual(mergedIds.slice(0, 2), ["newB", "newC"],
+    "newer local dismissals must stay ahead of older server entries");
+  assert.equal(mergedIds.length, 10);
+  assert.ok(mergedIds.includes("newB") && mergedIds.includes("newC"));
+  assert.ok(!mergedIds.includes("old9"), "the oldest entry must be trimmed first");
+});
+
+test("reverse-order restore replies cannot overwrite a newer reconciled snapshot (R1-F1/F4)", async () => {
+  const renderSrc = indexJs.slice(
+    indexJs.indexOf("function renderContent("),
+    indexJs.indexOf("// ─── HISTORY & PERSISTENCE LOGIC"),
+  );
+  const paintSrc = indexJs.slice(
+    indexJs.indexOf("window.HN.paintCanvas = function"),
+    indexJs.indexOf("// Re-pull ONE live widget"),
+  );
+  const reconcileSrc = indexJs.slice(
+    indexJs.indexOf("window.HN.reconcileCanvasHtml = function"),
+    indexJs.indexOf("window.HN.openEventStream = openEventStream;"),
+  );
+  const wmSrc = indexJs.slice(
+    indexJs.indexOf("window.WidgetManager = {"),
+    indexJs.indexOf("// ─── LEGO: WIDGET LAYOUT"),
+  );
+  assert.ok(renderSrc && paintSrc && reconcileSrc && wmSrc, "could not extract restore sources");
+  const state = { html: "", reconciled: [] };
+  const replies = {};
+  const fetchMock = (url, opts) => new Promise(resolve => {
+    replies[JSON.parse(opts.body).widget_id] = resolve;
+  });
+  const store = new Map();
+  const localStorageMock = {
+    getItem: k => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: k => store.delete(k),
+  };
+  const windowMock = {
+    HN: { getSessionId: () => "sess-restore" },
+    CanvasToolbar: { refresh() {} },
+  };
+  const docMock = { getElementById: () => null, querySelector: () => null };
+  const build = new Function(
+    "window", "localStorage", "document", "teardownWidget", "fetch", "state",
+    `let canvasVersion = 5, canvasVersionPainted = 2, lastRenderedComponentHtml = null;
+     const elements = { liveCanvas: {} };
+     function reconcileCanvas(container, html) { state.html = html; state.reconciled.push(html); return true; }
+     function renderDynamicComponents() {}
+     ${renderSrc}
+     ${paintSrc}
+     ${reconcileSrc}
+     ${wmSrc}
+     return window.WidgetManager;`,
+  );
+  const wm = build(windowMock, localStorageMock, docMock, () => {}, fetchMock, state);
+  const item = id => ({ id, title: id, widget_type: "note", html: `<div id="${id}"></div>` });
+  wm.closedStack = [item("a"), item("b")];
+  const restoreA = wm.restore("a");
+  const restoreB = wm.restore("b");
+  replies.b({
+    ok: true,
+    json: async () => ({ restored_id: "b", content: '<div id="dashboard-grid"><div id="b"></div></div>', version: 4, closed: [] }),
+  });
+  await restoreB;
+  replies.a({
+    ok: true,
+    json: async () => ({ restored_id: "a", content: '<div id="dashboard-grid"><div id="a"></div></div>', version: 3, closed: [] }),
+  });
+  await restoreA;
+  assert.equal(state.reconciled.length, 1, "the older restore reply must not reconcile again");
+  assert.match(state.html, /id="b"/, "the newer reconciled snapshot must survive");
+  assert.doesNotMatch(state.html, /id="a"/, "the older reply must not resurrect its card");
 });

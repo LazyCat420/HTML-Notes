@@ -1,24 +1,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { test, mock } from "node:test";
+import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { loadFactory, mount, streams } from "./_music_widget_harness.mjs";
+import { loadFactory, mount, streams, withTimers } from "./_music_widget_harness.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const rootDir = join(here, "..");
 const walkmanHtml = readFileSync(join(rootDir, "app", "static", "walkman", "player.html"), "utf8");
-
-function withTimers(fn) {
-  return async () => {
-    mock.timers.enable({ apis: ["setTimeout"] });
-    try {
-      await fn();
-    } finally {
-      mock.timers.reset();
-    }
-  };
-}
 
 async function seedTwoArtists(env, opts = {}) {
   const w = env.factory({

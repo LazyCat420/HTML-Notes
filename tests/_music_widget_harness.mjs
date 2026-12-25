@@ -2,6 +2,7 @@
 // in node: fake Alpine (captures the factory), Audio, EventSource,
 // localStorage and a recording fetch. Used by the music widget behaviour tests.
 
+import { mock } from "node:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -80,5 +81,16 @@ export async function mount(factory, genre) {
   w.$el = { dataset: {} };
   await w.init();
   return w;
+}
+
+export function withTimers(fn) {
+  return async () => {
+    mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+      await fn();
+    } finally {
+      mock.timers.reset();
+    }
+  };
 }
 

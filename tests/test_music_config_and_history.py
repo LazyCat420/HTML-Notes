@@ -8,7 +8,7 @@ that the string "/api/music/history" exists), so they stayed green. These tests
 run the REAL code on both sides:
 
 - the server template from app/widgets/factory.py,
-- the self-heal helpers sliced out of app/static/index.js (run in node),
+- the self-heal helpers sliced out of app/static/js/music-self-heal.js (run in node),
 - the musicPlayerWidget factory from app/static/js/widgets.js (run in node via
   tests/_music_widget_harness.mjs),
 - the PlayEvent pydantic model from the music-player repo (read-only), compiled

@@ -338,13 +338,13 @@ window.WidgetManager = {
     },
     _restoreClosed(closed) {
         const restored = this._restoredIds || new Set();
-        const local = this.closedStack;
+        const local = this.closedStack.filter(item => !restored.has(item.id));
+        const localIds = new Set(local.map(item => item.id));
         const htmlMap = new Map(local.map(x => [x.id, x.html]));
-        const serverClosed = closed.filter(item => !restored.has(item.id));
-        const serverIds = new Set(serverClosed.map(item => item.id));
-        const merged = serverClosed.map(item => ({ ...item, html: htmlMap.get(item.id) || item.html || '' }));
-        for (const item of local) if (!serverIds.has(item.id) && !restored.has(item.id)) merged.push(item);
-        this.closedStack = merged.slice(0, this.MAX_CLOSED_STACK);
+        const serverOnly = closed
+            .filter(item => !restored.has(item.id) && !localIds.has(item.id))
+            .map(item => ({ ...item, html: htmlMap.get(item.id) || item.html || '' }));
+        this.closedStack = [...local, ...serverOnly].slice(0, this.MAX_CLOSED_STACK);
     },
     _restorePaint(data, targetId) {
         let staleInfo = null;
@@ -354,7 +354,7 @@ window.WidgetManager = {
         });
         if (staleInfo && staleInfo.versionOnly
             && !(typeof staleInfo.paintedVersion === 'number' && data.version < staleInfo.paintedVersion)) {
-            return window.HN?.reconcileCanvasHtml ? window.HN.reconcileCanvasHtml(data.content) !== false : false;
+            return window.HN?.reconcileCanvasHtml ? window.HN.reconcileCanvasHtml(data.content, data.version) !== false : false;
         }
         return Boolean(staleInfo) || painted !== false;
     },
@@ -3276,9 +3276,12 @@ document.addEventListener("DOMContentLoaded", () => {
     window.HN.adoptCanvasVersion = function (v) {
         if (typeof v === "number" && v > canvasVersion) canvasVersion = v;
     };
-    window.HN.reconcileCanvasHtml = function (rawHtml) {
+    window.HN.reconcileCanvasHtml = function (rawHtml, version) {
         const painted = reconcileCanvas(elements.liveCanvas, rawHtml);
-        if (painted) renderDynamicComponents(elements.liveCanvas);
+        if (painted) {
+            renderDynamicComponents(elements.liveCanvas);
+            if (typeof version === "number" && version > canvasVersionPainted) canvasVersionPainted = version;
+        }
         return painted;
     };
     window.HN.openEventStream = openEventStream;
@@ -4135,7 +4138,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     // Height moved from a static class to a :class binding so the
                     // queue panel can expand the card — strip any stale static one.
                     newWidget.className = widget.className.replace(/\b(?:h-\[\d+px\]|is-entering|is-updating|crt-on)\b/g, '').replace(/\s+/g, ' ').trim();
-                    if (!newWidget.className.includes('music-widget-root')) newWidget.className += ' music-widget-root';
+                    MusicSelfHeal.ensureClasses(newWidget);
                     newWidget.className = newWidget.className.replace(/\blg:col-span-3\b/g, '').replace(/\s+/g, ' ').trim();
                     // Object form: Alpine's string form calls setAttribute('style', ...),
                     // which REPLACES the whole inline style and wipes the

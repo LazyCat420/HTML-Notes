@@ -273,7 +273,8 @@
     pointer-events: none;
   }
   .hs-key:hover,
-  .hs-key[aria-pressed="true"] { background: var(--pn-carbon); color: var(--pn-bone); }
+  .hs-key[aria-pressed="true"],
+  .hs-key.lamp-on { background: var(--pn-carbon); color: var(--pn-bone); }
   .hs-key:focus-visible { box-shadow: 0 0 0 2px var(--pn-carbon); }
   .vol-wrap {
     display: flex;
@@ -321,7 +322,7 @@
     .hs-aux { width: 24px; }
   }
   @media (max-width: 280px) {
-    #controls { flex-basis: 32px; height: 32px; gap: 3px; padding: 0 4px; }
+    #controls { flex-basis: 34px; height: 34px; gap: 3px; padding: 0 4px; }
     .hs-key { min-width: 21px; height: 22px; padding: 0 3px; }
     #volTrack { width: 34px; }
     #resize-grip { width: 20px; height: 22px; }
@@ -364,7 +365,7 @@
 <body>
 <div id="card">
   <div id="screen">
-    <div class="lcd"><canvas id="scr" width="740" height="198"></canvas></div>
+    <div class="lcd" role="button" tabindex="0" aria-label="Toggle queue"><canvas id="scr" width="740" height="198"></canvas></div>
     <div class="aux-row">
       <button type="button" class="hs-aux" data-action="thumb_up" aria-label="Like this song" title="Like" aria-pressed="false">
         <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M4 10.2H2.3V5.5H4zM4 10.2h4.3c.5 0 .9-.3 1-.8l.7-2.6c.2-.7-.3-1.2-.9-1.2H7.2l.4-2.1c.1-.6-.3-1.1-.9-1.1L4 6z"/></svg>
@@ -411,14 +412,15 @@
     <button type="button" class="hs-key" data-action="next" aria-label="Next" title="Next" aria-pressed="false">
       <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M9 2.5v7M2.5 2.5v7L7.5 6z"/></svg>
     </button>
-    <button type="button" class="hs-key" data-action="queue" aria-label="Queue" title="Queue" aria-pressed="false">
+    <button type="button" class="hs-key" data-action="queue" aria-label="Queue" title="Queue" aria-expanded="false">
       <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 3.5h7M2.5 6h7M2.5 8.5h5"/></svg>
     </button>
     <label class="vol-wrap" title="Volume">
       <span class="vol-label">VOL</span>
       <input id="volTrack" type="range" min="0" max="100" step="1" value="78" aria-label="Volume">
     </label>
-    <button type="button" id="resize-grip" aria-label="Resize" title="Drag to resize · double-click to reset"></button>
+    <button type="button" id="resize-grip" aria-label="Resize" aria-describedby="resize-help" title="Drag to resize · double-click to reset"></button>
+    <span id="resize-help" hidden>Use arrow keys to resize. Enter or Space resets the size.</span>
   </div>
 </div>
 
@@ -748,16 +750,43 @@ if (window.self !== window.top){
       e.preventDefault();
       emit({ action: 'resize', phase: 'reset' });
     });
+    const nudge = (dx, dy) => {
+      emit({ action: 'resize', phase: 'start', dx: 0, dy: 0 });
+      emit({ action: 'resize', phase: 'move', dx, dy });
+      emit({ action: 'resize', phase: 'end', dx, dy, moved: true });
+    };
+    grip.addEventListener('keydown', e => {
+      if (released) return;
+      const step = e.shiftKey ? 48 : 24;
+      let dx = 0, dy = 0;
+      if (e.key === 'ArrowLeft') dx = -step;
+      else if (e.key === 'ArrowRight') dx = step;
+      else if (e.key === 'ArrowUp') dy = -step;
+      else if (e.key === 'ArrowDown') dy = step;
+      else if (e.key === 'Enter' || e.key === ' ' || e.key === 'Home') {
+        e.preventDefault();
+        e.stopPropagation();
+        emit({ action: 'resize', phase: 'reset' });
+        return;
+      } else return;
+      e.preventDefault();
+      e.stopPropagation();
+      nudge(dx, dy);
+    });
   }
 }
 
+function setLamp(k, on){
+  if (k.dataset && k.dataset.action === 'queue') k.classList.toggle('lamp-on', on);
+  else k.setAttribute('aria-pressed', on ? 'true' : 'false');
+}
 function lampOn(i, ms = Infinity){
-  keys().forEach((k, n) => k.setAttribute('aria-pressed', n === i ? 'true' : 'false'));
+  keys().forEach((k, n) => setLamp(k, n === i));
   if (i >= 0) clearTimeout(pulseTimers[i]);
   if (i >= 0 && ms !== Infinity){
     pulseTimers[i] = setTimeout(() => {
       const k = keys()[i];
-      if (k) k.setAttribute('aria-pressed', 'false');
+      if (k) setLamp(k, false);
       if (state.playing) lampOn(1, Infinity);
     }, ms);
   }
@@ -904,6 +933,12 @@ document.querySelectorAll('.hs-key').forEach((k, i) => {
   k.addEventListener('click', e => { e.stopPropagation(); press(i); });
 });
 document.querySelector('#screen .lcd').addEventListener('click', () => { press(4); });
+document.querySelector('#screen .lcd').addEventListener('keydown', e => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  e.preventDefault();
+  e.stopPropagation();
+  press(4);
+});
 document.querySelectorAll('.hs-aux').forEach((k, i) => {
   k.addEventListener('click', e => { e.stopPropagation(); pressAux(i); });
 });
@@ -946,7 +981,7 @@ function renderQueue(){
   $('qrows').innerHTML = hits.length
     ? hits.map(({ t, i }) => {
         const cur = `${t.artist} — ${t.title}` === state.title;
-        return `<div class="row${cur ? ' cur' : ''}" data-i="${i}"><i>${cur ? '>' : i + 1}</i>`
+        return `<div class="row${cur ? ' cur' : ''}" data-i="${i}" role="button" tabindex="0"><i>${cur ? '>' : i + 1}</i>`
              + `<b>${esc(t.title)}</b><span>${esc(t.artist)}</span></div>`;
       }).join('')
     : '<div class="empty">No artist matches</div>';
@@ -964,6 +999,7 @@ function toggleQueue(open = !queueOpen){
   queue.classList.toggle('on', queueOpen);
   queue.inert = !queueOpen;
   queue.setAttribute('aria-hidden', String(!queueOpen));
+  if (trigger) trigger.setAttribute('aria-expanded', String(queueOpen));
   document.documentElement.classList.toggle('queue-open', queueOpen);
   if (queueOpen) renderQueue();
   else if (hadFocus && trigger) trigger.focus();
@@ -998,6 +1034,15 @@ $('qblock').addEventListener('click', () => { click(true); emit({ action: 'block
 $('qrows').addEventListener('click', e => {
   const row = e.target.closest('.row');
   if (!row || row.dataset.i === undefined) return;
+  click(true);
+  load(Number(row.dataset.i));
+});
+$('qrows').addEventListener('keydown', e => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const row = e.target.closest('.row');
+  if (!row || row.dataset.i === undefined) return;
+  e.preventDefault();
+  e.stopPropagation();
   click(true);
   load(Number(row.dataset.i));
 });

@@ -5,8 +5,79 @@
 // run the real musicPlayerWidget factory from widgets.js.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import vm from "node:vm";
 import { framedElement } from "./_crt_widget_harness.mjs";
 import { loadFactory } from "./_music_widget_harness.mjs";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const walkmanHtml = readFileSync(join(here, "..", "app", "static", "walkman", "player.html"), "utf8");
+
+test("resize grip has keyboard resize and reset with accessible instructions", () => {
+  assert.match(walkmanHtml, /id="resize-grip"[^>]*aria-describedby="resize-help"/,
+    "resize grip must point at its keyboard instructions");
+  assert.match(walkmanHtml, /id="resize-help"[^>]*>Use arrow keys to resize\. Enter or Space resets the size\./);
+  const start = walkmanHtml.indexOf("if (window.self !== window.top){");
+  const end = walkmanHtml.indexOf("function lampOn(", start);
+  assert.ok(start >= 0 && end > start, "iframe resize block missing");
+  const handlers = {};
+  const grip = {
+    classList: { add() {}, remove() {}, toggle() {} },
+    addEventListener: (t, fn) => { (handlers[t] ||= []).push(fn); },
+    setPointerCapture() {},
+    releasePointerCapture() {},
+  };
+  const events = [];
+  const context = {
+    window: { self: {} },
+    $: id => (id === "resize-grip" ? grip : null),
+    emit: msg => events.push(msg),
+    released: false,
+    performance: { now: () => 1000 },
+  };
+  vm.runInNewContext(walkmanHtml.slice(start, end), context);
+  assert.ok(handlers.keydown && handlers.keydown.length === 1, "grip must bind keydown");
+  const pressKey = (key, extra = {}) => {
+    const state = { prevented: false, stopped: false };
+    handlers.keydown[0]({
+      key,
+      shiftKey: false,
+      preventDefault() { state.prevented = true; },
+      stopPropagation() { state.stopped = true; },
+      ...extra,
+    });
+    return state;
+  };
+  let result = pressKey("ArrowRight");
+  assert.ok(result.prevented && result.stopped, "arrows must not reach playback shortcuts");
+  assert.deepEqual(JSON.parse(JSON.stringify(events)), [
+    { action: "resize", phase: "start", dx: 0, dy: 0 },
+    { action: "resize", phase: "move", dx: 24, dy: 0 },
+    { action: "resize", phase: "end", dx: 24, dy: 0, moved: true },
+  ]);
+  events.length = 0;
+  pressKey("ArrowLeft", { shiftKey: true });
+  assert.equal(events[1].dx, -48);
+  events.length = 0;
+  pressKey("ArrowDown");
+  assert.equal(events[1].dy, 24);
+  events.length = 0;
+  for (const key of ["Enter", " ", "Home"]) {
+    result = pressKey(key);
+    assert.ok(result.prevented && result.stopped, `${key} reset must not propagate`);
+  }
+  assert.deepEqual(JSON.parse(JSON.stringify(events)), [
+    { action: "resize", phase: "reset" },
+    { action: "resize", phase: "reset" },
+    { action: "resize", phase: "reset" },
+  ]);
+  events.length = 0;
+  result = pressKey("x");
+  assert.ok(!result.prevented && !result.stopped && events.length === 0,
+    "unhandled keys keep their normal behavior");
+});
 
 function makeEl(width) {
   return framedElement(width, {

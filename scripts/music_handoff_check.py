@@ -29,7 +29,7 @@ import sys
 import urllib.parse
 
 from music_widget_geometry import widget_frame
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
 
 HOST = "http://10.0.0.16:8035"
 WEB = "3232"
@@ -65,6 +65,8 @@ DATA = """() => {
         t: d.audio ? d.audio.currentTime : null,
         paused: d.audio ? d.audio.paused : null,
         queue: d.queue.length,
+        status: d.streamStatus,
+        handoffPending: d.handoffPending,
     };
 }"""
 
@@ -136,10 +138,40 @@ with sync_playwright() as p:
           q.get("artist", [None])[0] == before["track"]["artist"], str(q.get("artist")))
     if before["genre"]:
         check("link carries the genre", q.get("genre", [None])[0] == before["genre"], str(q.get("genre")))
+    handoff = q.get("handoff", [None])[0]
+    check("link carries a handoff rendezvous id",
+          isinstance(handoff, str) and 8 <= len(handoff) <= 64, str(handoff))
 
-    pg.wait_for_timeout(600)
+    # The sender polls the rendezvous record for up to 45 s and only pauses
+    # after the receiver reports playback. Wait for that acknowledgement first
+    # so a slow receiver is not reported as a sender pause failure.
+    acknowledged = True
+    try:
+        pg.wait_for_function(
+            """() => { const w = document.querySelector('[x-data*="musicPlayerWidget"]');
+                       const d = w && Alpine.$data(w);
+                       return d && d.streamStatus === 'Playing in Music Player'; }""",
+            timeout=50000)
+    except PlaywrightTimeoutError:
+        acknowledged = False
+    if acknowledged:
+        try:
+            pg.wait_for_function(
+                """() => { const w = document.querySelector('[x-data*="musicPlayerWidget"]');
+                           const d = w && Alpine.$data(w);
+                           return d && d.audio && d.audio.paused === true; }""",
+                timeout=3000)
+        except PlaywrightTimeoutError:
+            pass
     after = pg.evaluate(DATA)
-    check("the canvas widget stopped playing", after["paused"] is True, f'paused={after["paused"]}')
+    check("the receiver acknowledged playback within the protocol timeout",
+          acknowledged,
+          f'handoff={handoff} status={after.get("status")!r} pending={after.get("handoffPending")!r}')
+    check("the canvas widget paused after receiving the acknowledgement",
+          acknowledged and after["paused"] is True,
+          ("sender failed to pause after acknowledgement" if acknowledged
+           else "receiver never acknowledged; pause was never due")
+          + f'; status={after.get("status")!r} paused={after.get("paused")}')
     check("the widget is still on the canvas", after["track"] is not None)
     check("the widget kept its queue for a local resume", after["queue"] >= 1, f'queue={after["queue"]}')
 

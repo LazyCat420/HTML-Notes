@@ -16,7 +16,7 @@ if (
     // Block ALL fetch interception in dev mode
     self.addEventListener('fetch', () => {});
 } else {
-    const CACHE_NAME = 'html-notes-v2';
+    const CACHE_NAME = 'html-notes-v3';
     const APP_SHELL = [
         '/',
         '/static/manifest.json',

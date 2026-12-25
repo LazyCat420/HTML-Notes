@@ -6,7 +6,7 @@
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 
-import { loadFactory, mount } from "./_music_widget_harness.mjs";
+import { loadFactory, mount, withTimers } from "./_music_widget_harness.mjs";
 
 const track = (id) => ({ id, title: `T ${id}`, artist: "A", isYoutube: true });
 
@@ -89,37 +89,39 @@ test("a delayed endless-queue advance cannot recreate audio after dismissal", as
   assert.equal(w.audio, null, "dismissal must not recreate audio");
 });
 
-test("destroy clears all scheduled stream prefetch timers", async () => {
-  mock.timers.enable({ apis: ["setTimeout"] });
-  try {
-    const calls = [];
-    const fetch = async (url) => {
-      calls.push(url);
-      return { ok: false, json: async () => ({}) };
-    };
-    const { factory } = loadFactory("musicPlayerWidget", { fetch });
-    const w = await mount(factory, "jazz");
-    w.queue = [track("a"), track("b")];
-    w.currentIndex = 0;
-    w.audio.emit("playing");
-    assert.equal(w.prefetchTimers.length, 4, "playing schedules four staggered prefetches");
-    assert.ok(w.prefetchTimer, "playing schedules the 30s prefetch timer");
-    w.showThumbStatus("Song saved to favorites.");
-    assert.ok(w.thumbStatusTimer, "showThumbStatus schedules a clearing timer");
-    const before = calls.length;
+test("destroy clears all scheduled stream prefetch timers", withTimers(async () => {
+  const calls = [];
+  const fetch = async (url) => {
+    calls.push(url);
+    return { ok: false, json: async () => ({}) };
+  };
+  const { factory } = loadFactory("musicPlayerWidget", { fetch });
+  const w = await mount(factory, "jazz");
+  w.queue = [track("a"), track("b")];
+  w.currentIndex = 0;
+  w.audio.emit("playing");
+  assert.equal(w.prefetchTimers.length, 4, "playing schedules four staggered prefetches");
+  assert.ok(w.prefetchTimer, "playing schedules the 30s prefetch timer");
+  w.showThumbStatus("Song saved to favorites.");
+  assert.ok(w.thumbStatusTimer, "showThumbStatus schedules a clearing timer");
+  const before = calls.length;
+  const audio = w.audio;
 
-    w.$el.dataset.userDismissed = "1";
-    w.destroy();
-    assert.equal(w.prefetchTimers.length, 0, "destroy cancels staggered prefetches");
-    assert.equal(w.prefetchTimer, null, "destroy cancels the 30s prefetch timer");
-    assert.equal(w.thumbStatusTimer, null, "destroy clears the thumb status timer");
-    mock.timers.tick(60000);
-    assert.equal(calls.length, before, "no prefetch may fire after dismissal");
-    assert.equal(w.thumbStatus, "Song saved to favorites.", "no late thumb status reset after dismissal");
-  } finally {
-    mock.timers.reset();
-  }
-});
+  w.$el.dataset.userDismissed = "1";
+  w.destroy();
+  assert.equal(w.prefetchTimers.length, 0, "destroy cancels staggered prefetches");
+  assert.equal(w.prefetchTimer, null, "destroy cancels the 30s prefetch timer");
+  assert.equal(w.thumbStatusTimer, null, "destroy clears the thumb status timer");
+  mock.timers.tick(60000);
+  assert.equal(calls.length, before, "no prefetch may fire after dismissal");
+  assert.equal(w.thumbStatus, "Song saved to favorites.", "no late thumb status reset after dismissal");
+  audio.emit("playing");
+  w.notePlaybackStarted();
+  w.prefetchUpcoming(1);
+  assert.equal(w.prefetchTimers.length, 0, "a late playing event must not schedule prefetches");
+  assert.equal(w.prefetchTimer, null, "a late playing event must not schedule the 30s prefetch");
+  assert.equal(calls.length, before, "a destroyed widget must not fetch prefetches");
+}));
 
 test("destroy aborts an in-flight probe and stops pruneAhead from fetching or mutating", async () => {
   const fetcher = deferredFetch();

@@ -1324,15 +1324,7 @@ document.addEventListener('alpine:init', () => {
                 if (cached) this.recentHistory = JSON.parse(cached);
             } catch {}
 
-            this.audio.addEventListener('playing', () => {
-                // Our own track is audible now: the inherited music can stop.
-                this.releaseCarry();
-                this.notePlaybackStarted();
-                if (this.activePlayTrack && !this.activePlayStartedAt) {
-                    this.activePlayStartedAt = Date.now();
-                }
-                this.recordPlayHistory(this.currentTrack);
-            });
+            this.audio.addEventListener('playing', () => this.handleAudioPlaying());
 
             // The card is a separate document: listen for its key presses and
             // push state from audio events plus a lightweight 1s fallback while playing.
@@ -1981,7 +1973,15 @@ document.addEventListener('alpine:init', () => {
         // gets its own full set of retries.
         clearPrefetchTimers() { (this.prefetchTimers || []).forEach(clearTimeout); this.prefetchTimers = []; clearTimeout(this.prefetchTimer); this.prefetchTimer = null; }, isStale(gen) { return this.destroyed || gen !== (this.mixGeneration || 0); },
 
-        notePlaybackStarted() {
+        handleAudioPlaying() { if (this.destroyed) return;
+            // Our own track is audible now: the inherited music can stop.
+            this.releaseCarry();
+            this.notePlaybackStarted();
+            if (this.activePlayTrack && !this.activePlayStartedAt) this.activePlayStartedAt = Date.now();
+            this.recordPlayHistory(this.currentTrack);
+        },
+
+        notePlaybackStarted() { if (this.destroyed) return;
             this.deadInARow = 0;
             // Track N just started: warm the stream-info cache for the next
             // five queue entries — N+1 immediately (the most likely next
@@ -2007,7 +2007,7 @@ document.addEventListener('alpine:init', () => {
         // Fire-and-forget prefetch of the upcoming tracks' stream-info. Pure
         // cache warming on the music service; failures are expected (offline
         // service, dead id, aborted page) and silently ignored by design.
-        prefetchUpcoming(depth) {
+        prefetchUpcoming(depth) { if (this.destroyed) return;
             try {
                 for (let n = 1; n <= depth; n++) {
                     const t = this.queue[this.currentIndex + n];

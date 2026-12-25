@@ -40,7 +40,7 @@ def check(name, ok, detail=""):
 def screen_fills(inner):
     screen = inner["screen"]
     frame = inner["frame"]
-    return (abs(screen["ratio"] - 0.5) < 0.02
+    return (abs(screen["h"] - screen["w"] / 2) <= 1
             and abs(screen["w"] - frame["w"]) <= 1
             and abs(screen["x"] - frame["x"]) <= 1
             and abs((screen["x"] + screen["w"]) - (frame["x"] + frame["w"])) <= 1)
@@ -278,6 +278,20 @@ with sync_playwright() as p:
           and reset["widthStyle"] == ""
           and height_matches(reset),
           str(reset))
+
+    # At the minimum 240 px width the strip must still be 34 px so the LCD
+    # keeps an exact 2:1 ratio.
+    pg.evaluate(INJECT, {"id": WIDGET_ID, "saved": {"width": 240}, "html": WIDGET_HTML})
+    pg.wait_for_timeout(700)
+    narrow_frame = widget_frame(pg, "#" + WIDGET_ID + " iframe")
+    narrow = pg.evaluate(MEASURE, WIDGET_ID)
+    narrow_inner = narrow_frame.evaluate(INNER) if narrow_frame else None
+    check("minimum-width card keeps a 34px control strip and 2:1 LCD",
+          narrow_inner is not None
+          and abs(narrow["clientWidth"] - 240) <= 2
+          and abs(narrow_inner["controlsH"] - 34) <= 1
+          and screen_fills(narrow_inner),
+          f"w={narrow['clientWidth']:.0f} inner={narrow_inner}")
 
     # A legacy cols-only record must collapse to the single available phone
     # track instead of creating implicit columns.

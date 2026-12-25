@@ -54,7 +54,15 @@ function recoverMusicWidgetConfig(el) {
 }
 // ─── END MUSIC SELF-HEAL HELPERS ──────────────────────────────────
 
+function ensureMusicWidgetClasses(el) {
+    if (!el.className.includes('music-widget-root')) el.className += ' music-widget-root';
+    for (const cls of ['flex', 'flex-col', 'overflow-hidden']) {
+        if (!el.className.split(/\s+/).includes(cls)) el.className += ` ${cls}`;
+    }
+}
+
 const MusicSelfHeal = {
     needsRebuild: musicWidgetNeedsRebuild,
     recoverConfig: recoverMusicWidgetConfig,
+    ensureClasses: ensureMusicWidgetClasses,
 };

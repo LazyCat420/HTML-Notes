@@ -172,6 +172,10 @@ test("card is #card > #screen + #queue + #controls with LCD and keys in order", 
     "#controls .hs-key order must be prev, play, stop, next, queue");
   assert.match(controls, /<input\b[^>]*\bid=["']volTrack["']/, "#controls must hold input#volTrack");
   assert.match(controls, /\bid=["']resize-grip["']/, "#controls must hold #resize-grip");
+  assert.match(controls, /data-action="queue"[^>]*\baria-expanded="false"/,
+    "Queue trigger must start with aria-expanded=false");
+  assert.ok(!/data-action="queue"[^>]*\baria-pressed=/.test(controls),
+    "Queue trigger must not use aria-pressed for its temporary lamp");
   assert.match(walkmanHtml, /querySelector\('#screen \.lcd'\)\.addEventListener\('click'/,
     "LCD click-to-toggle must bind to the LCD face, not the aux row's screen wrapper");
   assert.ok(!/\$\('screen'\)\.addEventListener\('click'/.test(walkmanHtml),
@@ -213,7 +217,11 @@ test("closed queue is inert and closing from inside returns focus to its trigger
     contains: n => n === active,
     setAttribute(k, v) { this.attrs[k] = String(v); },
   };
-  const trigger = { focus: () => { active = trigger; triggerFocused++; } };
+  const trigger = {
+    attrs: {},
+    focus: () => { active = trigger; triggerFocused++; },
+    setAttribute(k, v) { this.attrs[k] = String(v); },
+  };
   const document = {
     get activeElement() { return active; },
     documentElement: { classList: { toggle() {} } },
@@ -226,6 +234,7 @@ test("closed queue is inert and closing from inside returns focus to its trigger
   vm.runInNewContext(`${fn}; toggleQueue(false);`, context);
   assert.equal(queue.inert, true, "closing must make the drawer inert");
   assert.equal(queue.attrs["aria-hidden"], "true", "closing must hide the drawer from AT");
+  assert.equal(trigger.attrs["aria-expanded"], "false", "closing must clear the trigger's expanded state");
   assert.equal(triggerFocused, 1, "closing from inside must focus the queue trigger");
   assert.equal(active, trigger, "focus must move to the queue trigger");
   assert.ok(!classes.has("on"), "closed drawer must lose its 'on' class");
@@ -235,6 +244,7 @@ test("closed queue is inert and closing from inside returns focus to its trigger
   vm.runInNewContext(`${fn}; toggleQueue(true);`, context);
   assert.equal(queue.inert, false, "opening must clear inert");
   assert.equal(queue.attrs["aria-hidden"], "false");
+  assert.equal(trigger.attrs["aria-expanded"], "true", "opening must expose the trigger's expanded state");
   assert.ok(classes.has("on"), "opening must add 'on'");
   assert.equal(renders, 1, "opening renders the queue");
   assert.ok(emits >= 1, "toggling must still emit host state");
@@ -327,7 +337,7 @@ test("window.walkmanPlayer keeps the full bridge API and adds release()", () => 
 });
 
 test("keydown Space ignores focused buttons and keeps background play toggle", () => {
-  const block = extractObject(walkmanHtml, "addEventListener('keydown', e => {");
+  const block = extractObject(walkmanHtml, "addEventListener('keydown', e => {\n  if (e.target.tagName === 'INPUT'");
   const arrowAt = block.indexOf("e =>");
   assert.ok(arrowAt >= 0, "keydown handler arrow missing");
   const calls = [];
