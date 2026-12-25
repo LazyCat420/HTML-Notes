@@ -10,10 +10,6 @@ _GZIP_SKIP_SUFFIXES = (
 _LONG_CACHE_PREFIXES = (
     "/static/vendor/",
     "/static/lib/",
-    "/static/walkman/models/",
-    "/static/crt/models/",
-    "/static/walkman/poster.webp",
-    "/static/crt/poster.webp",
     "/icons/",
 )
 
@@ -23,7 +19,7 @@ class SafeGZipMiddleware:
 
     Starlette's GZipMiddleware buffers StreamingResponse chunks, which breaks
     real-time SSE delivery. Bypassing SSE paths / Accept: text/event-stream
-    and pre-compressed image/media suffixes keeps static JS/CSS/HDR/HTML ~3-4x
+    and pre-compressed image/media suffixes keeps static JS/CSS/HTML ~3-4x
     smaller without affecting streaming endpoints.
     """
 
@@ -49,9 +45,9 @@ class SafeGZipMiddleware:
 class CachedStaticFiles(StaticFiles):
     """StaticFiles mount with sensible Cache-Control headers.
 
-    Immutable 3D models, shared vendor bundles, posters, and ?v= fingerprinted
-    assets cache for 24h (+7d stale-while-revalidate) so the Walkman iframe and
-    the TV card reuse cached copies instead of re-fetching megabytes.
+    Shared vendor bundles, icons, and ?v= fingerprinted assets cache for 24h
+    (+7d stale-while-revalidate) so cards reuse cached copies instead of
+    re-fetching large static files.
     """
 
     async def get_response(self, path: str, scope):
