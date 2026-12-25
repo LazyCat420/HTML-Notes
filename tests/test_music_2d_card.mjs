@@ -336,6 +336,15 @@ test("window.walkmanPlayer keeps the full bridge API and adds release()", () => 
   assert.match(api, /\bget\s+state\s*\(/, "walkmanPlayer.state getter missing");
 });
 
+test("narrow card keeps the 34px control strip for an exact 2:1 LCD", () => {
+  const start = walkmanHtml.indexOf("@media (max-width: 280px)");
+  const end = walkmanHtml.indexOf("/* Opened directly", start);
+  const media = walkmanHtml.slice(start, end);
+  assert.ok(start >= 0 && end > start, "narrow media query missing");
+  assert.match(media, /#controls\s*\{[^}]*flex-basis:\s*34px[^}]*height:\s*34px/,
+    "narrow control strip must stay 34px tall");
+});
+
 test("keydown Space ignores focused buttons and keeps background play toggle", () => {
   const block = extractObject(walkmanHtml, "addEventListener('keydown', e => {\n  if (e.target.tagName === 'INPUT'");
   const arrowAt = block.indexOf("e =>");
