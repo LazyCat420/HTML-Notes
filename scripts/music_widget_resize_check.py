@@ -288,10 +288,11 @@ with sync_playwright() as p:
     narrow_inner = narrow_frame.evaluate(INNER) if narrow_frame else None
     check("minimum-width card keeps a 34px control strip and 2:1 LCD",
           narrow_inner is not None
-          and abs(narrow["clientWidth"] - 240) <= 2
+          and abs(narrow["offsetWidth"] - 240) <= 2
+          and border_ok(narrow)
           and abs(narrow_inner["controlsH"] - 34) <= 1
           and screen_fills(narrow_inner),
-          f"w={narrow['clientWidth']:.0f} inner={narrow_inner}")
+          f"w={narrow['offsetWidth']:.0f} inner={narrow_inner}")
 
     # A legacy cols-only record must collapse to the single available phone
     # track instead of creating implicit columns.

@@ -972,19 +972,41 @@ addEventListener('keydown', e => {
 
 /* ---- library panel ---- */
 function esc(x){ return String(x).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function trackLabel(t){ return `${t.artist} — ${t.title}`; }
 function renderQueue(){
   if (released) return;
   const q = ($('qsearch').value || '').trim().toLowerCase();
   const hits = (state.library || [])
     .map((t, i) => ({ t, i }))
     .filter(({ t }) => !q || `${t.artist} ${t.title}`.toLowerCase().includes(q));
-  $('qrows').innerHTML = hits.length
-    ? hits.map(({ t, i }) => {
-        const cur = `${t.artist} — ${t.title}` === state.title;
-        return `<div class="row${cur ? ' cur' : ''}" data-i="${i}" role="button" tabindex="0"><i>${cur ? '>' : i + 1}</i>`
-             + `<b>${esc(t.title)}</b><span>${esc(t.artist)}</span></div>`;
-      }).join('')
-    : '<div class="empty">No artist matches</div>';
+  const rows = $('qrows');
+  const active = document.activeElement;
+  const focusedRow = active && active.closest ? active.closest('#qrows .row') : null;
+  const focusKey = focusedRow ? focusedRow.dataset.key : null;
+  const sig = hits.map(({ t, i }) => `${i}\u0000${t.artist}\u0000${t.title}`).join('\u0001');
+  if (rows.dataset.sig !== sig) {
+    rows.innerHTML = hits.length
+      ? hits.map(({ t, i }) => {
+          const key = trackLabel(t);
+          const cur = key === state.title;
+          return `<div class="row${cur ? ' cur' : ''}" data-i="${i}" data-key="${esc(key)}" role="button" tabindex="0"><i>${cur ? '>' : i + 1}</i>`
+               + `<b>${esc(t.title)}</b><span>${esc(t.artist)}</span></div>`;
+        }).join('')
+      : '<div class="empty">No artist matches</div>';
+    rows.dataset.sig = sig;
+    if (focusKey) {
+      const again = [...rows.querySelectorAll('.row')].find(r => r.dataset.key === focusKey);
+      if (again) again.focus();
+    }
+  }
+  for (const row of rows.querySelectorAll('.row')) {
+    const i = Number(row.dataset.i);
+    const t = state.library && state.library[i];
+    const cur = !!t && trackLabel(t) === state.title;
+    row.classList.toggle('cur', cur);
+    const mark = row.querySelector('i');
+    if (mark) mark.textContent = cur ? '>' : String(i + 1);
+  }
   $('qshuffle').classList.toggle('on', state.shuffle);
   $('qshuffle').setAttribute('aria-pressed', String(state.shuffle));
   $('qendless').classList.toggle('on', !!state.endless);
