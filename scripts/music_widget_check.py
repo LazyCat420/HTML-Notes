@@ -13,6 +13,7 @@ Run: .venv/bin/python scripts/music_widget_check.py
 """
 import sys
 import urllib.parse
+from music_widget_geometry import base_height, height_matches, iframe_matches
 from playwright.sync_api import sync_playwright
 
 HOST = "http://10.0.0.16:8035"
@@ -98,12 +99,11 @@ with sync_playwright() as p:
                      iframeH: ir ? ir.height : 0,
                      handle: !!w.querySelector(':scope > .widget-resize-handle') };
         }""")
-    border_v = max(0, geo["offsetHeight"] - geo["clientHeight"])
     check("SSE-rendered widget keeps its derived height (content width/2 + 52px + border)",
           geo["w"] > 40
-          and abs(geo["h"] - (round(geo["clientWidth"] / 2) + 52 + border_v)) <= 2
+          and height_matches(geo)
           and abs(geo["headerH"] - 18) <= 1
-          and abs(geo["iframeH"] - (geo["h"] - geo["headerH"] - border_v)) <= 2,
+          and iframe_matches(geo),
           str(geo))
     check("no corner grip on the music widget", not geo["handle"], str(geo))
 
@@ -170,10 +170,9 @@ with sync_playwright() as p:
                          clientHeight: w.clientHeight, offsetHeight: w.offsetHeight,
                          box: Math.round(w.getBoundingClientRect().height) };
             }""")
-        host_border_v = max(0, host["offsetHeight"] - host["clientHeight"])
         check("the card tells the host the drawer opened",
               host["open"] is True and host["h"] == host["base"] + 148
-              and abs(host["base"] - (round(host["clientWidth"] / 2) + 52 + host_border_v)) <= 2
+              and abs(host["base"] - base_height(host)) <= 2
               and abs(host["box"] - host["h"]) <= 1, str(host))
 
         if rows >= 1:

@@ -265,6 +265,38 @@ test("LCD fitScale constrains shared rows across card widths and states", () => 
   assert.ok(short < 6, "shared row must lower scale below the longest-string-only ceiling");
 });
 
+test("long-to-short title scramble stays inside the LCD", () => {
+  const functions = [
+    "function glyphs(", "function textWidth(", "function drawText(", "function fitScale(",
+    "function scrambleHash(", "function drawScramble(", "function drawScreen(",
+  ].map(marker => extractObject(walkmanHtml, marker)).join("\n");
+  const row = ["11111", "10001", "11111", "10001", "11111", "10001", "11111"];
+  const glyphPool = new Proxy({}, { get: () => row });
+  const scramblePool = [row];
+  const W = 568, H = 400;
+  const fills = [];
+  const ctx = {
+    fillStyle: "",
+    fillRect(x, y, w, h) { fills.push({ x, y, w, h }); },
+  };
+  const scr = { width: W, height: H, getContext: () => ctx };
+  const context = {
+    CW: 6, CH: 7, MARGIN: 6, ROW_GAP: 8, SCRAMBLE_MS: 620, BG: "0,0,0", INK: "0,0,0",
+    FONT_ROWS: glyphPool, SCRAMBLE_POOL: scramblePool,
+    released: false, lastDrawKey: "", lastLabel: "X".repeat(30), scramble: null,
+    state: { title: "A", position: 0, duration: 1, playing: false, muted: false, volume: 0.78 },
+    performance: { now: () => 0 }, $: id => (id === "scr" ? scr : null),
+    ensureTick() {},
+    Math, String, Array, Number,
+  };
+  vm.runInNewContext(`${functions}; drawScreen(true);`, context);
+  assert.ok(context.scramble, "title change must start a scramble transition");
+  const inkFills = fills.filter(f => !(f.w === W && f.h === H));
+  const maxRight = Math.max(...inkFills.map(f => f.x + f.w));
+  assert.ok(maxRight <= W - 6 + 0.01,
+    `outgoing title must stay within the LCD (max right ${maxRight}, W ${W})`);
+});
+
 test("window.walkmanPlayer keeps the full bridge API and adds release()", () => {
   const api = extractObject(walkmanHtml, "window.walkmanPlayer =");
   for (const name of [
@@ -285,18 +317,13 @@ test("release message stops the tick rAF, timers and AudioContext", () => {
   assert.match(handler, /e\.source\s*!==\s*window\.parent/, "message handler must accept only its parent frame");
   assert.match(handler, /walkmanPlayer\.release\s*\(|\brelease\s*\(/, "release message must call release()");
 
-  const releaseAt = walkmanHtml.search(
-    /(?:function\s+release\s*\(|const\s+release\s*=|let\s+release\s*=|release\s*\(\)\s*\{|release\s*:\s*function)/);
-  assert.ok(releaseAt >= 0, "a release() implementation must exist");
-  const chunk = walkmanHtml.slice(releaseAt, releaseAt + 1600);
-  assert.match(chunk, /stopTick\s*\(/, "release must stop the shared tick animation frame");
-  const stopAt = walkmanHtml.indexOf("function stopTick()");
-  assert.ok(stopAt >= 0, "stopTick() missing");
-  const stopBody = walkmanHtml.slice(stopAt, stopAt + 400);
-  assert.match(stopBody, /cancelAnimationFrame\s*\(/, "stopping the tick must cancel its rAF");
-  assert.match(chunk, /clearTimeout\s*\(|clearInterval\s*\(/, "release must clear timers");
-  assert.match(chunk, /AudioContext|audioCtx|audioContext/i, "release must handle the AudioContext");
-  assert.match(chunk, /\.close\s*\(/, "release must close the AudioContext");
+  const releaseFn = extractObject(walkmanHtml, "function release()");
+  assert.match(releaseFn, /stopTick\s*\(/, "release must stop the shared tick animation frame");
+  const stopFn = extractObject(walkmanHtml, "function stopTick()");
+  assert.match(stopFn, /cancelAnimationFrame\s*\(/, "stopping the tick must cancel its rAF");
+  assert.match(releaseFn, /clearTimeout\s*\(|clearInterval\s*\(/, "release must clear timers");
+  assert.match(releaseFn, /AudioContext|audioCtx|audioContext/i, "release must handle the AudioContext");
+  assert.match(releaseFn, /\.close\s*\(/, "release must close the AudioContext");
 });
 
 test("driven card stays demand-driven: no 60fps render while idle", () => {
@@ -335,11 +362,14 @@ test("musicPlayerWidget observes 2:1 + 52px chrome and bumps the card version pa
 // ─── Fast close: WidgetManager.dismiss + media CSS + teardown release ───────
 
 function loadWidgetManager() {
+  const helper = extractObject(indexJs, "function scheduleMasonry()");
   const source = extractObject(indexJs, "window.WidgetManager =");
   const scheduled = [];
   const cleared = new Set();
   let nextTimer = 1;
   const teardownCalls = [];
+  const layoutSchedules = [];
+  const syncLayouts = [];
   const context = {
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     document: { getElementById: () => null, querySelector: () => null, createElement: () => ({}) },
@@ -351,8 +381,10 @@ function loadWidgetManager() {
     console, Date, JSON, Array, Map, Set, Promise, Object, String, Number, Math,
   };
   context.window = context;
-  vm.runInNewContext(source, context);
-  return { manager: context.window.WidgetManager, scheduled, cleared, teardownCalls };
+  context.__scheduleMasonryLayout = () => layoutSchedules.push(1);
+  context.__masonryLayout = () => syncLayouts.push(1);
+  vm.runInNewContext(`${helper}\n${source}`, context);
+  return { manager: context.window.WidgetManager, scheduled, cleared, teardownCalls, layoutSchedules, syncLayouts };
 }
 
 function fakeWidget(extraClasses = []) {
@@ -391,7 +423,7 @@ function fakeWidget(extraClasses = []) {
 }
 
 test("dismiss guards duplicate closes and filters bubbled/wrong animationend events", () => {
-  const { manager, scheduled, cleared, teardownCalls } = loadWidgetManager();
+  const { manager, scheduled, cleared, teardownCalls, layoutSchedules, syncLayouts } = loadWidgetManager();
   const w = fakeWidget(["music-widget-root"]);
   manager.dismiss(w.el);
   assert.equal(teardownCalls.length, 1, "teardown runs once");
@@ -415,6 +447,8 @@ test("dismiss guards duplicate closes and filters bubbled/wrong animationend eve
   assert.equal(w.removed, 1, "the card's own crt-power-off animation detaches");
   assert.ok(cleared.has(scheduled[0].id), "detach must clear the fallback timer");
   assert.ok(w.removeListenerCalls >= 1, "detach must remove the animation listener");
+  assert.equal(layoutSchedules.length, 1, "close detach must request one coalesced layout");
+  assert.equal(syncLayouts.length, 0, "close detach must not force a second synchronous layout");
   w.el.dispatch("animationend", { target: w.el, animationName: "crt-power-off-media" });
   scheduled[0].fn();
   assert.equal(w.removed, 1, "a late timer firing must not detach twice");
@@ -570,6 +604,7 @@ test("masonry layout coalesces repeated schedules into one animation frame", () 
 });
 
 test("CanvasDensity.update skips redundant class writes and relayouts", () => {
+  const helper = extractObject(indexJs, "function scheduleMasonry()");
   const source = extractObject(indexJs, "window.CanvasDensity =");
   const mutations = [];
   const makeClassList = (set, prefix) => ({
@@ -594,19 +629,24 @@ test("CanvasDensity.update skips redundant class writes and relayouts", () => {
     querySelectorAll: () => widgets,
   };
   let layouts = 0;
+  let schedules = 0;
   const context = {
     document: { createElement: () => ({}), querySelector: () => grid },
     requestAnimationFrame: fn => { fn(); return 1; },
     console, Array, Set, Object, String, Boolean, Number, Math,
   };
   context.window = context;
+  context.__scheduleMasonryLayout = () => { schedules++; };
   context.__masonryLayout = () => { layouts++; };
-  vm.runInNewContext(source, context);
+  vm.runInNewContext(`${helper}\n${source}`, context);
   context.window.CanvasDensity.update(grid);
-  assert.equal(layouts, 1, "first update lays out once");
+  assert.equal(schedules, 1, "first update requests one coalesced layout");
+  assert.equal(layouts, 0, "density update must not also force a synchronous layout");
   mutations.length = 0;
+  schedules = 0;
   layouts = 0;
   context.window.CanvasDensity.update(grid);
-  assert.equal(layouts, 0, "unchanged density must not relayout");
+  assert.equal(schedules, 0, "unchanged density must not request layout");
+  assert.equal(layouts, 0, "unchanged density must not lay out");
   assert.deepEqual(mutations, [], "unchanged density must not rewrite classes");
 });

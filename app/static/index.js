@@ -101,6 +101,17 @@ function recoverMusicWidgetConfig(el) {
         } catch (e) { /* fall through to the x-data forms */ }
     }
     const xdata = getAttr('x-data');
+    const callAt = xdata.indexOf('musicPlayerWidget(');
+    if (callAt >= 0) {
+        const open = xdata.indexOf('{', callAt);
+        const close = xdata.lastIndexOf('}');
+        if (open >= 0 && close > open) {
+            try {
+                const cfg = JSON.parse(xdata.slice(open, close + 1));
+                if (cfg && typeof cfg === 'object') return cfg;
+            } catch (e) { /* fall through to legacy literal forms */ }
+        }
+    }
     let configMatch = xdata.match(/musicPlayerWidget\(\s*\{[^}]*?\bgenre\s*:\s*("(?:[^"\\]|\\.)*")/);
     if (configMatch) {
         try {
@@ -118,6 +129,11 @@ function recoverMusicWidgetConfig(el) {
     return { genre: '', kind: '', autoplay: true };
 }
 // ─── END MUSIC SELF-HEAL HELPERS ──────────────────────────────────
+
+function scheduleMasonry() {
+    if (window.__scheduleMasonryLayout) window.__scheduleMasonryLayout();
+    else if (window.__masonryLayout) window.__masonryLayout();
+}
 
 // ─── LEGO: WIDGET MANAGER ─────────────────────────────────────────
 function teardownWidget(el) {
@@ -350,7 +366,7 @@ window.WidgetManager = {
             widgetElement.remove();
             if (window.CanvasDensity) window.CanvasDensity.update(grid || document.querySelector('#dashboard-grid'));
             if (window.CanvasToolbar?.refresh) window.CanvasToolbar.refresh();
-            if (window.__masonryLayout) window.__masonryLayout();
+            scheduleMasonry();
         };
         const onAnimEnd = (e) => {
             if (e.target !== widgetElement) return;
@@ -430,7 +446,7 @@ window.WidgetManager = {
         const gridNow = document.querySelector('#dashboard-grid');
         if (window.CanvasDensity) window.CanvasDensity.update(gridNow);
         if (window.CanvasToolbar?.refresh) window.CanvasToolbar.refresh();
-        if (window.__masonryLayout) requestAnimationFrame(window.__masonryLayout);
+        scheduleMasonry();
         return true;
     },
     isDismissed(id) {
@@ -1015,7 +1031,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 if (aged && this.ensureExpandButton(w)) changed = true;
             });
 
-            if (changed && window.__masonryLayout) window.__masonryLayout();
+            if (changed) scheduleMasonry();
         },
 
         ensureExpandButton(el) {
@@ -1036,7 +1052,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 el.classList.toggle('is-expanded');
                 const isExp = el.classList.contains('is-expanded');
                 btn.innerHTML = `<span class="material-symbols-outlined" style="font-size: 14px;">${isExp ? 'unfold_less' : 'unfold_more'}</span>`;
-                if (window.__masonryLayout) window.__masonryLayout();
+                scheduleMasonry();
             });
 
             // Put next to close button if possible, else append
@@ -1782,7 +1798,7 @@ document.addEventListener("DOMContentLoaded", () => {
             }
             const { clear } = els();
             if (clear) clear.hidden = !q && activeType === "all";
-            if (window.__masonryLayout) requestAnimationFrame(window.__masonryLayout);
+            scheduleMasonry();
         }
 
         function renderClosedPopover(closedBtn, popover, closedItems) {
@@ -2258,7 +2274,7 @@ document.addEventListener("DOMContentLoaded", () => {
         node.querySelectorAll('img, iframe').forEach(function (el) {
             if (el.__masonryLoadHooked) return;
             el.__masonryLoadHooked = true;
-            var relayout = function () { if (window.__masonryLayout) window.__masonryLayout(); };
+            var relayout = function () { scheduleMasonry(); };
             el.addEventListener('load', relayout);
             el.addEventListener('error', relayout);
         });
@@ -2512,7 +2528,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!el || !el.classList.contains('is-pending-reveal')) return;
         el.classList.remove('is-pending-reveal');
         flagCanvasChange(el, 'is-entering');
-        if (window.__masonryLayout) requestAnimationFrame(window.__masonryLayout);
+        scheduleMasonry();
     }
 
     // Called when a sentence begins playing: bring in the next widget in step.
@@ -2705,9 +2721,7 @@ document.addEventListener("DOMContentLoaded", () => {
         // MutationObserver's timing — a replaced node lost its observer
         // registration, and a too-short span left standing for even one frame is a
         // visible overlap. The observer/second-pass still run as backups.
-        if (changed && window.__masonryLayout) {
-            requestAnimationFrame(window.__masonryLayout);
-        }
+        if (changed) scheduleMasonry();
         if (changed && window.CanvasToolbar && window.CanvasToolbar.refresh) {
             window.CanvasToolbar.refresh();
         }
@@ -3254,7 +3268,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 node.classList.remove("is-arriving");
                 node.removeEventListener("animationend", once);
             }, { once: true });
-            if (window.__masonryLayout) requestAnimationFrame(window.__masonryLayout);
+            scheduleMasonry();
             return true;
         }
 
@@ -3339,7 +3353,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 if (queuedTimer) clearTimeout(queuedTimer);
                 node.classList.add("is-delivered");
                 const drop = () => { if (node && node.parentElement) node.remove();
-                                     if (window.__masonryLayout) requestAnimationFrame(window.__masonryLayout); };
+                                     scheduleMasonry(); };
                 node.addEventListener("animationend", drop, { once: true });
                 // Never leave a card on the canvas because an animation did not
                 // fire (reduced-motion, a backgrounded tab).
@@ -3363,7 +3377,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 // Failures carry information — leave them up a beat longer, the
                 // same bargain the status bar already makes.
                 setTimeout(() => { if (node && node.parentElement) node.remove();
-                                   if (window.__masonryLayout) requestAnimationFrame(window.__masonryLayout); }, 4000);
+                                   scheduleMasonry(); }, 4000);
             }
         };
     }

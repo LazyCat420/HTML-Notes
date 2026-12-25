@@ -147,6 +147,16 @@ def test_saved_pre_paper_negative_music_widget_is_upgraded():
     assert out["cfg"]["genre"] == "jungle" and out["cfg"]["kind"] == "genre"
 
 
+def test_headerless_saved_music_widget_preserves_full_json_config():
+    cfg = {"genre": "jungle", "kind": "genre", "autoplay": False,
+           "tracks": ["Alpha", "Beta"]}
+    xdata = "musicPlayerWidget(" + json.dumps(cfg) + ")"
+    out = _selfheal({"id": "music-saved-no-config", "x-data": xdata},
+                    children=2, has_iframe=True, has_header=False)
+    assert out["needs"] is True, "headerless saved card must still upgrade"
+    assert out["cfg"] == cfg, "strict x-data JSON options must survive rebuild intact"
+
+
 def test_nothing_recoverable_never_invents_a_genre():
     out = _selfheal({"id": "music-bare"}, children=0, has_iframe=False)
     assert out["needs"] is True

@@ -17,14 +17,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.widgets.factory import render_mini_music_player
+from music_widget_geometry import DRAWER, height_matches, iframe_matches
 from playwright.sync_api import sync_playwright
 
 # Live app by default; HN_HOST lets the same checks run against a local static
 # server while iterating on the frontend.
 HOST = os.environ.get("HN_HOST", "http://10.0.0.16:8035")
 WIDGET_ID = "music-resize-check"
-CHROME = 52          # 18 px drag header + 34 px card control strip
-DRAWER = 148
 WIDGET_HTML = render_mini_music_player(WIDGET_ID, {"autoplay": False})
 
 results, failures = [], 0
@@ -35,17 +34,6 @@ def check(name, ok, detail=""):
     results.append((ok, name, detail))
     if not ok:
         failures += 1
-
-
-def height_matches(m, extra=0):
-    border_v = max(0, m["offsetHeight"] - m["clientHeight"])
-    want = round(m["clientWidth"] / 2) + CHROME + border_v + extra
-    return abs(m["h"] - want) <= 2
-
-
-def iframe_matches(m):
-    border_v = max(0, m["offsetHeight"] - m["clientHeight"])
-    return abs(m["iframeH"] - (m["h"] - m["headerH"] - border_v)) <= 2
 
 
 def screen_fills(inner):
@@ -131,14 +119,18 @@ def grip_center(pg, fr):
 
 
 def widget_frame(pg, timeout_ms=15000):
-    """The card iframe is created before its document loads, so pg.frames only
-    lists it once the document starts; poll instead of reading one snapshot."""
+    """Resolve the content frame from the iframe under this widget, not from a
+    hard-coded filename (WALKMAN_CARD_URL may target another path, and the TV
+    card also uses player.html)."""
     import time
     deadline = time.time() + timeout_ms / 1000.0
+    selector = "#" + WIDGET_ID + " iframe"
     while time.time() < deadline:
-        for f in pg.frames:
-            if "player.html" in (f.url or ""):
-                return f
+        iframe = pg.query_selector(selector)
+        if iframe is not None:
+            frame = iframe.content_frame()
+            if frame is not None:
+                return frame
         pg.wait_for_timeout(200)
     return None
 

@@ -613,15 +613,15 @@ function drawScreen(force = false){
   ctx.fillStyle = `rgb(${BG})`;
   ctx.fillRect(0, 0, W, H);
 
+  const shown = scramble ? scramble.from : label;
   const s = fitScale(
-    W, H, [label, time, st, 'SIDE A', bottomRight],
+    W, H, [shown, label, time, st, 'SIDE A', bottomRight],
     [[time, st], ['SIDE A', bottomRight]]
   );
-  if (textWidth(label, s) > W - 2 * MARGIN){
-    const maxChars = Math.floor((W - 2 * MARGIN + s) / (CW * s));
-    label = label.slice(0, Math.max(0, maxChars - 2)) + '..';
-    if (scramble) scramble.to = label;
-  }
+  const maxChars = Math.floor((W - 2 * MARGIN + s) / (CW * s));
+  const clip = t => t.length > maxChars ? t.slice(0, Math.max(0, maxChars - 2)) + '..' : t;
+  label = clip(label);
+  if (scramble){ scramble.from = clip(scramble.from); scramble.to = label; }
 
   const ink = `rgb(${INK})`;
   const top = Math.floor((H - 33 * s) / 2);
