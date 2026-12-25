@@ -1763,7 +1763,7 @@ body.rail-expanded .rail-settings-drawer {
     -webkit-backdrop-filter: none !important;
 }
 :root body .turn-envelope[class] .turn-envelope-phase { color: var(--pn-bone) !important; }
-:root body .turn-envelope[class] .turn-envelope-detail { color: var(--pn-ash) !important; }
+:root body .turn-envelope[class] .turn-envelope-detail { color: var(--pn-ash) !important; opacity: 1 !important; }
 :root body .turn-envelope[class] .turn-envelope-track { background: var(--pn-line) !important; border-radius: 2px !important; }
 :root body .turn-envelope[class] .turn-envelope-fill { background: var(--pn-bone) !important; border-radius: 2px !important; }
 
