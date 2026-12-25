@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from html import escape as html_escape
 
 from bench.jarvis.run import (
     classify_prompt,
@@ -244,6 +245,19 @@ def test_score_chart_requires_widget_with_data():
     )
     assert text_only["passed"] is False
     assert not _check(text_only, "chart_widget")["passed"]
+
+
+def test_score_chart_accepts_html_escaped_crypto_card_x_data():
+    snapshot = {"labels": ["a", "b"], "values": [1, 2]}
+    escaped = html_escape(json.dumps(snapshot))
+    card = (
+        '<div id="crypto-1" class="widget-container crypto-widget" data-widget-type="crypto_card" '
+        f'x-data="cryptoCardWidget({escaped})"></div>'
+    )
+    result = score_quality("show me a chart of bitcoin price", card)
+    assert result["passed"] is True
+    assert _check(result, "chart_widget")["passed"]
+    assert _check(result, "chart_has_data")["passed"]
 
 
 def test_score_music_requires_mini_music_player():

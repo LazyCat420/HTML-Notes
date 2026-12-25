@@ -2,6 +2,7 @@
 breakdown, component HTML parsing and quality scoring. Stdlib only."""
 from __future__ import annotations
 
+import html
 import json
 import re
 from html.parser import HTMLParser
@@ -408,12 +409,21 @@ def _chart_config_has_data(raw: str) -> bool:
     if not isinstance(data, dict):
         return False
     labels, datasets = data.get("labels"), data.get("datasets")
-    if not isinstance(labels, list) or not labels or not isinstance(datasets, list):
-        return False
-    return any(
-        isinstance(ds, dict) and isinstance(ds.get("data"), list) and len(ds["data"]) > 0
-        for ds in datasets
-    )
+    if (
+        isinstance(labels, list)
+        and labels
+        and isinstance(datasets, list)
+        and any(
+            isinstance(ds, dict) and isinstance(ds.get("data"), list) and len(ds["data"]) > 0
+            for ds in datasets
+        )
+    ):
+        return True
+    for source in (data, cfg):
+        src_labels, values = source.get("labels"), source.get("values")
+        if isinstance(src_labels, list) and src_labels and isinstance(values, list) and values:
+            return True
+    return False
 
 
 def score_quality(prompt: str, component_html: str = "", chat_text: str = "") -> Dict[str, Any]:
@@ -460,9 +470,10 @@ def score_quality(prompt: str, component_html: str = "", chat_text: str = "") ->
     elif kind == "chart":
         chart_widgets = [t for t in wtypes if t in ("chart", "multi_chart", "stock_card", "crypto_card")]
         chart_data = any(_chart_config_has_data(raw) for raw in parsed["chart_configs"])
+        unescaped_html = html.unescape(component_html or "")
         embedded = bool(
-            re.search(r'"values"\s*:\s*\[[^\]]*\d', component_html or "")
-            and re.search(r'"(?:labels|values)"\s*:\s*\[', component_html or "")
+            re.search(r'"values"\s*:\s*\[[^\]]*\d', unescaped_html)
+            and re.search(r'"labels"\s*:\s*\[\s*[^\]\s]', unescaped_html)
         )
         has_data = chart_data or (any(t in ("stock_card", "crypto_card") for t in chart_widgets) and embedded)
         add("chart_widget", bool(chart_widgets), f"widget types: {wtypes or ['none']}")
