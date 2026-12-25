@@ -269,3 +269,110 @@ async def test_model_discovery_skips_non_chat_entries(patch_server):
     out = await m.fast_llm_json("x", max_tokens=64, endpoint_timeout=5.0)
     assert out == {"ok": 1}
     assert posted["model"] == "nemotron35", posted
+
+
+# ── fast_llm_json candidate ordering: Qwen4 default, A/B, override, 503 ──────
+
+def _recording_client(attempts, fail_tag=None):
+    class _Resp:
+        def __init__(self, code, body): self.status_code, self._b = code, body
+        def json(self): return self._b
+
+    class _Client:
+        def __init__(self, *a, **kw): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        async def get(self, url, **kw):
+            attempts.append(url)
+            if fail_tag and fail_tag in url:
+                return _Resp(503, {})
+            return _Resp(200, {"data": [{"id": "nemotron35"}]})
+        async def post(self, url, json=None, **kw):
+            attempts.append(url)
+            if fail_tag and fail_tag in url:
+                return _Resp(503, {})
+            return _Resp(200, {"choices": [{"message": {"content": '{"ok": 1}'}}]})
+
+    return _Client
+
+
+@pytest.mark.asyncio
+async def test_default_env_tries_qwen4_before_shim(patch_server, monkeypatch):
+    attempts = []
+    monkeypatch.setenv("VLLM_URL", m._DEFAULT_VLLM_URL)
+    monkeypatch.setattr(m, "VLLM_URL", m._DEFAULT_VLLM_URL)
+    monkeypatch.setattr(m, "LAZY_AGENT_URL", "http://10.0.0.16:5591")
+    monkeypatch.setattr(m, "VLLM_SHIM_PATH", "/vllm-shim/qwen")
+    monkeypatch.delenv("FAST_LLM_PREFER", raising=False)
+    patch_server("VLLM_ENDPOINTS", [m._DEFAULT_VLLM_URL, "http://10.0.0.37:8888",
+                                    "http://10.0.0.131:8888", "http://10.0.0.30:8000"])
+    patch_server("_ENDPOINT_LAST_FAILURE", {})
+    patch_server("_fast_model", {})
+    patch_server("httpx", _fake_httpx(_recording_client(attempts)))
+
+    ordered = m._ordered_fast_llm_urls()
+    assert ordered[0] == "http://10.0.0.30:8000", ordered
+    assert ordered[1].endswith("/vllm-shim/qwen"), ordered
+    assert m._DEFAULT_VLLM_URL not in ordered, ordered
+    out = await m.fast_llm_json("x", max_tokens=64, endpoint_timeout=5.0)
+    assert out == {"ok": 1}
+    assert attempts[0].startswith("http://10.0.0.30:8000"), attempts
+
+
+@pytest.mark.asyncio
+async def test_custom_vllm_url_still_leads_candidates(patch_server, monkeypatch):
+    attempts = []
+    custom = "http://10.0.0.99:8000"
+    monkeypatch.setenv("VLLM_URL", custom)
+    monkeypatch.setattr(m, "VLLM_URL", custom)
+    monkeypatch.setattr(m, "LAZY_AGENT_URL", "http://10.0.0.16:5591")
+    monkeypatch.delenv("FAST_LLM_PREFER", raising=False)
+    patch_server("VLLM_ENDPOINTS", [custom, m._DEFAULT_VLLM_URL, "http://10.0.0.30:8000"])
+    patch_server("_ENDPOINT_LAST_FAILURE", {})
+    patch_server("_fast_model", {})
+    patch_server("httpx", _fake_httpx(_recording_client(attempts)))
+
+    out = await m.fast_llm_json("x", max_tokens=64, endpoint_timeout=5.0)
+    assert out == {"ok": 1}
+    assert attempts[0].startswith(custom), attempts
+
+
+@pytest.mark.asyncio
+async def test_http_503_marks_endpoint_failed_for_demotion(patch_server, monkeypatch):
+    import time
+    attempts = []
+    qwen = "http://10.0.0.30:8000"
+    monkeypatch.setenv("VLLM_URL", m._DEFAULT_VLLM_URL)
+    monkeypatch.setattr(m, "VLLM_URL", m._DEFAULT_VLLM_URL)
+    monkeypatch.setattr(m, "LAZY_AGENT_URL", "http://10.0.0.16:5591")
+    monkeypatch.setattr(m, "VLLM_SHIM_PATH", "/vllm-shim/qwen")
+    monkeypatch.delenv("FAST_LLM_PREFER", raising=False)
+    patch_server("VLLM_ENDPOINTS", [m._DEFAULT_VLLM_URL, "http://10.0.0.37:8888", qwen])
+    failures = {}
+    patch_server("_ENDPOINT_LAST_FAILURE", failures)
+    patch_server("_fast_model", {})
+    patch_server("httpx", _fake_httpx(_recording_client(attempts, fail_tag="10.0.0.30")))
+
+    out = await m.fast_llm_json("x", max_tokens=64, endpoint_timeout=5.0)
+    assert out == {"ok": 1}
+    assert qwen in failures and time.time() - failures[qwen] < 5, failures
+    ordered = m._ordered_fast_llm_urls()
+    assert ordered[-1] == qwen, ordered
+
+
+@pytest.mark.asyncio
+async def test_fast_llm_prefer_shim_puts_shim_first(patch_server, monkeypatch):
+    attempts = []
+    monkeypatch.setenv("VLLM_URL", m._DEFAULT_VLLM_URL)
+    monkeypatch.setattr(m, "VLLM_URL", m._DEFAULT_VLLM_URL)
+    monkeypatch.setenv("FAST_LLM_PREFER", "shim")
+    monkeypatch.setattr(m, "LAZY_AGENT_URL", "http://10.0.0.16:5591")
+    monkeypatch.setattr(m, "VLLM_SHIM_PATH", "/vllm-shim/qwen")
+    patch_server("VLLM_ENDPOINTS", [m._DEFAULT_VLLM_URL, "http://10.0.0.30:8000"])
+    patch_server("_ENDPOINT_LAST_FAILURE", {})
+    patch_server("_fast_model", {})
+    patch_server("httpx", _fake_httpx(_recording_client(attempts)))
+
+    out = await m.fast_llm_json("x", max_tokens=64, endpoint_timeout=5.0)
+    assert out == {"ok": 1}
+    assert attempts[0].startswith("http://10.0.0.16:5591/vllm-shim/qwen"), attempts

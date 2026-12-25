@@ -66,6 +66,48 @@ def _configured_vllm_urls() -> list[str]:
     return urls
 
 
+def _ordered_fast_llm_urls() -> list[str]:
+    """Candidates for fast_llm_json: Qwen4 first by default, custom override leads."""
+    from app import config as _cfg
+
+    urls = _configured_vllm_urls()
+    primary = str(getattr(main, "VLLM_URL", "") or "").strip()
+    default_url = getattr(main, "_DEFAULT_VLLM_URL", getattr(_cfg, "_DEFAULT_VLLM_URL", ""))
+    env_url = str(os.getenv("VLLM_URL") or "").strip()
+    custom = (bool(primary) and primary != default_url) or (bool(env_url) and env_url != default_url)
+    shim = _las_shim_url()
+    qwen = "http://10.0.0.30:8000"
+    ordered: list[str] = []
+    if not custom:
+        rest = [u for u in urls if u not in (shim, default_url, qwen)]
+        prefer = str(os.getenv("FAST_LLM_PREFER") or "").strip().lower()
+        if prefer == "shim":
+            base = [shim, qwen]
+        elif prefer == "deepseek":
+            base = [*rest, shim, qwen]
+            rest = []
+        else:
+            base = [qwen, shim]
+        for u in [*base, *rest]:
+            _append_unique(ordered, u)
+    else:
+        rest = list(urls)
+        if env_url and env_url != default_url and env_url != primary:
+            rest = [env_url] + [u for u in rest if u != env_url]
+        if default_url and shim and default_url in rest:
+            didx = rest.index(default_url)
+            if shim not in rest or rest.index(shim) > didx:
+                if shim in rest:
+                    rest.remove(shim)
+                    didx = rest.index(default_url)
+                rest.insert(max(1, didx), shim)
+        for u in rest:
+            _append_unique(ordered, u)
+    now = time.time()
+    ordered.sort(key=lambda u: _ENDPOINT_LAST_FAILURE.get(u, 0.0) > now - 60)
+    return ordered
+
+
 def _provider_for_vllm_endpoint(endpoint: str) -> Optional[str]:
     """Resolve gateway provider id for a configured vLLM endpoint, or None if unmapped."""
     ep = str(endpoint or "").strip().rstrip("/")
@@ -124,17 +166,10 @@ async def fast_llm_json(instruction: str, max_tokens: int = 1024,
     `endpoint_timeout` is the caller's per-endpoint budget (default: the generic
     20s). Tier 2 passes ROUTER_ENDPOINT_TIMEOUT_S so a dead box costs seconds,
     not a minute, before the agent fallback."""
-    urls = _configured_vllm_urls()
+    urls = _ordered_fast_llm_urls()
     if endpoint_timeout is None:
         endpoint_timeout = 20.0
     endpoint_timeout = max(1.0, float(endpoint_timeout))
-
-    # Sticky failover: a box that just ReadTimeout'd (dev workstation under a
-    # build, Jetson mid-quantize) demotes itself for 60s so it stops costing
-    # every caller its 20s timeout first. Measured 2026-10-08: 10.0.0.141 went
-    # ReadTimeout mid-day while 10.0.0.30 served the same prompt in 0.4-0.9s.
-    now = time.time()
-    urls.sort(key=lambda u: _ENDPOINT_LAST_FAILURE.get(u, 0.0) > now - 60)
 
     # The caller's budget is the budget. This used to be max(max_tokens, 4096)
     # because a reasoning trace left no room for content; with the trace off, 550
@@ -172,6 +207,7 @@ async def fast_llm_json(instruction: str, max_tokens: int = 1024,
                 if not model:
                     resp = await client.get(f"{target_url}/v1/models")
                     if resp.status_code != 200:
+                        _ENDPOINT_LAST_FAILURE[target_url] = _time.time()
                         continue
                     data = resp.json().get("data", [])
                     if not data:
@@ -195,6 +231,7 @@ async def fast_llm_json(instruction: str, max_tokens: int = 1024,
                 }
                 resp = await client.post(f"{target_url}/v1/chat/completions", json=payload)
                 if resp.status_code != 200:
+                    _ENDPOINT_LAST_FAILURE[target_url] = _time.time()
                     logger.warning(f"fast_llm_json {target_url} returned HTTP {resp.status_code}")
                     continue
 
