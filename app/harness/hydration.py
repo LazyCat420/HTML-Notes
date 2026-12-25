@@ -296,8 +296,8 @@ async def _hydrate_data_card(cfg: Dict[str, Any], query_hint: str, main: Any) ->
         if synthesized is None:
             raise ValueError(
                 "Incomplete recipe data_card rejected: a recipe request must commit a "
-                "substantive `answer` containing ingredients and step-by-step "
-                "instructions. `items`/`sources` are supporting links only — write "
+                "substantive `answer` containing ingredients and numbered steps. "
+                "`items`/`sources` are supporting links only — write "
                 "the full recipe into `answer` and retry."
             )
         return synthesized
