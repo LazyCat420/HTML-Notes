@@ -152,6 +152,31 @@ def test_recipe_answer_substantive_accepts_entries_and_actionable_steps():
     ) is True
 
 
+def test_recipe_answer_accepts_qualified_ingredient_heading_with_serving_info():
+    assert _recipe_answer_is_substantive(
+        'DOUGH INGREDIENTS (3 pizzas, 30cm/12")\n'
+        "• 500 g bread flour\n"
+        "• 2 tsp yeast\n\n"
+        "METHOD — DOUGH\n"
+        "1. Mix flour and yeast in a large bowl.\n"
+        "2. Knead five minutes until smooth."
+    ) is True
+    assert _recipe_answer_is_substantive(
+        "Ingredients: 1 lb chicken thighs, 2 cans white beans\n\n"
+        "Steps:\n1. Brown the chicken in a large pot.\n"
+        "2. Add the beans and broth, then simmer 25 minutes."
+    ) is True
+
+
+def test_recipe_answer_rejects_serving_info_as_ingredients():
+    assert _recipe_answer_is_substantive(
+        'DOUGH INGREDIENTS (3 pizzas, 30cm/12")\n\n'
+        "METHOD — DOUGH\n"
+        "1. Mix flour and yeast in a large bowl.\n"
+        "2. Knead five minutes until smooth."
+    ) is False
+
+
 @pytest.mark.parametrize("query,title,items,expected", [
     ("browser cookies and privacy", "", [], False),
     ("egg prices and inflation", "", [], False),
