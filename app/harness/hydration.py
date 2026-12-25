@@ -332,6 +332,22 @@ def _is_recipe_request(query_hint: str, cfg: Dict[str, Any]) -> bool:
                for it in _items_of(cfg))
 
 
+def _recipe_inline_entries(match: re.Match, state: str) -> list:
+    inline = (match.group(1) or "").strip()
+    if not inline:
+        return []
+    if state == "ingredients":
+        return [part.strip() for part in re.split(r"[,;]", inline) if part.strip()]
+    return [inline]
+
+
+def _is_headingless_step_line(numbered: re.Match, ingredients: list,
+                              numbered_ingredients: bool,
+                              has_step_heading: bool) -> bool:
+    return bool(not numbered_ingredients and ingredients and not has_step_heading
+                and _STEP_VERB_RE.match(numbered.group(1).strip()))
+
+
 def _recipe_sections(text: str) -> tuple[list, list]:
     lines = text.splitlines()
     has_step_heading = any(_STEP_HEADING_RE.match(line) for line in lines)
@@ -352,11 +368,9 @@ def _recipe_sections(text: str) -> tuple[list, list]:
             match = ing or stp
             state = "ingredients" if ing else "steps"
             level = md_level
-            inline = (match.group(1) or "").strip()
-            if inline and state == "ingredients":
-                ingredients.extend(part.strip() for part in re.split(r"[,;]", inline) if part.strip())
-            elif inline:
-                steps.append(inline)
+            entries = _recipe_inline_entries(match, state)
+            target = ingredients if state == "ingredients" else steps
+            target.extend(entries)
             continue
         if not state:
             continue
@@ -372,16 +386,12 @@ def _recipe_sections(text: str) -> tuple[list, list]:
             continue
         if state == "ingredients":
             numbered = _NUMBERED_STEP_LINE_RE.match(raw)
-            if numbered:
-                if (not numbered_ingredients and ingredients
-                        and not has_step_heading
-                        and _STEP_VERB_RE.match(numbered.group(1).strip())):
-                    state = "steps"
-                    steps.append(raw.strip())
-                else:
-                    numbered_ingredients = True
-                    ingredients.append(raw.strip())
+            if numbered and _is_headingless_step_line(
+                    numbered, ingredients, numbered_ingredients, has_step_heading):
+                state = "steps"
+                steps.append(raw.strip())
             else:
+                numbered_ingredients = numbered_ingredients or bool(numbered)
                 ingredients.append(raw.strip())
         else:
             steps.append(raw.strip())
