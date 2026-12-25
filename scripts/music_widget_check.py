@@ -14,7 +14,7 @@ Run: .venv/bin/python scripts/music_widget_check.py
 import sys
 import urllib.parse
 from music_widget_geometry import base_height, border_ok, height_matches, iframe_matches, widget_frame
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, sync_playwright
 
 HOST = "http://10.0.0.16:8035"
 MUSIC = ":8002"
@@ -120,7 +120,7 @@ with sync_playwright() as p:
     if card is not None:
         try:
             card.wait_for_selector('#controls .hs-key', timeout=15000)
-        except Exception:
+        except PlaywrightTimeoutError:
             pass
         controls_ready = card.evaluate(
             "() => !!document.querySelector('#controls .hs-key') && "
