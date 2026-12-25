@@ -219,9 +219,25 @@ _DISH_PAIR_RE = re.compile(
     re.I)
 _NON_COOKING_INTENT_RE = re.compile(
     r"\b(?:news|headlines?|prices?|pricing|inflation|business|stocks?|markets?|"
-    r"finance|financial|economy|economic|calories?|nutrition(?:al)?|macros?|"
-    r"histor(?:y|ical|ic)|recalls?|recalled|charts?|graphs?|plots?|diagrams?|"
-    r"privacy|browsers?|tracking|sunscreen|skincare|cosmetics?)\b", re.I)
+    r"finance|financial|economy|economic|histor(?:y|ical|ic)|recalls?|recalled|"
+    r"charts?|graphs?|plots?|diagrams?|privacy|browsers?|tracking|sunscreen|"
+    r"skincare|cosmetics?)\b", re.I)
+_NUTRITION_INTENT_RE = re.compile(
+    r"\b(?:calories?|nutrition(?:al)?|macros?|low[- ]calorie|low[- ]carb)\b",
+    re.I)
+_CULINARY_STOCK_RE = re.compile(
+    r"\b(?:chicken|beef|pork|lamb|turkey|ham|fish|seafood|vegetable|veggie|"
+    r"bone|mushroom)\s+stock\b", re.I)
+_COOKABLE_FOOD_RE = re.compile(
+    r"\b(?:chicken|beef|pork|lamb|fish|salmon|shrimp|tofu|eggs?|bread|cake|"
+    r"cookies?|cheese|butter|soup|stew|chili|curry|pasta|noodles?|rice|salad|"
+    r"sauce|marinade|dough|batter|beans?|lentils?|potatoes?|tomatoes?|"
+    r"vegetables?)\b", re.I)
+_STEP_VERB_RE = re.compile(
+    r"(?i)^\s*(?:brown|simmer|fry|saut[eé]|add|mix|stir|combine|bake|cook|"
+    r"boil|heat|whisk|beat|blend|chop|dice|mince|slice|peel|season|drain|"
+    r"rinse|preheat|roast|grill|serve|garnish|cover|cool|melt|fold|knead|"
+    r"pour|place|transfer|bring|reduce|toss)\b")
 _INGREDIENT_HEADING_RE = re.compile(
     r"(?i)^\s*(?:>\s*)?(?:#{1,6}\s*)?[*_]*(?:\d+[.)]\s*)?ingredients?[*_]*\s*:?\s*(.*)$")
 _STEP_HEADING_RE = re.compile(
@@ -230,7 +246,7 @@ _STEP_HEADING_RE = re.compile(
 _OTHER_SECTION_RE = re.compile(
     r"(?i)^\s*(?:>\s*)?(?:#{1,6}\s*)?[*_]*(?:notes?|tips?|nutrition|serves?|"
     r"servings?|yield|source|sources|links?|video|more|equipment)\b")
-_MARKDOWN_HEADING_RE = re.compile(r"^\s*#{1,6}\s+")
+_MARKDOWN_HEADING_RE = re.compile(r"^\s*(#{1,6})\s+")
 _NUMBERED_STEP_LINE_RE = re.compile(r"^\s*\d+[.)]\s+(.*)$")
 _BULLET_LINE_RE = re.compile(r"^\s*[-*•]\s+(.*)$")
 _PLACEHOLDER_RE = re.compile(
@@ -239,71 +255,137 @@ _PLACEHOLDER_RE = re.compile(
     r"video|below|above)\b|https?://|www\.")
 
 
-def _card_answer_text(cfg: Dict[str, Any]) -> str:
-    return str(cfg.get("answer") or cfg.get("content") or cfg.get("summary")
-               or cfg.get("overview") or "").strip()
-
-
 def _text_has_non_cooking_intent(text: str) -> bool:
-    return bool(_NON_COOKING_INTENT_RE.search(text or ""))
+    cleaned = _CULINARY_STOCK_RE.sub("", text or "")
+    return bool(_NON_COOKING_INTENT_RE.search(cleaned))
+
+
+_HOW_TO_COOK_RE = re.compile(
+    r"\b(?:how\s+(?:do\s+i|to|can\s+i)|ways?\s+to)\s+"
+    r"(?:make|making|cook|cooking|bake|baking|prepare|preparing|boil|simmer|"
+    r"roast|grill|fry)\b", re.I)
+_DIRECT_NUTRITION_QUESTION_RE = re.compile(
+    r"\bhow\s+(?:many|much)\s+(?:calories|carbs?|protein|fat)\b|"
+    r"\bcalorie\s+count\b|\bcalories\s+in\b", re.I)
+_CALORIE_CONSTRAINT_RE = re.compile(
+    r"\b(?:under|below|less\s+than|at\s+most|max(?:imum)?|up\s+to|"
+    r"no\s+more\s+than)\s+\d+\s*(?:kcal|calories?|cal|carbs?)\b",
+    re.I)
+
+
+def _text_is_explicit_cooking_request(text: str) -> bool:
+    text = (text or "").strip()
+    if not text or _FALSE_RECIPE_RE.search(text):
+        return False
+    if _DIRECT_NUTRITION_QUESTION_RE.search(text) or _text_has_non_cooking_intent(text):
+        return False
+    if _RECIPE_WORD_RE.search(text):
+        return True
+    if _HOW_TO_COOK_RE.search(text) and _COOKABLE_FOOD_RE.search(text):
+        return True
+    if (_NUTRITION_INTENT_RE.search(text)
+            and not _CALORIE_CONSTRAINT_RE.search(text)):
+        return False
+    return bool(_COOK_VERB_RE.search(text) and _COOKABLE_FOOD_RE.search(text))
 
 
 def _text_has_cooking_intent(text: str) -> bool:
     text = (text or "").strip()
-    if not text or _FALSE_RECIPE_RE.search(text):
+    if (not text or _DIRECT_NUTRITION_QUESTION_RE.search(text)
+            or _text_has_non_cooking_intent(text)):
         return False
-    if _text_has_non_cooking_intent(text):
-        return False
-    if _RECIPE_WORD_RE.search(text):
+    if _text_is_explicit_cooking_request(text):
         return True
+    if (_NUTRITION_INTENT_RE.search(text)
+            and not _CALORIE_CONSTRAINT_RE.search(text)):
+        return False
     if _DISH_QUERY_RE.search(text) or _DISH_PAIR_RE.search(text):
-        return True
-    if _COOK_VERB_RE.search(text) and _FOOD_WORD_RE.search(text):
         return True
     return bool(_INGREDIENT_WORD_RE.search(text)
                 and (_FOOD_WORD_RE.search(text) or _COOK_VERB_RE.search(text)))
 
 
 def _is_recipe_request(query_hint: str, cfg: Dict[str, Any]) -> bool:
-    from app.utils import _items_of
+    from app.utils import _data_card_prose, _items_of
 
     query = str(query_hint or "").strip()
     title = str(cfg.get("title") or "").strip()
-    if _text_has_cooking_intent(query) or _text_has_cooking_intent(title):
+    if _FALSE_RECIPE_RE.search(query) or _DIRECT_NUTRITION_QUESTION_RE.search(query):
+        return False
+    if _text_has_non_cooking_intent(query):
+        return False
+    if query and _text_has_cooking_intent(query):
         return True
-    # Item titles are only a fallback for link-only cards: a substantive
-    # non-recipe answer or an explicit news/finance intent must not be hijacked
-    # by an incidental headline such as "recipe for disaster".
-    if _card_answer_text(cfg):
+    if (_NUTRITION_INTENT_RE.search(query)
+            and not _RECIPE_WORD_RE.search(query)
+            and not _CALORIE_CONSTRAINT_RE.search(query)):
         return False
-    if _text_has_non_cooking_intent(query) or _text_has_non_cooking_intent(title):
+    if _text_has_non_cooking_intent(title) and not _text_is_explicit_cooking_request(title):
         return False
+    if _RECIPE_WORD_RE.search(title) and _text_has_cooking_intent(title):
+        return True
+    if _data_card_prose(cfg):
+        return False
+    if _text_has_cooking_intent(title):
+        return True
     return any(_text_has_cooking_intent(str(it.get("title") or ""))
                for it in _items_of(cfg))
 
 
-def _recipe_section_lines(text: str, heading_re: re.Pattern) -> list:
-    lines: list = []
-    collecting = False
-    for raw in text.splitlines():
-        match = heading_re.match(raw)
-        if match:
-            if collecting:
-                break
-            collecting = True
+def _recipe_sections(text: str) -> tuple[list, list]:
+    lines = text.splitlines()
+    has_step_heading = any(_STEP_HEADING_RE.match(line) for line in lines)
+    ingredients: list = []
+    steps: list = []
+    state = ""
+    level = 0
+    numbered_ingredients = False
+    for raw in lines:
+        ing = _INGREDIENT_HEADING_RE.match(raw)
+        stp = _STEP_HEADING_RE.match(raw)
+        md = _MARKDOWN_HEADING_RE.match(raw)
+        md_level = len(md.group(1)) if md else 0
+        if ing or stp:
+            same = (state == "ingredients" and ing) or (state == "steps" and stp)
+            if state and same:
+                continue
+            match = ing or stp
+            state = "ingredients" if ing else "steps"
+            level = md_level
             inline = (match.group(1) or "").strip()
-            if inline and heading_re is _INGREDIENT_HEADING_RE:
-                lines.extend(part.strip() for part in re.split(r"[,;]", inline) if part.strip())
+            if inline and state == "ingredients":
+                ingredients.extend(part.strip() for part in re.split(r"[,;]", inline) if part.strip())
             elif inline:
-                lines.append(inline)
+                steps.append(inline)
             continue
-        if not collecting:
+        if not state:
             continue
-        if _MARKDOWN_HEADING_RE.match(raw) or _OTHER_SECTION_RE.match(raw):
-            break
-        if raw.strip():
-            lines.append(raw.strip())
-    return lines
+        if _OTHER_SECTION_RE.match(raw):
+            state = ""
+            continue
+        if md:
+            if state and level and md_level > level:
+                continue
+            state = ""
+            continue
+        if not raw.strip():
+            continue
+        if state == "ingredients":
+            numbered = _NUMBERED_STEP_LINE_RE.match(raw)
+            if numbered:
+                if (not numbered_ingredients and ingredients
+                        and not has_step_heading
+                        and _STEP_VERB_RE.match(numbered.group(1).strip())):
+                    state = "steps"
+                    steps.append(raw.strip())
+                else:
+                    numbered_ingredients = True
+                    ingredients.append(raw.strip())
+            else:
+                ingredients.append(raw.strip())
+        else:
+            steps.append(raw.strip())
+    return ingredients, steps
 
 
 def _clean_recipe_entry(line: str) -> str:
@@ -337,11 +419,9 @@ def _recipe_answer_is_substantive(answer: str) -> bool:
     text = (answer or "").strip()
     if not text:
         return False
-    ingredients = _recipe_section_lines(text, _INGREDIENT_HEADING_RE)
-    if len(_substantive_ingredients(ingredients)) < 2:
-        return False
-    steps = _recipe_section_lines(text, _STEP_HEADING_RE)
-    return len(_substantive_steps(steps)) >= 2
+    ingredients, steps = _recipe_sections(text)
+    return (len(_substantive_ingredients(ingredients)) >= 2
+            and len(_substantive_steps(steps)) >= 2)
 
 
 async def _synthesize_recipe_card(cfg: Dict[str, Any], query_hint: str,
@@ -357,7 +437,9 @@ async def _synthesize_recipe_card(cfg: Dict[str, Any], query_hint: str,
         return None
     if not isinstance(built, dict):
         return None
-    answer = _card_answer_text(built)
+    from app.utils import _data_card_prose
+
+    answer = _data_card_prose(built)
     if not _recipe_answer_is_substantive(answer):
         return None
     merged = dict(cfg)
@@ -376,9 +458,11 @@ async def _synthesize_recipe_card(cfg: Dict[str, Any], query_hint: str,
 
 
 async def _hydrate_data_card(cfg: Dict[str, Any], query_hint: str, main: Any) -> Dict[str, Any]:
+    from app.utils import _data_card_prose
+
     hint = query_hint or cfg.get("title", "")
     if _is_recipe_request(hint, cfg):
-        answer = _card_answer_text(cfg)
+        answer = _data_card_prose(cfg)
         if not _recipe_answer_is_substantive(answer):
             synthesized = await _synthesize_recipe_card(cfg, hint, main)
             if synthesized is None:
