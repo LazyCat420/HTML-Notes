@@ -9,10 +9,22 @@ from app.widgets import factory
 from app.widgets.factory import generate_widget_html
 
 
-def test_data_card_headline_asks_for_more_in_place():
+def test_data_card_linked_title_opens_source_without_ask():
     html = generate_widget_html("data_card", "news-1", {
         "title": "News", "items": [{"title": "Fed holds rates", "description": "d",
                                     "url": "https://r.com/a"}]})
+    assert ('<a href="https://r.com/a" target="_blank" rel="noopener" '
+            'class="text-sm font-semibold text-white leading-snug hover:text-purple-200 hover:underline">'
+            'Fed holds rates</a>') in html
+    assert 'data-ask="tell me more about Fed holds rates"' not in html
+    assert 'data-ask-focus="1"' not in html
+    assert '<p class="text-xs text-slate-300 leading-relaxed mt-0.5 line-clamp-6">d</p>' in html
+    assert 'class="item-source' in html and "r.com" in html
+
+
+def test_data_card_unlinked_headline_asks_for_more_in_place():
+    html = generate_widget_html("data_card", "news-2", {
+        "title": "News", "items": [{"title": "Fed holds rates", "description": "d"}]})
     assert 'data-ask="tell me more about Fed holds rates"' in html
     assert 'data-ask-focus="1"' in html, "a headline follow-up refines THIS card"
 

@@ -105,6 +105,12 @@ def _host_of(url: str) -> str:
     return host[4:] if host.startswith("www.") else (host or "source")
 
 
+def _item_title_html(title: str, url: str) -> str:
+    if url:
+        return f'<a href="{esc(url)}" target="_blank" rel="noopener" class="text-sm font-semibold text-white leading-snug hover:text-purple-200 hover:underline">{esc(title)}</a>'
+    return f'<span class="text-sm font-semibold text-white leading-snug" data-ask="tell me more about {esc(title)}" data-ask-focus="1" tabindex="0" role="button" title="Ask about this">{esc(title)}</span>'
+
+
 def _monogram_tile(text: str) -> str:
     """Fallback visual when an item has no image: a glowing monogram tile."""
     letter = (text or "?").strip()[:1].upper() or "?"
@@ -425,19 +431,8 @@ def render_data_card(widget_id: str, config: dict) -> str:
         # The text IS the answer — the user should be able to read the item without
         # clicking anything. Six lines rather than two, because a two-line clamp cut
         # every headline off mid-sentence and sent them to the link to find the rest.
-        desc_html = (
-            f'<p class="text-xs text-slate-300 leading-relaxed mt-0.5 line-clamp-6">{esc(i_desc)}</p>'
-            if i_desc else ""
-        )
-        # The title stays plain text and the link is demoted to a small "source"
-        # affordance below it. When an item arrives with no description, a linked
-        # title collapses the whole card into a row of naked hyperlinks, which is
-        # exactly the thing the user has to click to get the information back.
-        # data-ask: one click = "tell me more about <headline>"; data-ask-focus
-        # keeps this card as the follow-up target so the answer lands IN it.
-        title_html = (f'<span class="text-sm font-semibold text-white leading-snug" '
-                      f'data-ask="tell me more about {esc(i_title)}" data-ask-focus="1" '
-                      f'tabindex="0" role="button" title="Ask about this">{esc(i_title)}</span>')
+        desc_html = f'<p class="text-xs text-slate-300 leading-relaxed mt-0.5 line-clamp-6">{esc(i_desc)}</p>' if i_desc else ""
+        title_html = _item_title_html(i_title, i_url)
         source_html = (
             f'<a href="{esc(i_url)}" target="_blank" rel="noopener" '
             f'class="item-source text-[0.65rem] text-purple-300/70 hover:text-purple-200 hover:underline truncate">'
