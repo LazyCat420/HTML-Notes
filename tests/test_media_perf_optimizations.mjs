@@ -22,6 +22,9 @@ test("2D music and TV cards boot without model-viewer, posters or the 3D queue",
     assert.ok(!html.includes("poster.webp"), `${name} card must not depend on a 3D poster`);
     assert.ok(!html.includes("studio.hdr"), `${name} card must not load an HDR environment`);
     assert.ok(!html.includes("media3dQueue"), `${name} card must not queue behind 3D cards`);
+    assert.ok(!html.includes(".glb"), `${name} card must not reference a retired GLB model`);
+    assert.doesNotMatch(html, /\bTHREE\b|from\s+['"][^'"]*three|import\s*\(\s*['"][^'"]*three/i,
+      `${name} card must not import Three.js`);
   }
   assert.ok(walkmanHtml.includes("id=\"controls\""), "2D music card keeps its control row");
   assert.ok(walkmanHtml.includes("id=\"resize-grip\""), "2D music card keeps its corner resize grip");

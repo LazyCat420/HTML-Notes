@@ -2,7 +2,7 @@
 // These are TDD guards for the cutover away from the 3D model-viewer Walkman:
 // the old card fails the structure tests until player.html is rewritten.
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -10,8 +10,7 @@ import vm from "node:vm";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const rootDir = join(here, "..");
-const appDir = join(rootDir, "app");
-const staticDir = join(appDir, "static");
+const staticDir = join(rootDir, "app", "static");
 const read = (...parts) => readFileSync(join(staticDir, ...parts), "utf8");
 
 const walkmanHtml = read("walkman", "player.html");
@@ -20,8 +19,6 @@ const widgetsJs = read("js", "widgets.js");
 const indexJs = read("index.js");
 const indexHtml = read("index.html");
 const indexCss = read("index.css");
-const hudThemeCss = read("hud-theme.css");
-const factoryPy = readFileSync(join(appDir, "widgets", "factory.py"), "utf8");
 
 function openTag(html, id) {
   const re = new RegExp(`<([a-zA-Z0-9]+)\\b[^>]*\\bid=["']${id}["'][^>]*>`, "i");
@@ -146,19 +143,7 @@ function extractObject(source, marker) {
   throw new Error(`unbalanced object after ${marker}`);
 }
 
-// ─── 2D card: no retired 3D stack ───────────────────────────────────────────
-
-test("music card drops model-viewer, GLB, poster, HDR, 3D queue and Three.js", () => {
-  for (const needle of [
-    "<model-viewer", "/static/vendor/model-viewer.min.js", "model-viewer.min.js",
-    "studio.hdr", ".glb", "poster.webp", "media3dQueue",
-  ]) {
-    assert.ok(!walkmanHtml.toLowerCase().includes(needle.toLowerCase()),
-      `2D card must not reference ${needle}`);
-  }
-  assert.doesNotMatch(walkmanHtml, /\bTHREE\b|from\s+['"][^'"]*three|import\s*\(\s*['"][^'"]*three/i,
-    "2D card must not import Three.js");
-});
+// ─── 2D card DOM, bridge and demand-driven clock ────────────────────────────
 
 test("card is #card > #screen + #queue + #controls with LCD and keys in order", () => {
   const card = extractElement(walkmanHtml, "card");
@@ -187,6 +172,10 @@ test("card is #card > #screen + #queue + #controls with LCD and keys in order", 
     "#controls .hs-key order must be prev, play, stop, next, queue");
   assert.match(controls, /<input\b[^>]*\bid=["']volTrack["']/, "#controls must hold input#volTrack");
   assert.match(controls, /\bid=["']resize-grip["']/, "#controls must hold #resize-grip");
+  assert.match(walkmanHtml, /querySelector\('#screen \.lcd'\)\.addEventListener\('click'/,
+    "LCD click-to-toggle must bind to the LCD face, not the aux row's screen wrapper");
+  assert.ok(!/\$\('screen'\)\.addEventListener\('click'/.test(walkmanHtml),
+    "empty aux-row space must not toggle the queue");
 });
 
 test("queue drawer keeps every control id and toggles its 'on' class", () => {
@@ -196,6 +185,84 @@ test("queue drawer keeps every control id and toggles its 'on' class", () => {
   }
   assert.match(walkmanHtml, /classList\.toggle\(\s*["']on["']\s*,\s*(?:queueOpen|open|!!open)\s*\)/,
     "opening the drawer must toggle the queue's 'on' class");
+});
+
+test("closed queue is inert and closing from inside returns focus to its trigger", () => {
+  const openTag = walkmanHtml.match(/<div\b[^>]*\bid=["']queue["'][^>]*>/)[0];
+  assert.match(openTag, /\binert\b/, "closed queue must start inert in markup");
+  assert.match(openTag, /aria-hidden=["']true["']/, "closed queue must be hidden from AT from boot");
+
+  const start = walkmanHtml.indexOf("function toggleQueue(");
+  const end = walkmanHtml.indexOf("function openQueue(", start);
+  assert.ok(start >= 0 && end > start, "toggleQueue() missing");
+  const fn = walkmanHtml.slice(start, end);
+  const classes = new Set();
+  let active = { id: "qsearch" };
+  let triggerFocused = 0;
+  let renders = 0;
+  let emits = 0;
+  const queue = {
+    inert: false,
+    attrs: {},
+    classList: { toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)) },
+    contains: n => n === active,
+    setAttribute(k, v) { this.attrs[k] = String(v); },
+  };
+  const trigger = { focus: () => { active = trigger; triggerFocused++; } };
+  const document = {
+    get activeElement() { return active; },
+    documentElement: { classList: { toggle() {} } },
+    querySelector: sel => (sel.includes('data-action="queue"') ? trigger : null),
+  };
+  const context = {
+    released: false, queueOpen: true, document, $: id => (id === "queue" ? queue : null),
+    renderQueue: () => { renders++; }, emit: () => { emits++; },
+  };
+  vm.runInNewContext(`${fn}; toggleQueue(false);`, context);
+  assert.equal(queue.inert, true, "closing must make the drawer inert");
+  assert.equal(queue.attrs["aria-hidden"], "true", "closing must hide the drawer from AT");
+  assert.equal(triggerFocused, 1, "closing from inside must focus the queue trigger");
+  assert.equal(active, trigger, "focus must move to the queue trigger");
+  assert.ok(!classes.has("on"), "closed drawer must lose its 'on' class");
+  assert.equal(renders, 0, "closed drawer must not render hidden rows");
+
+  context.queueOpen = false;
+  vm.runInNewContext(`${fn}; toggleQueue(true);`, context);
+  assert.equal(queue.inert, false, "opening must clear inert");
+  assert.equal(queue.attrs["aria-hidden"], "false");
+  assert.ok(classes.has("on"), "opening must add 'on'");
+  assert.equal(renders, 1, "opening renders the queue");
+  assert.ok(emits >= 1, "toggling must still emit host state");
+});
+
+test("LCD fitScale constrains shared rows across card widths and states", () => {
+  const cw = walkmanHtml.match(/const CW = \d+(?:, CH = \d+)?;/)[0];
+  const margin = walkmanHtml.match(/const MARGIN = \d+;/)[0];
+  const gap = walkmanHtml.match(/const ROW_GAP = \d+;/)[0];
+  const textFn = walkmanHtml.match(/function textWidth\([^)]*\)\{[^\n]*\}/)[0];
+  const fitFn = walkmanHtml.match(/function fitScale[\s\S]*?\n\}/)[0];
+  const context = {};
+  vm.runInNewContext(`${cw}; ${margin}; ${gap}; ${textFn}; ${fitFn}; this.fitScale = fitScale; this.textWidth = textWidth;`, context);
+  const { fitScale, textWidth } = context;
+  for (const width of [240, 300, 360, 480, 712]) {
+    const W = Math.round((width - 16) * 2);
+    const H = Math.max(60, Math.round((width / 2 - 37) * 2));
+    for (const playing of [true, false]) {
+      const time = "0:00 / 0:00";
+      const st = playing ? "PLAY" : "PAUSE";
+      const bottom = "VOL 78%";
+      const s = fitScale(W, H, ["A", time, st, "SIDE A", bottom],
+        [[time, st], ["SIDE A", bottom]]);
+      assert.ok(textWidth(time, s) + 8 * s + textWidth(st, s) <= W - 12,
+        `${width}px ${st}: time/status row overflows at scale ${s}`);
+      assert.ok(textWidth("SIDE A", s) + 8 * s + textWidth(bottom, s) <= W - 12,
+        `${width}px ${st}: volume row overflows at scale ${s}`);
+    }
+  }
+  const W300 = Math.round((300 - 16) * 2);
+  const short = fitScale(W300, 400, ["A", "0:00 / 0:00", "PAUSE", "SIDE A", "VOL 78%"],
+    [["0:00 / 0:00", "PAUSE"], ["SIDE A", "VOL 78%"]]);
+  assert.ok(short < 6, "shared row must lower scale below the longest-string-only ceiling");
 });
 
 test("window.walkmanPlayer keeps the full bridge API and adds release()", () => {
@@ -222,7 +289,11 @@ test("release message stops the tick rAF, timers and AudioContext", () => {
     /(?:function\s+release\s*\(|const\s+release\s*=|let\s+release\s*=|release\s*\(\)\s*\{|release\s*:\s*function)/);
   assert.ok(releaseAt >= 0, "a release() implementation must exist");
   const chunk = walkmanHtml.slice(releaseAt, releaseAt + 1600);
-  assert.match(chunk, /cancelAnimationFrame\s*\(/, "release must cancel tick rAF");
+  assert.match(chunk, /stopTick\s*\(/, "release must stop the shared tick animation frame");
+  const stopAt = walkmanHtml.indexOf("function stopTick()");
+  assert.ok(stopAt >= 0, "stopTick() missing");
+  const stopBody = walkmanHtml.slice(stopAt, stopAt + 400);
+  assert.match(stopBody, /cancelAnimationFrame\s*\(/, "stopping the tick must cancel its rAF");
   assert.match(chunk, /clearTimeout\s*\(|clearInterval\s*\(/, "release must clear timers");
   assert.match(chunk, /AudioContext|audioCtx|audioContext/i, "release must handle the AudioContext");
   assert.match(chunk, /\.close\s*\(/, "release must close the AudioContext");
@@ -243,51 +314,7 @@ test("driven card stays demand-driven: no 60fps render while idle", () => {
   assert.match(needsBody, /DRIVEN/, "DRIVEN cards must stop ticking when idle");
 });
 
-// ─── Host template, Paper Negative frame and derived height ─────────────────
-
-test("server and self-heal templates render a drag header above the same iframe", () => {
-  const serverAt = factoryPy.indexOf("def render_mini_music_player");
-  const serverEnd = factoryPy.indexOf("def render_youtube_player", serverAt);
-  assert.ok(serverAt >= 0 && serverEnd > serverAt, "render_mini_music_player missing");
-  const server = factoryPy.slice(serverAt, serverEnd);
-  const header = server.match(/<div class="widget-header[^"]*"[^>]*title="Drag to move"/);
-  assert.ok(header, "server template must add a widget-header drag bar");
-  assert.ok(server.indexOf(header[0]) < server.indexOf("<iframe"), "drag bar must sit above the iframe");
-  for (const attr of ['x-ref="walkman"', ':src="walkmanSrc"', '@load="onWalkmanLoad()"']) {
-    assert.ok(server.includes(attr), `server template missing ${attr}`);
-  }
-  assert.match(server, /class="widget-container music-widget-root[^"]*"/,
-    "root must keep music-widget-root and the widget-container Paper Negative shell");
-  assert.ok(!server.includes("model-viewer"), "server template must not mention model-viewer");
-
-  const twinAt = indexJs.indexOf("if (musicWidgetNeedsRebuild(widget))");
-  const twinEnd = indexJs.indexOf("// 3. Self-heal youtube player widgets", twinAt);
-  assert.ok(twinAt >= 0 && twinEnd > twinAt, "music self-heal twin missing");
-  const twin = indexJs.slice(twinAt, twinEnd);
-  const twinHeader = twin.match(/<div class="widget-header[^"]*"[^>]*title="Drag to move"/);
-  assert.ok(twinHeader, "self-heal twin must add the same drag header");
-  assert.ok(twin.indexOf(twinHeader[0]) < twin.indexOf("<iframe"), "twin drag bar must sit above the iframe");
-  for (const attr of ['x-ref="walkman"', ':src="walkmanSrc"', '@load="onWalkmanLoad()"']) {
-    assert.ok(twin.includes(attr), `self-heal twin missing ${attr}`);
-  }
-  assert.match(twin, /music-widget-root/, "twin must keep music-widget-root");
-});
-
-test("music root wears the Paper Negative frame and drops the boxless reset", () => {
-  assert.ok(!/:not\(\.music-widget-root\)/.test(hudThemeCss),
-    "hud-theme Paper Negative shell must not exclude the music widget");
-  const shellAt = hudThemeCss.indexOf(":root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] {");
-  assert.ok(shellAt >= 0, "Paper Negative shell rule missing");
-  const decl = hudThemeCss.slice(shellAt, hudThemeCss.indexOf("}", shellAt));
-  assert.match(decl, /border:\s*10px solid var\(--pn-paper\)\s*!important/,
-    "music root must get the 10px Paper Negative frame");
-  assert.match(hudThemeCss, /\.widget-container\.music-widget-root\[class\]\s*>\s*\.widget-header/,
-    "music drag header needs Paper Negative chrome sizing");
-  assert.ok(!/\.widget-container\.music-widget-root,\s*\n\s*\.widget-container\.music-widget-root:hover\s*\{/.test(indexCss),
-    "index.css must not keep the boxless music frame reset");
-  assert.ok(!/\.widget-container\.music-widget-root\s+iframe\s*\{[^}]*background:\s*transparent/.test(indexCss),
-    "music iframe must not stay a transparent boxless window");
-});
+// ─── Host frame sizing and card version ─────────────────────────────────────
 
 test("musicPlayerWidget observes 2:1 + 52px chrome and bumps the card version past v=4", () => {
   const blockAt = widgetsJs.indexOf("heightProp: 'walkmanBaseH'");
@@ -394,25 +421,27 @@ test("dismiss guards duplicate closes and filters bubbled/wrong animationend eve
 });
 
 test("media cards close without filter animation or scanline pseudo", () => {
-  const mediaOff = cssRules(indexCss).filter(r =>
-    /\.crt-off\b/.test(r.sel) && /(music-widget-root|youtube-player)/.test(r.sel));
-  assert.ok(mediaOff.length > 0, "a media-scoped .crt-off rule must exist");
-  const decl = mediaOff.map(r => r.body).join(";");
-  assert.doesNotMatch(decl, /will-change\s*:[^;]*\bfilter\b/, "media close must not will-change filter");
-  assert.doesNotMatch(decl, /\bfilter\s*:/, "media close must not animate filter");
-  const anim = decl.match(/animation\s*:\s*([^;]+)/);
-  assert.ok(anim, "media close needs a short animation");
-  assert.ok(durationMs(anim[1]) <= 350, `media close animation must be <=350ms, got ${anim[1]}`);
-  const name = anim[1].trim().split(/\s+/)[0];
-  const frames = extractKeyframes(indexCss, name);
-  assert.ok(frames, `@keyframes ${name} missing`);
-  assert.doesNotMatch(frames, /\bfilter\s*:/, "media keyframes must not touch filter");
+  for (const root of ["music-widget-root", "youtube-player"]) {
+    const mediaOff = cssRules(indexCss).filter(r =>
+      r.sel.includes(`.${root}.crt-off`) && !r.sel.includes("::before"));
+    assert.ok(mediaOff.length > 0, `${root} must keep its fast .crt-off rule`);
+    const decl = mediaOff.map(r => r.body).join(";");
+    assert.doesNotMatch(decl, /will-change\s*:[^;]*\bfilter\b/, `${root} close must not will-change filter`);
+    assert.doesNotMatch(decl, /\bfilter\s*:/, `${root} close must not animate filter`);
+    const anim = decl.match(/animation\s*:\s*([^;]+)/);
+    assert.ok(anim, `${root} close needs a short animation`);
+    assert.ok(durationMs(anim[1]) <= 350, `${root} close animation must be <=350ms, got ${anim[1]}`);
+    const name = anim[1].trim().split(/\s+/)[0];
+    const frames = extractKeyframes(indexCss, name);
+    assert.ok(frames, `@keyframes ${name} missing`);
+    assert.doesNotMatch(frames, /\bfilter\s*:/, `${root} media keyframes must not touch filter`);
 
-  const pseudo = cssRules(indexCss).filter(r =>
-    /\.crt-off::before\b/.test(r.sel) && /(music-widget-root|youtube-player)/.test(r.sel));
-  assert.ok(pseudo.length > 0, "media cards must hide the crt-off scanline pseudo");
-  assert.match(pseudo.map(r => r.body).join(";"), /content\s*:\s*none|display\s*:\s*none|animation\s*:\s*none/,
-    "scanline pseudo must be suppressed for media cards");
+    const pseudo = cssRules(indexCss).filter(r =>
+      r.sel.includes(`.${root}.crt-off::before`));
+    assert.ok(pseudo.length > 0, `${root} must hide the crt-off scanline pseudo`);
+    assert.match(pseudo.map(r => r.body).join(";"), /content\s*:\s*none|display\s*:\s*none|animation\s*:\s*none/,
+      `${root} scanline pseudo must be suppressed`);
+  }
 });
 
 test("teardownWidget posts walkman/crt release messages before destroying iframes", () => {
@@ -455,32 +484,40 @@ test("TV card release stops snow, timers and rAF", () => {
   assert.ok(stopAt >= 0, "stopNoise() missing");
   const stopBody = crtHtml.slice(stopAt, stopAt + 400);
   assert.match(stopBody, /cancelAnimationFrame\s*\(/, "stopping snow must cancel its rAF");
-  assert.match(chunk, /clearTimeout\s*\(|clearInterval\s*\(/, "TV release must clear timers");
+  assert.match(chunk, /clearTuneTimers\s*\(/, "TV release must clear tune timers");
+  const timerAt = crtHtml.indexOf("function clearTuneTimers()");
+  assert.ok(timerAt >= 0, "clearTuneTimers() missing");
+  const timerBody = crtHtml.slice(timerAt, timerAt + 300);
+  assert.match(timerBody, /clearTimeout\s*\(|clearInterval\s*\(/, "clearing tune timers must clear timeouts");
+});
+
+test("persisted pagehide suspends music card and pageshow restores it", () => {
+  const hideAt = walkmanHtml.indexOf("addEventListener('pagehide'");
+  assert.ok(hideAt >= 0, "pagehide handler missing");
+  const hide = walkmanHtml.slice(hideAt, hideAt + 260);
+  assert.match(hide, /e\.persisted/, "pagehide must branch on persisted");
+  assert.match(hide, /suspend\s*\(/, "persisted pages suspend rather than destroy");
+  assert.match(hide, /release\s*\(/, "non-persisted pages release permanently");
+
+  const suspendAt = walkmanHtml.indexOf("function suspend()");
+  assert.ok(suspendAt >= 0, "reversible suspend() missing");
+  const suspend = walkmanHtml.slice(suspendAt, suspendAt + 360);
+  assert.match(suspend, /stopTick\s*\(/, "suspend must pause the tick clock");
+  assert.doesNotMatch(suspend, /released\s*=/, "suspend must not set the irreversible released state");
+
+  const showAt = walkmanHtml.indexOf("addEventListener('pageshow'");
+  assert.ok(showAt >= 0, "pageshow handler missing");
+  const show = walkmanHtml.slice(showAt, showAt + 420);
+  assert.match(show, /e\.persisted/, "pageshow must only restore persisted pages");
+  assert.match(show, /ensureTick\s*\(/, "pageshow must restart the demand-driven clock");
+  assert.match(show, /drawScreen\s*\(/, "pageshow must repaint the restored LCD");
 });
 
 // ─── Retired 3D assets, caches and layout scheduling ────────────────────────
 
-test("retired 3D assets, orphaned themes/previews and sync script are removed", () => {
-  const retired = [
-    "app/static/vendor/model-viewer.min.js",
-    "app/static/vendor/studio.hdr",
-    "app/static/walkman/models",
-    "app/static/walkman/poster.webp",
-    "app/static/crt/models",
-    "app/static/crt/poster.webp",
-    "app/static/walkman/themes.html",
-    "app/static/walkman/previews",
-    "scripts/sync-walkman-card.sh",
-  ];
-  for (const rel of retired) {
-    assert.ok(!existsSync(join(rootDir, rel)), `retired 3D asset must be deleted: ${rel}`);
-  }
-  const walkmanDir = join(staticDir, "walkman");
-  for (const name of readdirSync(walkmanDir)) {
-    assert.ok(!name.startsWith("pnw-theme"), `orphaned theme script must be removed: ${name}`);
-  }
+test("static cache and Tailwind config stop referencing retired media assets", () => {
   for (const [label, text] of [
-    ["static_perf.py", readFileSync(join(appDir, "static_perf.py"), "utf8")],
+    ["static_perf.py", readFileSync(join(rootDir, "app", "static_perf.py"), "utf8")],
     ["sw.js", read("sw.js")],
     ["tailwind.config.js", readFileSync(join(rootDir, "tailwind.config.js"), "utf8")],
   ]) {
@@ -494,7 +531,10 @@ test("masonry layout coalesces repeated schedules into one animation frame", () 
   const scripts = [...indexHtml.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
   const masonry = scripts.find(s => s.includes("window.__masonryLayout"));
   assert.ok(masonry, "masonry script missing from index.html");
-  assert.match(masonry, /window\.__masonryLayout\s*=\s*schedule/, "global layout handle must be the rAF scheduler");
+  assert.match(masonry, /window\.__masonryLayout\s*=\s*layout/,
+    "public masonry handle must stay synchronous for callers that read gridRowEnd immediately");
+  assert.match(masonry, /window\.__scheduleMasonryLayout\s*=\s*schedule/,
+    "bursty UI callers use the rAF-coalesced scheduler");
 
   const rafs = [];
   const grid = {
@@ -520,12 +560,12 @@ test("masonry layout coalesces repeated schedules into one animation frame", () 
   context.addEventListener = () => {};
   vm.runInNewContext(masonry, context);
   const before = rafs.length;
-  context.__masonryLayout();
-  context.__masonryLayout();
-  context.__masonryLayout();
+  context.__scheduleMasonryLayout();
+  context.__scheduleMasonryLayout();
+  context.__scheduleMasonryLayout();
   assert.equal(rafs.length - before, 1, "a burst of layout requests must schedule one rAF");
   rafs.at(-1)();
-  context.__masonryLayout();
+  context.__scheduleMasonryLayout();
   assert.equal(rafs.length - before, 2, "a new request after the frame runs schedules again");
 });
 

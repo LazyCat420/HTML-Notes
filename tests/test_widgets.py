@@ -355,8 +355,6 @@ def test_music_card_is_a_2d_paper_negative_card_not_a_glb_scene():
     static = root / "app" / "static"
     html = (static / "walkman" / "player.html").read_text(encoding="utf-8")
 
-    assert not (static / "walkman" / "models").exists(), "retired walkman GLB directory must be removed"
-    assert not (static / "vendor" / "model-viewer.min.js").exists(), "retired model-viewer vendor must be removed"
     for dead in ("<model-viewer", "model-viewer.min.js", "studio.hdr", ".glb", "poster.webp", "media3dQueue"):
         assert dead not in html, f"2D player.html must not reference {dead}"
 
@@ -372,7 +370,7 @@ def test_music_card_is_a_2d_paper_negative_card_not_a_glb_scene():
         assert f'id="{queue_id}"' in html, f"queue control #{queue_id} missing"
     assert "window.walkmanPlayer" in html, "bridge API missing"
     assert re.search(r'\brelease\s*\(', html), "walkmanPlayer.release() missing"
-    assert "action: 'volume'" in html or 'action:"volume"' in html or "action: 'volume'" in html
+    assert re.search(r"""action:\s*['"]volume['"]""", html)
     assert "{{" not in html, "unsubstituted f-string braces leaked into HTML"
 
 

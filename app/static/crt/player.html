@@ -373,13 +373,23 @@ function setYtVisible(on) {
   if (f) f.style.visibility = on ? 'visible' : 'hidden';
 }
 
-function swapIframe(video) {
+function removePlayer() {
   if (player && typeof player.destroy === 'function') {
     try { player.destroy(); } catch (err) {}
   }
   player = null;
   const old = $('yt');
   if (old) old.remove();
+  setYtVisible(false);
+}
+
+function clearTuneTimers() {
+  clearTimeout(swapTimer); clearTimeout(revealTimer);
+  swapTimer = 0; revealTimer = 0;
+}
+
+function swapIframe(video) {
+  removePlayer();
   const f = document.createElement('iframe');
   f.id = 'yt';
   f.setAttribute('frameborder', '0');
@@ -444,14 +454,8 @@ function tune({ video, title, channel }) {
 function noSignal(message, watchUrl) {
   ++tuneSeq;
   clearVotes();
-  clearTimeout(swapTimer); clearTimeout(revealTimer);
-  if (player && typeof player.destroy === 'function') {
-    try { player.destroy(); } catch (err) {}
-  }
-  player = null;
-  const old = $('yt');
-  if (old) old.remove();
-  setYtVisible(false);
+  clearTuneTimers();
+  removePlayer();
   stopNoise();
   $('nosig').querySelector('.msg').textContent = message || '';
   const link = $('nosig-link');
@@ -468,14 +472,8 @@ function hideNosig() { $('nosig').classList.remove('on'); }
 
 function release() {
   ++tuneSeq;
-  clearTimeout(swapTimer); clearTimeout(revealTimer);
-  swapTimer = 0; revealTimer = 0;
-  if (player && typeof player.destroy === 'function') {
-    try { player.destroy(); } catch (err) {}
-  }
-  player = null;
-  const old = $('yt');
-  if (old) old.remove();
+  clearTuneTimers();
+  removePlayer();
   stopNoise();
   state.playing = false;
 }

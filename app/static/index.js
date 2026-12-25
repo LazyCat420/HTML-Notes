@@ -87,6 +87,7 @@ function musicWidgetNeedsRebuild(el) {
     if (!xdata.includes('musicPlayerWidget')) return true;
     if (!xdata.includes('musicPlayerWidget({')) return true;       // positional = stale
     if (!el.children || el.children.length === 0) return true;
+    if (!el.querySelector(':scope > .widget-header.music-drag-bar')) return true; // pre-Paper-Negative template
     return !el.querySelector('iframe');                             // walkman card gone
 }
 

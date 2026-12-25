@@ -5,32 +5,14 @@
 // run the real musicPlayerWidget factory from widgets.js.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { framedElement } from "./_crt_widget_harness.mjs";
 import { loadFactory } from "./_music_widget_harness.mjs";
 
 function makeEl(width) {
-  const classes = new Set(["widget-container", "music-widget-root"]);
-  const grid = { id: "dashboard-grid" };
-  const style = {};
-  style.removeProperty = k => {
-    delete style[k];
-    delete style[k.replace(/-([a-z])/g, (_, c) => c.toUpperCase())];
-  };
-  return {
+  return framedElement(width, {
     id: "music-1",
-    style,
-    classList: {
-      add: c => classes.add(c),
-      remove: c => classes.delete(c),
-      contains: c => classes.has(c),
-      toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)),
-    },
-    clientWidth: width,
-    getBoundingClientRect: () => ({ width, height: Math.round(width / 2) }),
-    closest: sel => (sel === ".dashboard-grid" ? grid : null),
-    querySelector: () => null,
-    appendChild() {},
-    classes,
-  };
+    classes: ["widget-container", "music-widget-root"],
+  });
 }
 
 async function mountAt(width, { saved } = {}) {
@@ -57,10 +39,10 @@ function resizerStub() {
   };
 }
 
-test("height is the width over 2 plus 52px chrome", async () => {
+test("height is content width/2 plus 52px chrome and the 10px frame borders", async () => {
   const { w } = await mountAt(732);
-  assert.equal(w.walkmanBaseH, 418, "732 px wide card: 366 px screen + 52 px chrome");
-  assert.equal(w.walkmanHeight, 418);
+  assert.equal(w.walkmanBaseH, 428, "732 px outer card: 712 px content, 356 px screen + 52 px chrome + 20 px frame");
+  assert.equal(w.walkmanHeight, 428);
 });
 
 test("a rect read mid entry animation does not shrink the stage", async () => {
@@ -70,7 +52,7 @@ test("a rect read mid entry animation does not shrink the stage", async () => {
   const { w } = await mountAt(732);
   w.$el.getBoundingClientRect = () => ({ width: 717, height: 358 });
   w.walkmanResizeListener();
-  assert.equal(w.walkmanBaseH, 418, "the layout width, not the scaled rect");
+  assert.equal(w.walkmanBaseH, 428, "the layout width, not the scaled rect");
 });
 
 test("a height saved by the old corner grip is ignored, not applied", async () => {
@@ -87,21 +69,22 @@ test("a height saved by the old corner grip is ignored, not applied", async () =
   w.$el = makeEl(732);
   await w.init();
   w.closeStream();
-  assert.equal(w.walkmanBaseH, 418, "stored height must NOT win over width/2 + 52");
+  assert.equal(w.walkmanBaseH, 428, "stored height must NOT win over content width/2 + 52 + borders");
 });
 
 test("the library drawer adds its own band under a 2:1 stage", async () => {
   const { w } = await mountAt(732);
   w.walkmanOpen = true;
-  assert.equal(w.walkmanHeight, 418 + 148, "drawer band is added, the stage stays 2:1");
+  assert.equal(w.walkmanHeight, 428 + 148, "drawer band is added, the stage stays 2:1");
 });
 
 test("a width change re-derives the height", async () => {
   const { w } = await mountAt(732);
   w.$el.clientWidth = 400;
-  w.$el.getBoundingClientRect = () => ({ width: 400, height: 200 });
+  w.$el.offsetWidth = 420;
+  w.$el.getBoundingClientRect = () => ({ width: 420, height: 272 });
   w.walkmanResizeListener();
-  assert.equal(w.walkmanBaseH, 252);
+  assert.equal(w.walkmanBaseH, 272, "420 px outer card: 400 px content + 20 px frame");
 });
 
 test("corner grip drag changes the width in pixels and stores {width}", async () => {

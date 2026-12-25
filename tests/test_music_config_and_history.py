@@ -55,17 +55,20 @@ class _RootAttrs(HTMLParser):
 
     def __init__(self):
         super().__init__()
-        self.attrs, self.depth, self.children, self.iframe = None, 0, 0, False
+        self.attrs, self.depth, self.children, self.iframe, self.header = None, 0, 0, False, False
 
     def handle_starttag(self, tag, attrs):
+        attrs_dict = dict(attrs)
         if self.attrs is None:
-            self.attrs = dict(attrs)
+            self.attrs = attrs_dict
             self.depth = 1
             return
         if self.depth == 1:
             self.children += 1
         if tag == "iframe":
             self.iframe = True
+        if tag == "div" and "music-drag-bar" in (attrs_dict.get("class") or "").split():
+            self.header = True
         self.depth += 1
 
     def handle_endtag(self, tag):
@@ -73,7 +76,7 @@ class _RootAttrs(HTMLParser):
             self.depth -= 1
 
 
-def _selfheal(attrs: dict, children: int, has_iframe: bool) -> dict:
+def _selfheal(attrs: dict, children: int, has_iframe: bool, has_header: bool = False) -> dict:
     """Run musicWidgetNeedsRebuild + recoverMusicWidgetConfig from index.js."""
     script = f"""
 import {{ readFileSync }} from "node:fs";
@@ -85,7 +88,8 @@ const helpers = new Function(src.slice(a, b) + "; return {{ musicWidgetNeedsRebu
 const attrs = {json.dumps(attrs)};
 const el = {{
   getAttribute: (k) => (k in attrs ? attrs[k] : null),
-  querySelector: (sel) => (sel === "iframe" && {json.dumps(has_iframe)}) ? {{}} : null,
+  querySelector: (sel) => sel === "iframe" && {json.dumps(has_iframe)} ? {{}}
+    : sel.includes("music-drag-bar") && {json.dumps(has_header)} ? {{}} : null,
   children: {{ length: {children} }},
 }};
 console.log(JSON.stringify({{
@@ -102,7 +106,7 @@ def test_server_rendered_music_widget_is_not_rebuilt_and_keeps_the_ask():
     p = _RootAttrs()
     p.feed(html)
     assert p.attrs and "data-hn-config" in p.attrs, "server must stamp data-hn-config"
-    out = _selfheal(p.attrs, p.children, p.iframe)
+    out = _selfheal(p.attrs, p.children, p.iframe, has_header=p.header)
     assert out["needs"] is False, "a fresh server node must never be rebuilt"
     assert out["cfg"]["genre"] == "buckethead instrumentals"
     assert out["cfg"]["kind"] == "artist"
@@ -121,6 +125,26 @@ def test_options_node_without_data_config_recovers_genre_from_x_data():
                     children=0, has_iframe=False)
     assert out["needs"] is True
     assert out["cfg"]["genre"] == "primus" and out["cfg"]["kind"] == "artist"
+
+
+def test_saved_pre_paper_negative_music_widget_is_upgraded():
+    # Verbatim structure of the previous render_mini_music_player template.
+    old_html = (
+        '<div id="music-saved" class="widget-container music-widget-root col-span-2 relative '
+        'text-white flex flex-col" :style="{ height: walkmanHeight + \'px\' }" '
+        'data-hn-config=\'{"genre":"jungle","kind":"genre","autoplay":true}\' '
+        'x-data=\'musicPlayerWidget({"genre":"jungle","kind":"genre","autoplay":true})\'>'
+        '<div class="relative z-10 flex-1 min-h-0">'
+        '<iframe x-ref="walkman" :src="walkmanSrc" @load="onWalkmanLoad()" '
+        'class="w-full h-full block border-0" title="Walkman music player" allow="autoplay"></iframe>'
+        '</div></div>'
+    )
+    p = _RootAttrs()
+    p.feed(old_html)
+    assert p.iframe and not p.header, "fixture must model the old wrapper without a drag header"
+    out = _selfheal(p.attrs, p.children, p.iframe, has_header=p.header)
+    assert out["needs"] is True, "old iframe wrapper must upgrade to the Paper Negative header"
+    assert out["cfg"]["genre"] == "jungle" and out["cfg"]["kind"] == "genre"
 
 
 def test_nothing_recoverable_never_invents_a_genre():

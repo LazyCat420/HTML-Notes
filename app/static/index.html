@@ -8,7 +8,7 @@
     <meta name="theme-color" content="#000000">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link rel="stylesheet" href="index.css?v=4.1">
+    <link rel="stylesheet" href="index.css?v=4.2">
     <!-- Deferred: none of these is needed before first paint, and as blocking
          scripts they held the parser for four files (marked/chart/cytoscape are
          only used when a matching widget renders). index.js is deferred too so
@@ -23,7 +23,7 @@
          <head> below (where the old cdn.tailwindcss.com script injected its
          <style>, measured 2026-11-03), so the cascade is unchanged. -->
     <script defer src="js/walkman-size.js?v=1"></script>
-    <script defer src="js/widgets.js?v=2.2"></script>
+    <script defer src="js/widgets.js?v=2.3"></script>
     <script defer src="lib/alpine.min.js"></script>
     <!-- Web fonts never block first paint: the stylesheet loads as print media
          and flips to all once fetched. Each family falls back to a local stack
@@ -39,7 +39,7 @@
         <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&display=swap" rel="stylesheet">
     </noscript>
     <!-- HUD overlay & Brute Ink theme. MUST load after index.css. -->
-    <link rel="stylesheet" href="hud-theme.css?v=1.6">
+    <link rel="stylesheet" href="hud-theme.css?v=1.7">
     <!-- Apply the saved palette BEFORE first paint so a reload never flashes.
          One-time v2 default migration promotes unset/legacy-hud defaults to Brute Ink + 3D Toon icons. -->
     <script>
@@ -172,7 +172,7 @@
     <div id="undo-dismiss-toast" class="undo-dismiss-toast" role="status" aria-live="polite" hidden></div>
 
     <script defer src="js/youtube-card-upgrade.js?v=1"></script>
-    <script defer src="index.js?v=4.8"></script>
+    <script defer src="index.js?v=4.9"></script>
     <script type="module" src="js/rail-3d-icons.js?v=1.1"></script>
     <!-- Masonry layout: pairs with the .dashboard-grid CSS (1px row track). Gives
          each widget a grid-row span equal to its height so varying-height widgets
@@ -265,7 +265,8 @@
                 }
             });
         }
-        window.__masonryLayout = schedule;
+        window.__masonryLayout = layout;
+        window.__scheduleMasonryLayout = schedule;
         function startMasonryObserver() {
             var lc = document.querySelector('#live-canvas');
             if (!lc) { setTimeout(startMasonryObserver, 300); return; }

@@ -1629,50 +1629,7 @@ body.rail-expanded .rail-settings-drawer {
     min-width: 0 !important;
 }
 
-:root body .widget-container.youtube-player[class] > .widget-header {
-    flex: 0 0 18px !important;
-    height: 18px !important;
-    min-height: 0 !important;
-    padding: 0 8px !important;
-    display: flex !important;
-    align-items: center;
-    justify-content: space-between;
-    box-sizing: border-box;
-    background: var(--pn-carbon) !important;
-    color: var(--pn-bone) !important;
-    border-bottom: 1px solid #2a2a28 !important;
-    cursor: grab;
-    touch-action: none;
-}
-
-:root body .widget-container.youtube-player[class] > .widget-header .tv-drag-label {
-    color: var(--pn-ash) !important;
-    font: 700 9px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
-    letter-spacing: 0.18em;
-}
-
-:root body .widget-container.youtube-player[class] > .widget-header .tv-drag-icon {
-    color: var(--pn-ash) !important;
-    font-size: 14px !important;
-    line-height: 1;
-}
-
-:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] iframe {
-    border: 1px solid #2a2a28 !important;
-    border-radius: 14px !important;
-    background: #0b0b0b !important;
-    box-shadow: none !important;
-}
-
-:root body .widget-container.youtube-player[class] iframe {
-    background: var(--pn-carbon) !important;
-    border: 0 !important;
-    border-radius: 0 0 14px 14px !important;
-    box-shadow: none !important;
-}
-
-/* Music card: same 18px carbon drag bar as the TV; the card iframe fills the
-   face edge to edge. */
+:root body .widget-container.youtube-player[class] > .widget-header,
 :root body .widget-container.music-widget-root[class] > .widget-header {
     flex: 0 0 18px !important;
     height: 18px !important;
@@ -1689,18 +1646,35 @@ body.rail-expanded .rail-settings-drawer {
     touch-action: none;
 }
 
+:root body .widget-container.youtube-player[class] > .widget-header .tv-drag-label,
 :root body .widget-container.music-widget-root[class] > .widget-header .music-drag-label {
-    color: var(--pn-bone) !important;
     font: 700 9px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
     letter-spacing: 0.18em;
 }
 
+:root body .widget-container.youtube-player[class] > .widget-header .tv-drag-label {
+    color: var(--pn-ash) !important;
+}
+
+:root body .widget-container.music-widget-root[class] > .widget-header .music-drag-label {
+    color: var(--pn-bone) !important;
+}
+
+:root body .widget-container.youtube-player[class] > .widget-header .tv-drag-icon,
 :root body .widget-container.music-widget-root[class] > .widget-header .music-drag-icon {
     color: var(--pn-ash) !important;
     font-size: 14px !important;
     line-height: 1;
 }
 
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] iframe {
+    border: 1px solid #2a2a28 !important;
+    border-radius: 14px !important;
+    background: #0b0b0b !important;
+    box-shadow: none !important;
+}
+
+:root body .widget-container.youtube-player[class] iframe,
 :root body .widget-container.music-widget-root[class] iframe {
     background: var(--pn-carbon) !important;
     border: 0 !important;

@@ -3,8 +3,9 @@ and only the card's bottom-right #resize-grip resizes it.
 
 The card fills its iframe: a 2:1 #screen (LCD + six utility keys), an optional
 148 px #queue drawer and a 34 px #controls strip. The parent adds the 18 px
-.music-drag-bar header, so the widget height is width/2 + 52 px (plus 148 px
-while the drawer is open), never stored. Dragging #screen is ignored; dragging
+.music-drag-bar header and wraps the card in the 10 px Paper Negative border, so
+the outer height is content width/2 + 52 px + 20 px border (plus 148 px while
+the drawer is open), never stored. Dragging #screen is ignored; dragging
 #resize-grip changes the width in continuous pixels while the height is derived.
 
 Requires the live stack: html-notes (:8035). Run against the deployed app.
@@ -12,6 +13,10 @@ Run: .venv/bin/python scripts/music_widget_resize_check.py
 """
 import os
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from app.widgets.factory import render_mini_music_player
 from playwright.sync_api import sync_playwright
 
 # Live app by default; HN_HOST lets the same checks run against a local static
@@ -20,6 +25,7 @@ HOST = os.environ.get("HN_HOST", "http://10.0.0.16:8035")
 WIDGET_ID = "music-resize-check"
 CHROME = 52          # 18 px drag header + 34 px card control strip
 DRAWER = 148
+WIDGET_HTML = render_mini_music_player(WIDGET_ID, {"autoplay": False})
 
 results, failures = [], 0
 
@@ -31,25 +37,32 @@ def check(name, ok, detail=""):
         failures += 1
 
 
+def height_matches(m, extra=0):
+    border_v = max(0, m["offsetHeight"] - m["clientHeight"])
+    want = round(m["clientWidth"] / 2) + CHROME + border_v + extra
+    return abs(m["h"] - want) <= 2
+
+
+def iframe_matches(m):
+    border_v = max(0, m["offsetHeight"] - m["clientHeight"])
+    return abs(m["iframeH"] - (m["h"] - m["headerH"] - border_v)) <= 2
+
+
+def screen_fills(inner):
+    return (abs(inner["screen"]["ratio"] - 0.5) < 0.02
+            and abs(inner["screen"]["w"] - inner["frame"]["w"]) <= 1)
+
+
 INJECT = """
-({ id, saved }) => {
+({ id, saved, html }) => {
   document.querySelectorAll('#' + id).forEach(n => n.remove());
   try { const s = JSON.parse(localStorage.getItem('widget_sizes') || '{}');
         if (saved === null) delete s[id]; else s[id] = saved;
         localStorage.setItem('widget_sizes', JSON.stringify(s)); } catch (e) {}
   const grid = document.querySelector('#dashboard-grid');
-  const el = document.createElement('div');
-  el.id = id;
-  el.className = 'widget-container music-widget-root col-span-2 relative overflow-hidden text-white flex flex-col';
-  el.setAttribute('x-data', "musicPlayerWidget({ genre: '', kind: '', autoplay: false })");
-  el.setAttribute(':style', "{ height: walkmanHeight + 'px' }");
-  el.innerHTML = `<div class="widget-header music-drag-bar" title="Drag to move">
-      <span class="music-drag-label">MUSIC</span>
-      <span class="material-symbols-outlined music-drag-icon">drag_indicator</span>
-    </div>
-    <iframe x-ref="walkman" :src="walkmanSrc" @load="onWalkmanLoad()"
-            class="w-full flex-1 min-h-0 border-0 block"
-            title="Walkman music player" allow="autoplay"></iframe>`;
+  const tpl = document.createElement('template');
+  tpl.innerHTML = html.trim();
+  const el = tpl.content.firstElementChild;
   grid.appendChild(el);
   window.Alpine.initTree(el);
   if (window.WidgetResizer) { window.WidgetResizer.apply(el); window.WidgetResizer.decorate(el); }
@@ -70,6 +83,8 @@ MEASURE = """
   const hr = head ? head.getBoundingClientRect() : null;
   return {
     w: r.width, h: r.height, ratio: r.height / r.width,
+    clientWidth: el.clientWidth, offsetWidth: el.offsetWidth,
+    clientHeight: el.clientHeight, offsetHeight: el.offsetHeight,
     iframeH: ir ? ir.height : 0,
     headerH: hr ? hr.height : 0,
     gridColumn: el.style.gridColumn || '',
@@ -133,7 +148,7 @@ with sync_playwright() as p:
     pg = b.new_page(viewport={"width": 1600, "height": 1000})
     pg.goto(HOST, wait_until="domcontentloaded")
     pg.wait_for_function("() => window.Alpine && window.WidgetResizer")
-    pg.evaluate(INJECT, {"id": WIDGET_ID, "saved": None})
+    pg.evaluate(INJECT, {"id": WIDGET_ID, "saved": None, "html": WIDGET_HTML})
     fr = widget_frame(pg)
     if fr is None:
         print("✗ the widget iframe never appeared")
@@ -144,6 +159,16 @@ with sync_playwright() as p:
     except Exception:
         pass
     pg.wait_for_timeout(600)
+    initial = pg.evaluate(MEASURE, WIDGET_ID)
+    initial_inner = fr.evaluate(INNER)
+    check("default widget height is content width/2 + 52px chrome + frame borders",
+          height_matches(initial),
+          f"w={initial['clientWidth']:.0f} h={initial['h']:.0f} frame={initial['offsetWidth'] - initial['clientWidth']}")
+    check("default card iframe height is width/2 + 34px controls",
+          abs(initial_inner["frame"]["h"] - (initial_inner["frame"]["w"] / 2 + 34)) <= 2,
+          f"w={initial_inner['frame']['w']:.0f} h={initial_inner['frame']['h']:.0f}")
+    check("default 2:1 screen fills the card width", screen_fills(initial_inner),
+          f"screen={initial_inner['screen']} frame={initial_inner['frame']}")
 
     # A height saved by the retired corner grip (520 px on a 732 px card, a
     # 1.4:1 stage) must be ignored: WidgetResizer.apply and the widget itself
@@ -159,15 +184,11 @@ with sync_playwright() as p:
 
     m = pg.evaluate(MEASURE, WIDGET_ID)
     inner = fr.evaluate(INNER)
-    check("widget height is width/2 + 52px chrome",
-          abs(m["h"] - (m["w"] / 2 + CHROME)) <= 2,
-          f"w={m['w']:.0f} h={m['h']:.0f} want {m['w'] / 2 + CHROME:.0f}")
-    check("drag header is 18px and the iframe gets the rest",
-          abs(m["headerH"] - 18) <= 1
-          and abs(m["iframeH"] - (m["h"] - m["headerH"])) <= 2,
-          f"header={m['headerH']:.0f} iframe={m['iframeH']:.0f} box={m['h']:.0f}")
     check("a saved 520 px height is ignored (no crop from an old session)",
-          abs(m["h"] - (m["w"] / 2 + CHROME)) <= 2, f"w={m['w']:.0f} h={m['h']:.0f}")
+          height_matches(m), f"w={m['w']:.0f} h={m['h']:.0f}")
+    check("drag header is 18px and the iframe gets the content-box remainder",
+          abs(m["headerH"] - 18) <= 1 and iframe_matches(m),
+          f"header={m['headerH']:.0f} iframe={m['iframeH']:.0f} contentH={m['clientHeight']}")
     check("no frame corner grip on the music widget", not m["handle"], str(m))
     check("no outline box while idle", m["outlineStyle"] == "none", m["outlineStyle"])
     check("card iframe exposes the 2D Paper Negative DOM",
@@ -178,9 +199,7 @@ with sync_playwright() as p:
     check("card iframe height is width/2 + 34px controls",
           abs(inner["frame"]["h"] - (inner["frame"]["w"] / 2 + 34)) <= 2,
           f"w={inner['frame']['w']:.0f} h={inner['frame']['h']:.0f}")
-    check("the 2:1 screen fills the card width",
-          abs(inner["screen"]["ratio"] - 0.5) < 0.02
-          and abs(inner["screen"]["w"] - inner["frame"]["w"]) <= 1,
+    check("the 2:1 screen fills the card width", screen_fills(inner),
           f"screen={inner['screen']} frame={inner['frame']}")
     check("control strip is 34px tall", abs(inner["controlsH"] - 34) <= 1,
           f"controls={inner['controlsH']:.0f}")
@@ -239,18 +258,16 @@ with sync_playwright() as p:
     check("resize-grip drag changes width by continuous pixels, not columns",
           30 <= delta <= 50 and after["widthStyle"].endswith("px"),
           f"{before['w']:.0f} -> {after['w']:.0f} (delta {delta:.1f}, {after['widthStyle']})")
-    check("height follows width/2 + 52px after the drag",
-          abs(after["h"] - (after["w"] / 2 + CHROME)) <= 2,
-          f"w={after['w']:.0f} h={after['h']:.0f} want {after['w'] / 2 + CHROME:.0f}")
+    check("height follows content width/2 + 52px + frame after the drag",
+          height_matches(after),
+          f"w={after['clientWidth']:.0f} h={after['h']:.0f} frame={after['offsetWidth'] - after['clientWidth']}")
     saved = after["saved"] if isinstance(after["saved"], dict) else {}
     check("only the pixel width is saved (height is derived)",
           set(saved.keys()) == {"width"} and abs(saved["width"] - after["w"]) <= 1,
           str(after["saved"]))
     inner = fr.evaluate(INNER)
     check("2:1 screen still fills the card after enlarging",
-          abs(inner["screen"]["ratio"] - 0.5) < 0.02
-          and abs(inner["screen"]["w"] - inner["frame"]["w"]) <= 1,
-          str(inner["screen"]))
+          screen_fills(inner), str(inner["screen"]))
 
     # A click on the grip that never moves must not resize anything.
     gx, gy, _ = grip_center(pg, fr)
@@ -269,14 +286,12 @@ with sync_playwright() as p:
     fr.evaluate("() => window.walkmanPlayer.openQueue()")
     pg.wait_for_timeout(900)
     opened = pg.evaluate(MEASURE, WIDGET_ID)
-    check("the drawer adds 148 px on top of width/2 + 52px",
-          abs(opened["h"] - (opened["w"] / 2 + CHROME + DRAWER)) <= 2,
-          f"w={opened['w']:.0f} h={opened['h']:.0f} want {opened['w'] / 2 + CHROME + DRAWER:.0f}")
+    check("the drawer adds 148 px on top of content width/2 + 52px + frame",
+          height_matches(opened, DRAWER),
+          f"w={opened['clientWidth']:.0f} h={opened['h']:.0f} frame={opened['offsetWidth'] - opened['clientWidth']}")
     inner = fr.evaluate(INNER)
     check("2:1 screen still fills the card with the drawer open",
-          abs(inner["screen"]["ratio"] - 0.5) < 0.02
-          and abs(inner["screen"]["w"] - inner["frame"]["w"]) <= 1,
-          str(inner["screen"]))
+          screen_fills(inner), str(inner["screen"]))
     fr.evaluate("() => window.walkmanPlayer.closeQueue()")
     pg.wait_for_timeout(600)
 
@@ -289,14 +304,14 @@ with sync_playwright() as p:
     check("double-click on the resize grip resets the size",
           reset["saved"] is None and reset["gridColumn"] == ""
           and reset["widthStyle"] == ""
-          and abs(reset["h"] - (reset["w"] / 2 + CHROME)) <= 2,
+          and height_matches(reset),
           str(reset))
 
     # A legacy cols-only record must collapse to the single available phone
     # track instead of creating implicit columns.
     pg.set_viewport_size({"width": 360, "height": 800})
     pg.wait_for_timeout(200)
-    pg.evaluate(INJECT, {"id": WIDGET_ID, "saved": {"cols": 3, "height": 520}})
+    pg.evaluate(INJECT, {"id": WIDGET_ID, "saved": {"cols": 3, "height": 520}, "html": WIDGET_HTML})
     pg.wait_for_timeout(700)
     legacy = pg.evaluate("""(id) => {
       const el = document.getElementById(id);

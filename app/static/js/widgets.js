@@ -1197,8 +1197,8 @@ document.addEventListener('alpine:init', () => {
         walkmanListener: null,
 
         get walkmanSrc() {
-            // Same-origin by default: this app serves its own copy of the card
-            // (app/static/walkman), synced from doc-client.
+            // Same-origin by default: this app serves its own 2D card
+            // (app/static/walkman/player.html), not a synced doc-client copy.
             const base = this.walkmanBase || '/static/walkman/player.html';
             // driven=1: the host owns the clock, so the card never advances or
             // ends a track on its own. paused=1: no light until the host says.

@@ -52,6 +52,8 @@ test("Paper Negative shell uses a layout border so adjacent frames keep their gu
     "hover may change frame color, never frame geometry");
   assert.match(hudThemeCss, /\[class\]\s*\[class\*="text-white\/"\]\s*\{/,
     "light-theme opacity text overrides must be answered on the carbon face");
+  assert.match(hudThemeCss, /\.widget-container\.music-widget-root\[class\]\s*>\s*\.widget-header/,
+    "music drag header needs Paper Negative chrome sizing");
   const tvRuleAt = hudThemeCss.indexOf(":root body .widget-container.youtube-player {");
   assert.ok(tvRuleAt > 0, "TV shell rule must exist");
   const tvDecl = hudThemeCss.slice(tvRuleAt, hudThemeCss.indexOf("}", tvRuleAt));
@@ -103,9 +105,12 @@ test("TV chrome CSS override and embedded radii stay single-source", () => {
   const owner = readFileSync(join(here, "..", "app", "static", "crt", "player.html"), "utf8");
   assert.match(owner, /html:not\(\.standalone\) #card,\s*html:not\(\.standalone\) #screen \{ border-radius: 0; \}/,
     "embedded screen corners must sit flush under the drag bar");
-  assert.match(hudThemeCss, /\.widget-container\.youtube-player\[class\] > \.widget-header\s*\{[\s\S]*?flex:\s*0 0 18px[\s\S]*?height:\s*18px/);
-  assert.match(hudThemeCss, /\.widget-container\.youtube-player\[class\] iframe\s*\{[\s\S]*?border:\s*0\s*!important/,
-    "the TV iframe override must outrank the generic frame border");
+  assert.match(hudThemeCss,
+    /\.widget-container\.youtube-player\[class\] > \.widget-header,[\s\S]{0,140}\.widget-container\.music-widget-root\[class\] > \.widget-header\s*\{[\s\S]*?flex:\s*0 0 18px[\s\S]*?height:\s*18px/,
+    "TV and music cards share one drag-bar rule");
+  assert.match(hudThemeCss,
+    /\.widget-container\.youtube-player\[class\] iframe,[\s\S]{0,140}\.widget-container\.music-widget-root\[class\] iframe\s*\{[\s\S]*?border:\s*0\s*!important/,
+    "the shared media iframe override must outrank the generic frame border");
   const headerHover = hudThemeCss.match(/\.widget-header \.close-widget-btn:hover/g) || [];
   assert.equal(headerHover.length, 1, "the header close-hover rule must be defined once");
 });

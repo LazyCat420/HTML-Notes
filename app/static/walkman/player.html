@@ -386,7 +386,7 @@
       </button>
     </div>
   </div>
-  <div id="queue">
+  <div id="queue" inert aria-hidden="true">
     <div class="bar">
       <input id="qsearch" type="search" placeholder="Search queue or type mix…" aria-label="Search queue or request mix">
       <button type="button" class="shuf" id="qmix" title="Start mix from query">MIX</button>
@@ -523,9 +523,14 @@ function drawText(ctx, str, x, y, color, s = 1){
         if (rows[r][c] === '1') ctx.fillRect(x + i * CW * s + c * s, y + r * s, s, s);
   }
 }
-function fitScale(W, H, strings){
+const ROW_GAP = 8;
+function fitScale(W, H, strings, sharedRows = []){
   const n = Math.max(1, ...strings.map(t => t.length));
-  const byWidth = Math.floor((W - 2 * MARGIN) / (CW * n));
+  let byWidth = Math.floor((W - 2 * MARGIN) / (CW * n));
+  for (const [a, b] of sharedRows){
+    const needed = textWidth(a, 1) + ROW_GAP + textWidth(b, 1);
+    byWidth = Math.min(byWidth, Math.floor((W - 2 * MARGIN) / Math.max(1, needed)));
+  }
   const byHeight = Math.floor((H - 2 * MARGIN) / 33);
   return Math.max(1, Math.min(6, byWidth, byHeight));
 }
@@ -608,7 +613,10 @@ function drawScreen(force = false){
   ctx.fillStyle = `rgb(${BG})`;
   ctx.fillRect(0, 0, W, H);
 
-  const s = fitScale(W, H, [label, time, st, scramble ? scramble.from : label]);
+  const s = fitScale(
+    W, H, [label, time, st, 'SIDE A', bottomRight],
+    [[time, st], ['SIDE A', bottomRight]]
+  );
   if (textWidth(label, s) > W - 2 * MARGIN){
     const maxChars = Math.floor((W - 2 * MARGIN + s) / (CW * s));
     label = label.slice(0, Math.max(0, maxChars - 2)) + '..';
@@ -895,7 +903,7 @@ function press(i){
 document.querySelectorAll('.hs-key').forEach((k, i) => {
   k.addEventListener('click', e => { e.stopPropagation(); press(i); });
 });
-$('screen').addEventListener('click', () => { press(4); });
+document.querySelector('#screen .lcd').addEventListener('click', () => { press(4); });
 document.querySelectorAll('.hs-aux').forEach((k, i) => {
   k.addEventListener('click', e => { e.stopPropagation(); pressAux(i); });
 });
@@ -949,10 +957,15 @@ function renderQueue(){
 function toggleQueue(open = !queueOpen){
   if (released) return;
   queueOpen = open;
-  $('queue').classList.toggle('on', queueOpen);
+  const queue = $('queue');
+  const trigger = document.querySelector('#controls .hs-key[data-action="queue"]');
+  const hadFocus = queue.contains(document.activeElement);
+  queue.classList.toggle('on', queueOpen);
+  queue.inert = !queueOpen;
+  queue.setAttribute('aria-hidden', String(!queueOpen));
   document.documentElement.classList.toggle('queue-open', queueOpen);
   if (queueOpen) renderQueue();
-  else if (document.activeElement === $('qsearch')) $('qsearch').blur();
+  else if (hadFocus && trigger) trigger.focus();
   emit({ action: 'toggle', queueOpen });
 }
 function openQueue(){ if (!queueOpen) toggleQueue(); }
@@ -1084,7 +1097,7 @@ document.addEventListener('visibilitychange', () => {
 function release(){
   if (released) return;
   released = true;
-  if (tickRaf){ cancelAnimationFrame(tickRaf); tickRaf = 0; }
+  stopTick();
   for (const t of pulseTimers) clearTimeout(t);
   for (const t of auxTimers) clearTimeout(t);
   if (lcdObserver){ try { lcdObserver.disconnect(); } catch (e) {} lcdObserver = null; }
@@ -1097,7 +1110,21 @@ function release(){
     audioCtx = null;
   }
 }
-addEventListener('pagehide', release);
+function suspend(){
+  stopTick();
+  if (audioCtx && audioCtx.state === 'running'){
+    try { audioCtx.suspend(); } catch (e) {}
+  }
+}
+addEventListener('pageshow', e => {
+  if (!e.persisted || released) return;
+  if (audioCtx && audioCtx.state === 'suspended'){
+    try { audioCtx.resume(); } catch (e) {}
+  }
+  drawScreen(true);
+  ensureTick();
+});
+addEventListener('pagehide', e => { if (e.persisted) suspend(); else release(); });
 
 /* ---- boot ---- */
 if (window.self === window.top) document.documentElement.classList.add('standalone');

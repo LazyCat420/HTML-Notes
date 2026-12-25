@@ -8,8 +8,12 @@ import { loadFactory } from "./_music_widget_harness.mjs";
 
 export const TV_FRAME_BORDER = 10;
 
-export function crtElement(width, height = Math.round(Math.max(200, (width - 2 * TV_FRAME_BORDER) / (16 / 9)) + 18 + 34 + 2 * TV_FRAME_BORDER)) {
-  const classes = new Set(["widget-container", "youtube-player"]);
+export function framedElement(width, {
+  id = "yt-1",
+  classes: classNames = ["widget-container", "youtube-player"],
+  height = Math.round(Math.max(200, (width - 2 * TV_FRAME_BORDER) / (16 / 9)) + 18 + 34 + 2 * TV_FRAME_BORDER),
+} = {}) {
+  const classes = new Set(classNames);
   const grid = { id: "dashboard-grid" };
   const clientWidth = Math.max(0, width - 2 * TV_FRAME_BORDER);
   // A real CSSStyleDeclaration treats style.gridColumn and
@@ -19,7 +23,7 @@ export function crtElement(width, height = Math.round(Math.max(200, (width - 2 *
   const camel = k => k.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
   style.removeProperty = k => { delete style[k]; delete style[camel(k)]; };
   return {
-    id: "yt-1",
+    id,
     style,
     classList: {
       add: c => classes.add(c),
@@ -34,6 +38,10 @@ export function crtElement(width, height = Math.round(Math.max(200, (width - 2 *
     querySelector: () => null,
     classes,
   };
+}
+
+export function crtElement(width, height) {
+  return framedElement(width, { height });
 }
 
 export function resizerStub() {
