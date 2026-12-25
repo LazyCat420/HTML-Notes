@@ -22,16 +22,21 @@ def test_active_static_assets_serve_with_cache_control():
     for path in (
         "/static/icons/icon-192.png",
         "/static/walkman/player.html?v=5",
-        "/static/crt/player.html?v=3",
+        "/static/crt/player.html?v=4",
         "/static/js/widgets.js",
     ):
         res = client.get(path)
         assert res.status_code == 200, f"expected 200 for {path}, got {res.status_code}"
         cc = res.headers.get("cache-control", "")
         assert "public" in cc, f"unexpected Cache-Control for {path}: {cc!r}"
-    # ?v= fingerprinted cards and icons get the long cache TTL.
+    # ?v= fingerprinted cards get the long cache TTL.
     res = client.get("/static/walkman/player.html?v=5")
     assert "max-age=86400" in res.headers.get("cache-control", "")
+    # The mounted /icons/ prefix is long-lived; static/icons is short-lived.
+    res = client.get("/icons/icon-192.png")
+    assert res.status_code == 200 and "max-age=86400" in res.headers.get("cache-control", "")
+    res = client.get("/static/icons/icon-192.png")
+    assert res.status_code == 200 and "max-age=300" in res.headers.get("cache-control", "")
 
 
 def test_static_js_is_gzip_compressed_when_accepted():

@@ -212,7 +212,7 @@ with sync_playwright() as p:
           f"radius={m['radius']} border={m['borderWidth']} color={m['borderColor']} shadow={m['boxShadow'][:60]} after={m['afterContent']}")
     check("the TV keeps its own 16:9 iframe in the shell",
           m["iframes"] == 1 and m["iframeBorder"] in ("0px", "")
-          and "crt/player.html?v=3" in m["src"],
+          and "crt/player.html?v=4" in m["src"],
           f"iframes={m['iframes']} border={m['iframeBorder']} src={m['src']}")
 
     # ── the screen is 16:9 and the control row is outside it ───────────────

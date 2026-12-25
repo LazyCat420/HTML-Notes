@@ -13,7 +13,7 @@ Run: .venv/bin/python scripts/music_widget_check.py
 """
 import sys
 import urllib.parse
-from music_widget_geometry import base_height, height_matches, iframe_matches
+from music_widget_geometry import base_height, border_ok, height_matches, iframe_matches, widget_frame
 from playwright.sync_api import sync_playwright
 
 HOST = "http://10.0.0.16:8035"
@@ -99,9 +99,10 @@ with sync_playwright() as p:
                      iframeH: ir ? ir.height : 0,
                      handle: !!w.querySelector(':scope > .widget-resize-handle') };
         }""")
-    check("SSE-rendered widget keeps its derived height (content width/2 + 52px + border)",
+    check("SSE-rendered widget keeps its derived height (content width/2 + 52px + 10px border)",
           geo["w"] > 40
           and height_matches(geo)
+          and border_ok(geo)
           and abs(geo["headerH"] - 18) <= 1
           and iframe_matches(geo),
           str(geo))
@@ -114,14 +115,18 @@ with sync_playwright() as p:
 
     # The queue lives on the 2D card's #queue drawer inside the iframe, opened
     # by the #controls .hs-key[data-action="queue"] key.
-    card = None
-    for _ in range(30):
-        card = next((f for f in pg.frames if "player.html" in (f.url or "")), None)
-        if card:
-            break
-        pg.wait_for_timeout(200)
-    check("walkman card iframe is present", card is not None, "no player.html frame")
-    if card:
+    card = widget_frame(pg, '[x-data*="musicPlayerWidget"] iframe')
+    check("walkman card iframe is present", card is not None, "no music widget frame")
+    if card is not None:
+        try:
+            card.wait_for_selector('#controls .hs-key', timeout=15000)
+        except Exception:
+            pass
+        controls_ready = card.evaluate(
+            "() => !!document.querySelector('#controls .hs-key') && "
+            "!!document.getElementById('scr')")
+        check("walkman card controls are ready", controls_ready, "card controls never appeared")
+    if card is not None and controls_ready:
         dom = card.evaluate(
             """() => {
                 const card = document.getElementById('card');

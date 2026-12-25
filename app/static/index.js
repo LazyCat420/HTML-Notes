@@ -136,10 +136,12 @@ function scheduleMasonry() {
 }
 
 // ─── LEGO: WIDGET MANAGER ─────────────────────────────────────────
-function teardownWidget(el) {
+function teardownWidget(el, opts) {
     if (!el || !el.querySelectorAll) return;
     if (el.__hnDestroyed) return;
     el.__hnDestroyed = true;
+    const dismiss = !!(opts && opts.dismiss);
+    if (dismiss && el.dataset) el.dataset.userDismissed = '1';
     try {
         // Stop the card's own rAF/timers/AudioContext before Alpine tears the
         // node down; a detached iframe can outlive its parent frames.
@@ -2020,6 +2022,8 @@ document.addEventListener("DOMContentLoaded", () => {
                     window.WidgetManager.setClosedWidgets([]);
                 }
                 elements.chatHistoryMessages.innerHTML = "";
+                elements.liveCanvas.querySelectorAll('.widget-container, .glass-card, .canvas-widget')
+                    .forEach(w => teardownWidget(w, { dismiss: true }));
                 elements.liveCanvas.innerHTML = `
                     <div id="dashboard-grid" class="dashboard-grid">
                         <div id="welcome-message" class="system-message col-span-full">
@@ -2605,7 +2609,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 if (existing.hasAttribute('data-turn-envelope')) return;
                 if (existing.id && !newIds.has(existing.id)) {
                     widgetSourceSnapshots.delete(existing.id);
-                    teardownWidget(existing);
+                    teardownWidget(existing, { dismiss: true });
                     existing.remove();
                 }
             });
@@ -4333,7 +4337,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     if (!newWidget.hasAttribute('data-widget-type')) newWidget.setAttribute('data-widget-type', 'mini_music_player');
                     // Height moved from a static class to a :class binding so the
                     // queue panel can expand the card — strip any stale static one.
-                    newWidget.className = widget.className.replace(/\bh-\[\d+px\]\b/g, '').replace(/\s+/g, ' ').trim();
+                    newWidget.className = widget.className.replace(/\b(?:h-\[\d+px\]|is-entering|is-updating|crt-on)\b/g, '').replace(/\s+/g, ' ').trim();
                     if (!newWidget.className.includes('music-widget-root')) newWidget.className += ' music-widget-root';
                     newWidget.className = newWidget.className.replace(/\blg:col-span-3\b/g, '').replace(/\s+/g, ' ').trim();
                     // Object form: Alpine's string form calls setAttribute('style', ...),
@@ -4348,7 +4352,7 @@ document.addEventListener("DOMContentLoaded", () => {
                         <div class="widget-header music-drag-bar" title="Drag to move"><span class="music-drag-label">MUSIC</span><span class="material-symbols-outlined music-drag-icon">drag_indicator</span></div>
                         <iframe x-ref="walkman" :src="walkmanSrc" @load="onWalkmanLoad()" class="w-full flex-1 min-h-0 border-0 block" title="Walkman music player" allow="autoplay"></iframe>
 
-                        <div x-show="error" x-transition class="absolute bottom-2 left-1/2 -translate-x-1/2 bg-red-500/90 text-white text-xs px-3 py-1 rounded-full backdrop-blur-md whitespace-nowrap shadow-lg z-20" x-text="error" style="display: none;"></div>
+                        <div x-show="error" x-transition class="absolute top-9 left-1/2 -translate-x-1/2 w-max max-w-[calc(100%-1rem)] bg-red-500/90 text-white text-xs px-3 py-1 rounded-lg backdrop-blur-md text-center leading-tight break-words pointer-events-none shadow-lg z-20" x-text="error" style="display: none;"></div>
                     `;
                     
                     widget.parentNode.replaceChild(newWidget, widget);

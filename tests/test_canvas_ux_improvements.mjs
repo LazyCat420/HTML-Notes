@@ -11,7 +11,7 @@ const indexJs = readFileSync(join(staticDir, "index.js"), "utf8");
 const indexHtml = readFileSync(join(staticDir, "index.html"), "utf8");
 
 test("teardownWidget runs destroy() at most once per node/Alpine instance (TCK-1025)", () => {
-  const from = indexJs.indexOf("function teardownWidget(el)");
+  const from = indexJs.indexOf("function teardownWidget(");
   const to = indexJs.indexOf("window.teardownWidget = teardownWidget;");
   const src = indexJs.slice(from, to);
   let calls = 0;
@@ -24,6 +24,24 @@ test("teardownWidget runs destroy() at most once per node/Alpine instance (TCK-1
   teardown(fakeEl);
   teardown(fakeEl);
   assert.equal(calls, 1, "destroy() must run once even when teardownWidget fires twice");
+});
+
+test("explicit removals and canvas reset mark widgets dismissed before teardown", () => {
+  const from = indexJs.indexOf("function teardownWidget(");
+  const to = indexJs.indexOf("window.teardownWidget = teardownWidget;");
+  const src = indexJs.slice(from, to);
+  let calls = 0;
+  const el = { dataset: {}, querySelectorAll: () => [] };
+  const teardown = new Function("window", `${src}; return teardownWidget;`)({
+    Alpine: { $data: () => ({ destroy() { calls += 1; } }) },
+  });
+  teardown(el, { dismiss: true });
+  assert.equal(el.dataset.userDismissed, "1", "explicit removal must stop, not park, music");
+  assert.equal(calls, 1);
+  assert.match(indexJs, /teardownWidget\(existing, \{ dismiss: true \}\)/, "server removal marks dismissed");
+  assert.match(indexJs,
+    /elements\.liveCanvas\.querySelectorAll\('[^']+'\)\s*\.forEach\(w => teardownWidget\(w, \{ dismiss: true \}\)\)/,
+    "clear history tears down and marks every widget before replacing the canvas");
 });
 
 test("WidgetManager scopes dismissed widgets by session, caps at 100, and supports Undo stack (TCK-1022/1029/I1)", () => {
@@ -108,7 +126,7 @@ test("self-heal matches server mini_music_player widgets and ignores id substrin
   ]);
   const brokenMusicNode = {
     id: "music-1",
-    className: "widget-container",
+    className: "widget-container is-entering crt-on",
     children: [],
     parentNode: { replaceChild(next) { replacedWith = next; } },
     hasAttribute: k => attrs.has(k),
@@ -138,6 +156,9 @@ test("self-heal matches server mini_music_player widgets and ignores id substrin
   assert.ok(replacedWith !== null, "broken mini_music_player node must be rebuilt");
   assert.equal(replacedWith.getAttribute("data-widget-type"), "mini_music_player");
   assert.match(replacedWith.getAttribute("x-data"), /^musicPlayerWidget\(/);
+  assert.doesNotMatch(replacedWith.className, /\b(?:is-entering|crt-on)\b/,
+    "replacement must not inherit animation classes whose cleanup stayed on the old node");
+  assert.match(indexHtml, /settleTries < 20/, "masonry's settle polling must be bounded");
 });
 
 test("runChatTurn cleans data-provisional in finally, distinguishes dropped streams, and attaches Retry (TCK-1027/I3)", () => {

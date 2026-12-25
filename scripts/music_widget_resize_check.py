@@ -17,7 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.widgets.factory import render_mini_music_player
-from music_widget_geometry import DRAWER, height_matches, iframe_matches
+from music_widget_geometry import DRAWER, border_ok, height_matches, iframe_matches, widget_frame
 from playwright.sync_api import sync_playwright
 
 # Live app by default; HN_HOST lets the same checks run against a local static
@@ -37,8 +37,12 @@ def check(name, ok, detail=""):
 
 
 def screen_fills(inner):
-    return (abs(inner["screen"]["ratio"] - 0.5) < 0.02
-            and abs(inner["screen"]["w"] - inner["frame"]["w"]) <= 1)
+    screen = inner["screen"]
+    frame = inner["frame"]
+    return (abs(screen["ratio"] - 0.5) < 0.02
+            and abs(screen["w"] - frame["w"]) <= 1
+            and abs(screen["x"] - frame["x"]) <= 1
+            and abs((screen["x"] + screen["w"]) - (frame["x"] + frame["w"])) <= 1)
 
 
 INJECT = """
@@ -95,7 +99,7 @@ INNER = """
   const sr = screen.getBoundingClientRect();
   const cr = controls.getBoundingClientRect();
   return {
-    frame: {w: fr.width, h: fr.height},
+    frame: {x: fr.x, y: fr.y, w: fr.width, h: fr.height},
     screen: {x: sr.x, y: sr.y, w: sr.width, h: sr.height, ratio: sr.height / sr.width},
     controlsH: cr.height,
     loaded: !!window.walkmanPlayer && !!scr,
@@ -118,30 +122,13 @@ def grip_center(pg, fr):
     return ibox["x"] + grip["x"], ibox["y"] + grip["y"], grip
 
 
-def widget_frame(pg, timeout_ms=15000):
-    """Resolve the content frame from the iframe under this widget, not from a
-    hard-coded filename (WALKMAN_CARD_URL may target another path, and the TV
-    card also uses player.html)."""
-    import time
-    deadline = time.time() + timeout_ms / 1000.0
-    selector = "#" + WIDGET_ID + " iframe"
-    while time.time() < deadline:
-        iframe = pg.query_selector(selector)
-        if iframe is not None:
-            frame = iframe.content_frame()
-            if frame is not None:
-                return frame
-        pg.wait_for_timeout(200)
-    return None
-
-
 with sync_playwright() as p:
     b = p.chromium.launch()
     pg = b.new_page(viewport={"width": 1600, "height": 1000})
     pg.goto(HOST, wait_until="domcontentloaded")
     pg.wait_for_function("() => window.Alpine && window.WidgetResizer")
     pg.evaluate(INJECT, {"id": WIDGET_ID, "saved": None, "html": WIDGET_HTML})
-    fr = widget_frame(pg)
+    fr = widget_frame(pg, "#" + WIDGET_ID + " iframe")
     if fr is None:
         print("✗ the widget iframe never appeared")
         sys.exit(1)
@@ -153,9 +140,11 @@ with sync_playwright() as p:
     pg.wait_for_timeout(600)
     initial = pg.evaluate(MEASURE, WIDGET_ID)
     initial_inner = fr.evaluate(INNER)
-    check("default widget height is content width/2 + 52px chrome + frame borders",
-          height_matches(initial),
-          f"w={initial['clientWidth']:.0f} h={initial['h']:.0f} frame={initial['offsetWidth'] - initial['clientWidth']}")
+    check("default widget height is content width/2 + 52px chrome + 10px Paper Negative borders",
+          height_matches(initial) and border_ok(initial),
+          f"w={initial['clientWidth']:.0f} h={initial['h']:.0f} "
+          f"hborder={initial['offsetWidth'] - initial['clientWidth']} "
+          f"vborder={initial['offsetHeight'] - initial['clientHeight']}")
     check("default card iframe height is width/2 + 34px controls",
           abs(initial_inner["frame"]["h"] - (initial_inner["frame"]["w"] / 2 + 34)) <= 2,
           f"w={initial_inner['frame']['w']:.0f} h={initial_inner['frame']['h']:.0f}")

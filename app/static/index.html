@@ -23,7 +23,7 @@
          <head> below (where the old cdn.tailwindcss.com script injected its
          <style>, measured 2026-11-03), so the cascade is unchanged. -->
     <script defer src="js/walkman-size.js?v=1"></script>
-    <script defer src="js/widgets.js?v=2.3"></script>
+    <script defer src="js/widgets.js?v=2.4"></script>
     <script defer src="lib/alpine.min.js"></script>
     <!-- Web fonts never block first paint: the stylesheet loads as print media
          and flips to all once fetched. Each family falls back to a local stack
@@ -171,8 +171,8 @@
          v3.4: smart content quality voting + domain burn + multi-query synthesis. -->
     <div id="undo-dismiss-toast" class="undo-dismiss-toast" role="status" aria-live="polite" hidden></div>
 
-    <script defer src="js/youtube-card-upgrade.js?v=1"></script>
-    <script defer src="index.js?v=4.9"></script>
+    <script defer src="js/youtube-card-upgrade.js?v=2"></script>
+    <script defer src="index.js?v=5.0"></script>
     <script type="module" src="js/rail-3d-icons.js?v=1.1"></script>
     <!-- Masonry layout: pairs with the .dashboard-grid CSS (1px row track). Gives
          each widget a grid-row span equal to its height so varying-height widgets
@@ -251,6 +251,7 @@
         }
         var pending = 0;
         var settleTimer = 0;
+        var settleTries = 0;
         function schedule() {
             if (pending) return;
             pending = requestAnimationFrame(function () {
@@ -260,8 +261,11 @@
                 observeAll();
                 layout();
                 var grid = document.querySelector('#dashboard-grid');
-                if (grid && grid.querySelector('.crt-on, .is-entering')) {
+                if (grid && grid.querySelector('.crt-on, .is-entering') && settleTries < 20) {
+                    settleTries++;
                     settleTimer = setTimeout(schedule, 180);
+                } else if (!grid || !grid.querySelector('.crt-on, .is-entering')) {
+                    settleTries = 0;
                 }
             });
         }

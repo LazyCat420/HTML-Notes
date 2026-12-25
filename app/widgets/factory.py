@@ -1338,7 +1338,7 @@ def render_mini_music_player(widget_id: str, config: dict) -> str:
         </div>
         <iframe x-ref="walkman" :src="walkmanSrc" @load="onWalkmanLoad()" class="w-full flex-1 min-h-0 border-0 block" title="Walkman music player" allow="autoplay"></iframe>
 
-        <div x-show="error" x-transition class="absolute bottom-2 left-1/2 -translate-x-1/2 bg-red-500/90 text-white text-xs px-3 py-1 rounded-full backdrop-blur-md whitespace-nowrap shadow-lg z-20" x-text="error" style="display: none;"></div>
+        <div x-show="error" x-transition class="absolute top-9 left-1/2 -translate-x-1/2 w-max max-w-[calc(100%-1rem)] bg-red-500/90 text-white text-xs px-3 py-1 rounded-lg backdrop-blur-md text-center leading-tight break-words pointer-events-none shadow-lg z-20" x-text="error" style="display: none;"></div>
     </div>
     """
 
@@ -1359,7 +1359,7 @@ def render_youtube_player(widget_id: str, config: dict) -> str:
             <span class="tv-drag-label">TV</span>
             <span class="material-symbols-outlined tv-drag-icon">drag_indicator</span>
         </div>
-        <iframe x-ref="crt" :src="'/static/crt/player.html?v=3'" class="w-full flex-1 min-h-0 border-none block" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen title="YouTube video widget"></iframe>
+        <iframe x-ref="crt" :src="'/static/crt/player.html?v=4'" class="w-full flex-1 min-h-0 border-none block" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen title="YouTube video widget"></iframe>
     </div>
     """
 

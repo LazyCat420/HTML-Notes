@@ -1,4 +1,4 @@
-"""End-to-end: clicking the mini player's title hands the track to music-player.
+"""End-to-end: the card's Open in Music Player action hands the track to music-player.
 
 The sending half of the canvas -> music-player handoff. What must hold:
 
@@ -28,6 +28,7 @@ Run: .venv/bin/python scripts/music_handoff_check.py
 import sys
 import urllib.parse
 
+from music_widget_geometry import widget_frame
 from playwright.sync_api import sync_playwright
 
 HOST = "http://10.0.0.16:8035"
@@ -100,10 +101,15 @@ with sync_playwright() as p:
     before = pg.evaluate(DATA)
     expect_t = int(before["t"] or 0)
 
-    # The click must open the tab itself — that is what keeps it inside the
-    # user gesture and out of the popup blocker.
+    # The card exposes Open in Music Player inside its iframe; click that
+    # control so the handoff runs inside the user gesture.
+    card = widget_frame(pg, '[x-data*="musicPlayerWidget"] iframe')
+    if card is None:
+        check("music card iframe is present", False, "no music widget frame")
+        sys.exit(1)
+    card.wait_for_selector('#screen .hs-aux[data-action="open"]', timeout=15000)
     with ctx.expect_page(timeout=15000) as popup_info:
-        pg.locator('[x-data*="musicPlayerWidget"] h4').first.click()
+        card.click('#screen .hs-aux[data-action="open"]')
     popup = popup_info.value
     url = urllib.parse.urlparse(popup.url)
     q = urllib.parse.parse_qs(url.query)

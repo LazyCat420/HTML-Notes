@@ -1169,7 +1169,7 @@ document.addEventListener('alpine:init', () => {
         activePlayAccumulated: 0,
         activePlayReported: false,
         // Next-track cache warmer (see prefetchUpcoming). One 30s timer max.
-        prefetchTimer: null,
+        prefetchTimer: null, prefetchTimers: [], destroyed: false,
         // Thumbs feedback for the CURRENT SONG ('up' | 'down' | null),
         // persisted per track id in localStorage 'hn_music_song_prefs'.
         thumbState: null,
@@ -1474,7 +1474,7 @@ document.addEventListener('alpine:init', () => {
          * pair, so one code path covers both kinds.
          */
         startStream(term, type, { refresh = false } = {}) {
-            this.closeStream();
+            if (this.destroyed) return; this.closeStream();
             this.resolvedType = type;
             this.streamStatus = 'Tuning in…';
             const url = `${this.base}/api/youtube/mix/${encodeURIComponent(term)}/stream`
@@ -1611,7 +1611,7 @@ document.addEventListener('alpine:init', () => {
          *     same host, so it can't help either).
          */
         async failover(term, type, { transportDead = false, errorCode = '', errorMessage = '' } = {}) {
-            this.streamStatus = '';
+            if (this.destroyed) return; this.streamStatus = '';
             if (transportDead) {
                 this.error = 'Music service is offline.';
                 return;
@@ -1630,7 +1630,7 @@ document.addEventListener('alpine:init', () => {
             // Plain search: cheap, returns the single top hit.
             const searchData = await this.fetchJson(
                 `${this.base}/api/youtube/search?query=${encodeURIComponent(term + ' music')}`, 15000);
-            const hits = Array.isArray(searchData) ? searchData : (searchData ? [searchData] : []);
+            if (this.destroyed) return; const hits = Array.isArray(searchData) ? searchData : (searchData ? [searchData] : []);
             if (this.enqueue(hits) > 0) {
                 this.playAt(0, { auto: true });
                 return;
@@ -1641,7 +1641,7 @@ document.addEventListener('alpine:init', () => {
             }
             // Bare rehydrated widget with no query at all: the library is fine.
             const localData = await this.fetchJson(`${this.base}/api/tracks`, 15000);
-            const local = ((localData && localData.tracks) || [])
+            if (this.destroyed) return; const local = ((localData && localData.tracks) || [])
                 .map(t => ({ id: t.path || t.id, title: t.title, artist: t.artist, path: t.path, isYoutube: false }));
             if (local.length) {
                 this.queue.push(...local);
@@ -1659,7 +1659,7 @@ document.addEventListener('alpine:init', () => {
          * Floored at 90s between attempts.
          */
         maybeRefill() {
-            const remaining = this.queue.length - this.currentIndex - 1;
+            if (this.destroyed) return; const remaining = this.queue.length - this.currentIndex - 1;
             if (!this.isEndless || remaining > 5 || this.refillInFlight || !this.genreFilter) return;
             if (Date.now() - this.lastRefillAt < 90000) return;
             const gen = this.mixGeneration || 0;
@@ -1679,12 +1679,12 @@ document.addEventListener('alpine:init', () => {
             this.fetchJson(
                 `${this.base}/api/music/history/smart/endless-mix/next-batch?${params.toString()}`, 95000)
                 .then(d => {
-                    if (gen !== (this.mixGeneration || 0)) return;
+                    if (this.destroyed || gen !== (this.mixGeneration || 0)) return;
                     const batch = Array.isArray(d) ? d : ((d && d.tracks) || []);
                     const landed = this.enqueue(batch);
                     if (landed) console.log(`[MusicPlayer] Refilled queue with ${landed} tracks.`);
                 })
-                .finally(() => { this.refillInFlight = false; });
+                .finally(() => { if (!this.destroyed) this.refillInFlight = false; });
         },
 
         beginPlaySession(track) {
@@ -1708,7 +1708,7 @@ document.addEventListener('alpine:init', () => {
         },
 
         loadTrack({ shouldPlay = false } = {}) {
-            this.pruneAhead();
+            if (this.destroyed) return; this.pruneAhead();
             if (!this.currentTrack) return;
             if (!this.audio) {
                 this.audio = new Audio();
@@ -1724,7 +1724,7 @@ document.addEventListener('alpine:init', () => {
                 const seq = ++this.ticketLoadSeq;
                 this.fetchJson(`/api/hub/music/stream-ticket?resource=${encodeURIComponent(resource)}`, 5000)
                     .then(d => {
-                        if (seq !== this.ticketLoadSeq || !this.audio || this.currentTrack !== track) return;
+                        if (this.destroyed || seq !== this.ticketLoadSeq || !this.audio || this.currentTrack !== track) return;
                         const tok = (d && d.ticket) || '';
                         this.streamTicket = tok;
                         this.streamTicketResource = resource;
@@ -1746,7 +1746,7 @@ document.addEventListener('alpine:init', () => {
 
         /** Jump to an absolute queue index. The one entry point for playback. */
         playAt(i, { auto = false } = {}) {
-            if (!auto) this.cancelHandoff();
+            if (this.destroyed) return; if (!auto) this.cancelHandoff();
             if (i < 0 || i >= this.queue.length) return;
             if (this.activePlayTrack && this.activePlayTrack !== this.queue[i]) {
                 this.flushPlayEvent(auto ? 'skip' : 'replace');
@@ -1795,7 +1795,7 @@ document.addEventListener('alpine:init', () => {
         },
 
         nextTrack({ auto = false } = {}) {
-            // Auto-advance (track ended, or a stream the CDN refused) must NOT
+            if (this.destroyed) return; // Auto-advance (track ended, or a stream the CDN refused) must NOT
             // abandon a pending handoff — only a deliberate "next" does.
             if (!auto) {
                 this.cancelHandoff();
@@ -1812,7 +1812,7 @@ document.addEventListener('alpine:init', () => {
             } else if (this.isEndless && this.moreLikeCurrent) {
                 const startGen = this.mixGeneration || 0;
                 void this.moreLikeCurrent({ autoPlayNext: true, resumePlayback: shouldResume }).then((landed) => {
-                    if (landed !== 0 || startGen !== (this.mixGeneration || 0) || !this.queue || this.queue.length === 0) return;
+                    if (this.destroyed || landed !== 0 || startGen !== (this.mixGeneration || 0) || !this.queue || this.queue.length === 0) return;
                     const wrapIdx = this.findNextUnblockedIndex
                         ? this.findNextUnblockedIndex(this.currentIndex, 1, true)
                         : ((this.currentIndex + 1) % this.queue.length);
@@ -1979,6 +1979,8 @@ document.addEventListener('alpine:init', () => {
 
         // A track that actually plays clears the budget, so a later bad patch
         // gets its own full set of retries.
+        clearPrefetchTimers() { (this.prefetchTimers || []).forEach(clearTimeout); this.prefetchTimers = []; clearTimeout(this.prefetchTimer); this.prefetchTimer = null; }, isStale(gen) { return this.destroyed || gen !== (this.mixGeneration || 0); },
+
         notePlaybackStarted() {
             this.deadInARow = 0;
             // Track N just started: warm the stream-info cache for the next
@@ -1988,8 +1990,7 @@ document.addEventListener('alpine:init', () => {
             // music service's 5h extraction cache — replies are discarded
             // and every error is swallowed, so playback is never touched.
             this.prefetchUpcoming(1);
-            (this.prefetchTimers || []).forEach(clearTimeout);
-            clearTimeout(this.prefetchTimer);
+            this.clearPrefetchTimers();
             // Stagger 2-5 over ~45s: scraper-service extractions cost 8-15s
             // each, and firing five at once would queue them against
             // whatever extraction the player itself needs right now.
@@ -2288,7 +2289,7 @@ document.addEventListener('alpine:init', () => {
         },
 
         requestMix(query) {
-            const q = String(query || '').trim();
+            if (this.destroyed) return; const q = String(query || '').trim();
             if (!q) return;
             this.flushPlayEvent('replace');
             this.cancelHandoff();
@@ -2317,14 +2318,13 @@ document.addEventListener('alpine:init', () => {
         },
 
         async moreLikeCurrent({ autoPlayNext = false, resumePlayback } = {}) {
-            const gen = this.mixGeneration || 0;
+            if (this.destroyed) return null; const gen = this.mixGeneration || 0;
             if (this.moreInFlightPromise) {
                 if (autoPlayNext) {
                     this.pendingAutoAdvance = { gen, startIdx: this.currentIndex, startTrack: this.currentTrack, resumePlayback };
                 }
                 await this.moreInFlightPromise;
-                if (gen !== (this.mixGeneration || 0)) return null;
-                if (autoPlayNext && this.lastMoreLanded === 0) return 0;
+                if (this.isStale(gen)) return null; if (autoPlayNext && this.lastMoreLanded === 0) return 0;
                 return 'deferred';
             }
             const startIdx = this.currentIndex;
@@ -2347,7 +2347,7 @@ document.addEventListener('alpine:init', () => {
                 if (excludeIds.length) params.set('exclude', excludeIds.join(','));
                 const d = await this.fetchJson(
                     `${this.base}/api/music/history/smart/endless-mix/next-batch?${params.toString()}`, 95000);
-                if (gen !== (this.mixGeneration || 0)) return null;
+                if (this.isStale(gen)) return null;
                 const batch = Array.isArray(d) ? d : ((d && d.tracks) || []);
                 const prevLen = this.queue.length;
                 const landed = this.enqueue(batch);
@@ -2786,8 +2786,8 @@ document.addEventListener('alpine:init', () => {
             // swaps this widget for a new one. Closing the SSE stream here is
             // load-bearing: an orphaned EventSource keeps auto-reconnecting
             // and re-running the discovery pipeline against the rate limit.
-            this.closeStream();
-            this.cancelHandoff();
+            this.destroyed = true; this.mixGeneration = (this.mixGeneration || 0) + 1; this.pendingAutoAdvance = null; this.clearPrefetchTimers();
+            this.closeStream(); this.cancelHandoff();
             if (this.walkmanListener) {
                 window.removeEventListener('message', this.walkmanListener);
                 this.walkmanListener = null;

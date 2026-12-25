@@ -1,9 +1,9 @@
 // Self-heal legacy YouTube widgets into the 2D Paper Negative TV card.
 (function () {
-    const CARD_URL = '/static/crt/player.html?v=3';
+    const CARD_URL = '/static/crt/player.html?v=4';
 
     function bumpCardUrl(url) {
-        return url.replace(/(\/static\/crt\/player\.html)(?:\?v=\d+)?/, '$1?v=3');
+        return url.replace(/(\/static\/crt\/player\.html)(?:\?v=\d+)?/, '$1?v=4');
     }
 
     function splitArgs(src) {
@@ -118,7 +118,7 @@
         const isOldFormat = hasXData && xdata.includes("youtubePlayerWidget('");
         const iframe = widget.querySelector('iframe[x-ref="crt"]');
         const binding = iframe ? (iframe.getAttribute(':src') || iframe.getAttribute('src') || '') : '';
-        const hasCurrentCard = !!iframe && /\/static\/crt\/player\.html\?v=3(?:['"&]|$)/.test(binding);
+        const hasCurrentCard = !!iframe && /\/static\/crt\/player\.html\?v=4(?:['"&]|$)/.test(binding);
         const needsRebuild = !hasXData || isOldFormat || !iframe || widget.children.length === 0;
         if (!needsRebuild) {
             if (!hasCurrentCard) upgradeCardInPlace(widget, iframe);

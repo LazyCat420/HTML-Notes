@@ -28,7 +28,7 @@ export class FakeEventSource {
   close() { this.closed = true; }
 }
 
-export function loadFactory(component = "musicPlayerWidget") {
+export function loadFactory(component = "musicPlayerWidget", { fetch: customFetch } = {}) {
   const registry = {};
   let onInit = null;
   const fakeDocument = {
@@ -63,10 +63,10 @@ export function loadFactory(component = "musicPlayerWidget") {
     // longer pins the process.
     setInterval: (fn, ms, ...args) => { const t = setInterval(fn, ms, ...args); t.unref?.(); return t; },
     localStorage: { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k) },
-    fetch: async (url, opts = {}) => {
+    fetch: customFetch || (async (url, opts = {}) => {
       fetchCalls.push({ url, method: opts.method || "GET", body: opts.body ? JSON.parse(opts.body) : null });
       return { ok: false, json: async () => ({}) };
-    },
+    }),
   };
   new Function("window", walkmanSizeJs)(fakeWindow);
   const run = new Function(...Object.keys(env), widgetsJs);

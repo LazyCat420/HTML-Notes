@@ -65,10 +65,11 @@ class _RootAttrs(HTMLParser):
             return
         if self.depth == 1:
             self.children += 1
+            classes = set((attrs_dict.get("class") or "").split())
+            if tag == "div" and {"widget-header", "music-drag-bar"} <= classes:
+                self.header = True
         if tag == "iframe":
             self.iframe = True
-        if tag == "div" and "music-drag-bar" in (attrs_dict.get("class") or "").split():
-            self.header = True
         self.depth += 1
 
     def handle_endtag(self, tag):
@@ -89,7 +90,7 @@ const attrs = {json.dumps(attrs)};
 const el = {{
   getAttribute: (k) => (k in attrs ? attrs[k] : null),
   querySelector: (sel) => sel === "iframe" && {json.dumps(has_iframe)} ? {{}}
-    : sel.includes("music-drag-bar") && {json.dumps(has_header)} ? {{}} : null,
+    : sel === ":scope > .widget-header.music-drag-bar" && {json.dumps(has_header)} ? {{}} : null,
   children: {{ length: {children} }},
 }};
 console.log(JSON.stringify({{
@@ -111,6 +112,21 @@ def test_server_rendered_music_widget_is_not_rebuilt_and_keeps_the_ask():
     assert out["cfg"]["genre"] == "buckethead instrumentals"
     assert out["cfg"]["kind"] == "artist"
     assert out["cfg"]["autoplay"] is True
+
+
+def test_nested_or_incomplete_music_drag_header_does_not_satisfy_self_heal():
+    html = (
+        '<div id="music-nested" class="widget-container" data-hn-config=\'{"genre":"ambient"}\'>'
+        '<div><div class="widget-header music-drag-bar"></div></div>'
+        '<div class="music-drag-bar"></div>'
+        '</div>'
+    )
+    p = _RootAttrs()
+    p.feed(html)
+    assert p.header is False, "only a direct widget-header.music-drag-bar child is valid"
+    out = _selfheal(p.attrs, p.children, False, has_header=p.header)
+    assert out["needs"] is True
+    assert out["cfg"]["genre"] == "ambient"
 
 
 def test_legacy_positional_node_is_rebuilt_with_its_own_genre():

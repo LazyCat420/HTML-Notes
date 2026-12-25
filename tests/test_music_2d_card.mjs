@@ -274,25 +274,37 @@ test("long-to-short title scramble stays inside the LCD", () => {
   const glyphPool = new Proxy({}, { get: () => row });
   const scramblePool = [row];
   const W = 320, H = 400;
+  let now = 0;
   const fills = [];
   const ctx = {
     fillStyle: "",
     fillRect(x, y, w, h) { fills.push({ x, y, w, h }); },
   };
   const scr = { width: W, height: H, getContext: () => ctx };
+  const title = "X".repeat(90);
   const context = {
     CW: 6, CH: 7, MARGIN: 6, ROW_GAP: 8, SCRAMBLE_MS: 620, BG: "0,0,0", INK: "0,0,0",
     FONT_ROWS: glyphPool, SCRAMBLE_POOL: scramblePool,
-    released: false, lastDrawKey: "", lastLabel: "X".repeat(90), scramble: null,
+    released: false, lastDrawKey: "", lastLabel: title, scramble: null,
     state: { title: "A", position: 0, duration: 1, playing: false, muted: false, volume: 0.78 },
-    performance: { now: () => 558 }, $: id => (id === "scr" ? scr : null),
+    performance: { now: () => now }, $: id => (id === "scr" ? scr : null),
     ensureTick() {},
     Math, String, Array, Number,
   };
-  vm.runInNewContext(`${functions}; drawScreen(true);`, context);
+  vm.runInNewContext(`${functions}; this.drawScreen = drawScreen; this.fitScale = fitScale; drawScreen(true);`, context);
   assert.ok(context.scramble, "title change must start a scramble transition");
-  const inkFills = fills.filter(f => !(f.w === W && f.h === H));
-  const maxRight = Math.max(...inkFills.map(f => f.x + f.w));
+  fills.length = 0;
+  now = 400;
+  context.drawScreen(true);
+  const time = "0:00 / 0:01";
+  const st = "PAUSE";
+  const bottom = "VOL 78%";
+  const s = context.fitScale(W, H, [title, "A", time, st, "SIDE A", bottom],
+    [[time, st], ["SIDE A", bottom]]);
+  const top = Math.floor((H - 33 * s) / 2);
+  const titleFills = fills.filter(f => f.y >= top && f.y < top + 7 * s && !(f.w === W && f.h === H));
+  assert.ok(titleFills.length > 0, "the outgoing long title must draw title-band pixels during scramble");
+  const maxRight = Math.max(...titleFills.map(f => f.x + f.w));
   assert.ok(maxRight > W / 2, "the outgoing long title must actually draw during scramble");
   assert.ok(maxRight <= W - 6 + 0.01,
     `outgoing title must stay within the LCD (max right ${maxRight}, W ${W})`);

@@ -336,6 +336,22 @@ def test_music_player_carries_kind_base_and_embeds_the_walkman_card():
     assert "{{" not in out, "unsubstituted f-string braces leaked into HTML"
 
 
+def test_music_error_banner_sits_above_controls_and_wraps():
+    import re
+    from pathlib import Path
+    out = generate_widget_html(
+        "mini_music_player", "w-music", {"genre": "jungle", "kind": "genre", "autoplay": True})
+    index_js = (Path(__file__).resolve().parent.parent / "app" / "static" / "index.js").read_text()
+    for name, html in (("factory", out), ("self-heal", index_js)):
+        banner = re.search(r'<div[^>]*x-show="error"[^>]*>', html)
+        assert banner, f"{name} music error banner missing"
+        tag = banner.group(0)
+        assert "top-" in tag and "bottom-" not in tag, f"{name} banner must sit above the controls"
+        assert "max-w-[calc(100%-1rem)]" in tag and "break-words" in tag, f"{name} long errors must wrap"
+        assert "whitespace-nowrap" not in tag, f"{name} long errors must not be clipped"
+        assert "pointer-events-none" in tag, f"{name} banner must not intercept the controls"
+
+
 def test_music_player_kind_changes_the_signature():
     from app.widgets.factory import _content_sig
     # A genre→artist correction must re-render (new sig); a same-config re-ask
