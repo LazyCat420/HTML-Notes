@@ -335,7 +335,7 @@ def parse_component_html(html: str) -> Dict[str, Any]:
     try:
         parser.feed(html or "")
         parser.close()
-    except Exception:
+    except Exception:  # noqa: BLE001 — malformed component HTML yields partial parse
         pass
     widgets = [parser.widgets[k] for k in parser._widget_order if k in parser.widgets]
     return {

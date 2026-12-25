@@ -8,7 +8,7 @@ import pytest
 
 # Import app.main before any sibling test module imports config_builders first
 # (the legacy wildcard imports are order-sensitive).
-import app.main  # noqa: F401
+import app.main  # noqa: F401 — preload before order-sensitive wildcard imports
 import app.harness.jarvis_skills as js
 from app.harness.hooks import CommittedWidget
 

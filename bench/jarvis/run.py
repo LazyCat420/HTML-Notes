@@ -40,7 +40,7 @@ try:  # imported as package (tests / python -m)
         summarize_timings,
     )
 except ImportError:  # direct script execution: python bench/jarvis/run.py
-    from core import (  # type: ignore
+    from core import (  # type: ignore[import-not-found] — direct script execution
         STANDARD_PROMPTS,
         classify_prompt,
         parse_component_html,
