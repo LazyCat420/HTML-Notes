@@ -427,10 +427,14 @@ window.WidgetManager = {
                         }));
                     }
                     if (data.content && window.HN?.paintCanvas) {
+                        let stale = false;
                         const painted = window.HN.paintCanvas(data.content, data.version, {
                             force: !document.getElementById(targetId),
+                            onStale: () => { stale = true; },
                         });
-                        restoredViaServer = painted !== false;
+                        // A stale snapshot was deliberately skipped because a newer
+                        // canvas won; local fallback must not resurrect old HTML.
+                        restoredViaServer = stale || painted !== false;
                     }
                 }
             } catch {}
@@ -2776,7 +2780,10 @@ document.addEventListener("DOMContentLoaded", () => {
         // already committed a newer canvas — painting the older one would quietly
         // delete the newer widget. Never go backwards.
         if (typeof version === "number") {
-            if (version < canvasVersion) return false;
+            if (version < canvasVersion) {
+                if (opts && typeof opts.onStale === "function") opts.onStale();
+                return false;
+            }
             canvasVersion = version;
         }
 

@@ -1105,14 +1105,13 @@ document.addEventListener('alpine:init', () => {
     // Accepts an options object {genre, kind, autoplay, base}. Legacy
     // positional calls musicPlayerWidget('jazz', true) still resolve — nodes
     // rendered before this change rehydrate through the same component.
-    // In-flight stream probes, keyed by widget instance. Kept outside the
-    // reactive data so Alpine never proxies the AbortControllers.
-    const musicProbeControllers = new WeakMap();
-
     Alpine.data('musicPlayerWidget', (cfgOrGenre = {}, legacyAutoplay = false) => {
         const cfg = (typeof cfgOrGenre === 'object' && cfgOrGenre !== null)
             ? cfgOrGenre
             : { genre: cfgOrGenre, autoplay: legacyAutoplay };
+        // In-flight stream probes, closed over by this widget's methods so
+        // Alpine can rebuild `this` proxies without losing the abort set.
+        const probeControllers = new Set();
         return {
         queue: [],
         currentIndex: -1,
@@ -1949,9 +1948,7 @@ document.addEventListener('alpine:init', () => {
             if (!id) return true;
             if (this.destroyed) return false;
             const ctrl = new AbortController();
-            let active = musicProbeControllers.get(this);
-            if (!active) { active = new Set(); musicProbeControllers.set(this, active); }
-            active.add(ctrl);
+            probeControllers.add(ctrl);
             const timer = setTimeout(() => ctrl.abort(), 20000);
             try {
                 if (this.destroyed) return false;
@@ -1968,7 +1965,7 @@ document.addEventListener('alpine:init', () => {
                 return true;
             } finally {
                 clearTimeout(timer);
-                active.delete(ctrl);
+                probeControllers.delete(ctrl);
             }
         },
 
@@ -2810,8 +2807,7 @@ document.addEventListener('alpine:init', () => {
             // load-bearing: an orphaned EventSource keeps auto-reconnecting
             // and re-running the discovery pipeline against the rate limit.
             this.destroyed = true; this.mixGeneration = (this.mixGeneration || 0) + 1; this.pendingAutoAdvance = null; this.clearPrefetchTimers();
-            const probes = musicProbeControllers.get(this);
-            if (probes) { probes.forEach(c => c.abort()); probes.clear(); }
+            probeControllers.forEach(c => c.abort()); probeControllers.clear();
             clearTimeout(this.thumbStatusTimer); this.thumbStatusTimer = null;
             this.closeStream(); this.cancelHandoff();
             if (this.walkmanListener) {

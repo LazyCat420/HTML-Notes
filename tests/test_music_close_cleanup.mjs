@@ -136,8 +136,9 @@ test("destroy aborts an in-flight probe and stops pruneAhead from fetching or mu
   assert.equal(probe.signal.aborted, false);
 
   w.$el.dataset.userDismissed = "1";
-  w.destroy();
-  assert.equal(probe.signal.aborted, true, "destroy aborts in-flight probes");
+  // Alpine's teardown scope lookup is a distinct proxy over the same data.
+  w.destroy.call(new Proxy(w, {}));
+  assert.equal(probe.signal.aborted, true, "destroy aborts in-flight probes through a separate proxy");
 
   probe.resolve(response({ found: false }));
   await pruning;
