@@ -1,7 +1,7 @@
 // ═══════════════════════════════════════════════════════════
 // HTML Notes PWA — Service Worker
-// Cache-first for heavy immutable static assets (Walkman models and poster,
-// vendor libs); network-first for app shell; bypasses API/SSE endpoints.
+// Cache-first for heavy immutable static assets (vendor libs); network-first
+// for app shell; bypasses API/SSE endpoints.
 // ═══════════════════════════════════════════════════════════
 
 // DEV GUARD: Self-destruct on localhost to prevent stale cache issues
@@ -16,7 +16,7 @@ if (
     // Block ALL fetch interception in dev mode
     self.addEventListener('fetch', () => {});
 } else {
-    const CACHE_NAME = 'html-notes-v2';
+    const CACHE_NAME = 'html-notes-v3';
     const APP_SHELL = [
         '/',
         '/static/manifest.json',
@@ -25,8 +25,6 @@ if (
     const IMMUTABLE_STATIC_PREFIXES = [
         '/static/vendor/',
         '/static/lib/',
-        '/static/walkman/models/',
-        '/static/walkman/poster.webp',
     ];
 
     // ── Install: Pre-cache the app shell ──
@@ -51,7 +49,7 @@ if (
         self.clients.claim();
     });
 
-    // ── Fetch: cache-first for heavy Walkman/vendor assets; network-first for shell ──
+    // ── Fetch: cache-first for heavy vendor assets; network-first for shell ──
     self.addEventListener('fetch', (event) => {
         if (event.request.method !== 'GET') return;
         const url = new URL(event.request.url);

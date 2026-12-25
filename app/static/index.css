@@ -183,31 +183,9 @@ body::after {
     grid-column: 1 / -1;
 }
 
-/* ─── BOXLESS WIDGETS ───────────────────────────────────────────
-   The 3D walkman deck is its own self-contained object and opts out of the
-   holographic frame: no fill, no border, no radius, no shadow, no hairline.
-   The object floats on the canvas and carries its own controls as small chips.
-   Every property here needs !important to beat the frame rule below, which is
-   itself !important. The 2D TV widget is NOT boxless: it wears the Paper
-   Negative shell in hud-theme.css and owns a plain 16:9 iframe. */
-.widget-container.music-widget-root,
-.widget-container.music-widget-root:hover {
-    background: none !important;
-    background-image: none !important;
-    background-color: transparent !important;
-    border: 0 !important;
-    border-radius: 0 !important;
-    box-shadow: none !important;
-    backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
-    overflow: visible !important;
-    /* hud-theme.css cuts the frame's octagon with clip-path and lifts it 2px on
-       hover; on a boxless widget both would clip or slide the device itself. */
-    clip-path: none !important;
-    transform: none !important;
-}
-/* Both pseudo-elements go: ::before draws the L-shaped cyan corner brackets,
-   ::after the light-sweep. Neither belongs on a device that is its own object. */
+/* ─── MEDIA CARDS ───────────────────────────────────────────────
+   The TV and music cards wear the Paper Negative shell in hud-theme.css, so
+   no HUD corner brackets or light sweep are drawn over their faces. */
 .widget-container.music-widget-root::before,
 .widget-container.music-widget-root::after,
 .widget-container.youtube-player::before,
@@ -215,25 +193,10 @@ body::after {
     content: none !important;
     display: none !important;
 }
-/* The frame's iframe chrome ("Iframes sit inside a glowing frame", below) would
-   draw an opaque #02060c rectangle with a cyan border and glow around the deck —
-   the box the user sees. The card is same-origin and paints its own device, so
-   the iframe must be a window, not a panel. */
-.widget-container.music-widget-root iframe {
-    background: transparent !important;
-    border: 0 !important;
-    border-radius: 0 !important;
-    box-shadow: none !important;
-}
-/* No frame means no frame to drag by: the walkman's own bottom-right corner
-   grip inside the iframe IS the resize surface. The card posts that drag to the
-   widget, so the frame corner grip is never decorated onto a music widget
-   (WidgetResizer skips it) — and no box is drawn while that drag runs. The TV
-   card works the same way: its corner grip posts to youtubePlayerWidget.tvResize. */
+/* Both cards resize from the corner grip inside their iframe, which posts the
+   drag to the widget; no frame outline is drawn while that drag runs. */
 .widget-container.music-widget-root.is-resizing-bezel,
-.widget-container.music-widget-root.is-moving {
-    outline: none !important;
-}
+.widget-container.music-widget-root.is-moving,
 .widget-container.youtube-player.is-resizing-bezel,
 .widget-container.youtube-player.is-moving {
     outline: none !important;
@@ -2166,6 +2129,25 @@ body::after { display: none !important; }
     pointer-events: none;
 }
 
+/* Media cards (Paper Negative TV and music) close fast: transform/opacity only,
+   no filter animation and no scanline pseudo. */
+@keyframes crt-power-off-media {
+    0% {
+        transform: scale(1);
+        opacity: 1;
+    }
+    100% {
+        transform: scale(0.96);
+        opacity: 0;
+    }
+}
+
+.widget-container.music-widget-root.crt-off,
+.widget-container.youtube-player.crt-off {
+    animation: crt-power-off-media 0.2s ease-in both;
+    will-change: transform, opacity;
+}
+
 /* The white-hot scanline that streaks across the collapse. */
 .crt-on::before,
 .crt-off::before {
@@ -2184,6 +2166,13 @@ body::after { display: none !important; }
     pointer-events: none;
     z-index: 5;
     animation: crt-scanline 0.55s var(--ease) both;
+}
+
+.widget-container.music-widget-root.crt-off::before,
+.widget-container.youtube-player.crt-off::before {
+    content: none !important;
+    display: none !important;
+    animation: none !important;
 }
 
 @keyframes crt-scanline {
@@ -3001,31 +2990,7 @@ body.has-rail .canvas-toolbar { padding-left: calc(52px + 1.5rem); }
     white-space: nowrap;
 }
 
-/* ── Music player widget: compact, fluid, no-clip text ─────────────────
-   container-type lets font sizes scale with the widget's own width (cqi):
-   as the widget narrows, text shrinks to keep max words per row instead of
-   cutting off. The title marquees (slides, then returns) when it overflows
-   instead of truncating — every word eventually visible. */
+/* ── Music player widget ─────────────────────────────────────────────── */
 .widget-container.music-widget-root {
     max-width: 100%;
-}
-.music-widget-root {
-    container-type: inline-size;
-}
-.music-widget-root .music-title {
-    font-size: clamp(0.78rem, 4.6cqi, 1rem);
-    overflow: hidden;
-    white-space: nowrap;
-}
-.music-widget-root .music-title.marquee > span {
-    display: inline-block;
-    padding-right: 2.5rem;
-    animation: music-marquee 14s linear infinite alternate;
-}
-@keyframes music-marquee {
-    0%, 12% { transform: translateX(0); }
-    88%, 100% { transform: translateX(calc(-1 * max(0px, 100% - 100cqi))); }
-}
-.music-widget-root .music-artist {
-    font-size: clamp(0.62rem, 3.4cqi, 0.78rem);
 }

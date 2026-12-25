@@ -1,7 +1,7 @@
 // Global Alpine.js widget registry for the Smart Dashboard Lego System
 
 document.addEventListener('alpine:init', () => {
-    // Shared aspect-ratio frame helpers (used by the Walkman music player and the 2D TV window).
+    // Shared media-card frame helpers (used by the 2D Walkman music card and the 16:9 TV player).
     // Kept inside this closure so standalone harness tests (tests/_music_widget_harness.mjs) run self-contained.
     function attachAspectRatioFrameObserver(widgetContext, { aspectRatio, heightProp, listenerProp, observerProp, minHeight = 120, chromeHeight = 0, minVideoHeight = 0 }) {
         const updateHeight = () => {
@@ -1109,6 +1109,9 @@ document.addEventListener('alpine:init', () => {
         const cfg = (typeof cfgOrGenre === 'object' && cfgOrGenre !== null)
             ? cfgOrGenre
             : { genre: cfgOrGenre, autoplay: legacyAutoplay };
+        // In-flight stream probes, closed over by this widget's methods so
+        // Alpine can rebuild `this` proxies without losing the abort set.
+        const probeControllers = new Set();
         return {
         queue: [],
         currentIndex: -1,
@@ -1169,7 +1172,7 @@ document.addEventListener('alpine:init', () => {
         activePlayAccumulated: 0,
         activePlayReported: false,
         // Next-track cache warmer (see prefetchUpcoming). One 30s timer max.
-        prefetchTimer: null,
+        prefetchTimer: null, prefetchTimers: [], destroyed: false,
         // Thumbs feedback for the CURRENT SONG ('up' | 'down' | null),
         // persisted per track id in localStorage 'hn_music_song_prefs'.
         thumbState: null,
@@ -1179,14 +1182,14 @@ document.addEventListener('alpine:init', () => {
         // It keeps playing until THIS widget's first track is audible, so a
         // new music ask changes the song instead of cutting to silence.
         carry: null,
-        // The 3D walkman card (doc-client/static/walkman-player.html) embedded
-        // in an iframe. It owns the body, LCD, keys and the library drawer;
-        // this component owns the audio and drives the card over postMessage.
+        // The 2D paper card (app/static/walkman/player.html) embedded in an
+        // iframe. It owns the screen, queue and controls; this component owns
+        // the audio and drives the card over postMessage.
         walkmanBase: cfg.cardUrl || '',
         walkmanOpen: false,          // drawer open → the card grows
-        walkmanBaseH: 284,           // closed height; derived from width/2
+        walkmanBaseH: 336,           // closed height; derived from width/2 + 52px chrome
         walkmanResizeListener: null,
-        walkmanFitObserver: null,    // keeps the card at the device's own 2:1 aspect
+        walkmanFitObserver: null,    // keeps the card at the card's own 2:1 aspect
         walkmanReady: false,
         walkmanTimer: null,
         walkmanLast: '',
@@ -1197,18 +1200,18 @@ document.addEventListener('alpine:init', () => {
         walkmanListener: null,
 
         get walkmanSrc() {
-            // Same-origin by default: this app serves its own copy of the card
-            // (app/static/walkman), synced from doc-client.
+            // Same-origin by default: this app serves its own 2D card
+            // (app/static/walkman/player.html), not a synced doc-client copy.
             const base = this.walkmanBase || '/static/walkman/player.html';
             // driven=1: the host owns the clock, so the card never advances or
             // ends a track on its own. paused=1: no light until the host says.
-            // v=4: corner-grip-only resize surface, shared model-viewer, demand-driven LCD.
-            return `${base}${base.includes('?') ? '&' : '?'}driven=1&paused=1&v=4`;
+            // v=5: 2D paper card (no model-viewer), corner-grip resize surface, demand-driven screen.
+            return `${base}${base.includes('?') ? '&' : '?'}driven=1&paused=1&v=5`;
         },
 
-        // The deck has no frame; its own bottom-right corner grip posts a
-        // continuous pixel width, stored as {width} in localStorage. The drawer
-        // adds its own 148 px on top of whatever width the grip chose.
+        // The 2D card's own bottom-right corner grip posts a continuous pixel
+        // width, stored as {width} in localStorage. The drawer adds its own
+        // 148 px on top of whatever width the grip chose.
         get walkmanHeight() {
             return this.walkmanBaseH + (this.walkmanOpen ? 148 : 0);
         },
@@ -1321,15 +1324,7 @@ document.addEventListener('alpine:init', () => {
                 if (cached) this.recentHistory = JSON.parse(cached);
             } catch {}
 
-            this.audio.addEventListener('playing', () => {
-                // Our own track is audible now: the inherited music can stop.
-                this.releaseCarry();
-                this.notePlaybackStarted();
-                if (this.activePlayTrack && !this.activePlayStartedAt) {
-                    this.activePlayStartedAt = Date.now();
-                }
-                this.recordPlayHistory(this.currentTrack);
-            });
+            this.audio.addEventListener('playing', () => this.handleAudioPlaying());
 
             // The card is a separate document: listen for its key presses and
             // push state from audio events plus a lightweight 1s fallback while playing.
@@ -1340,19 +1335,13 @@ document.addEventListener('alpine:init', () => {
                 this.pushWalkmanState();
             }, 1000);
 
-            // The card draws the walkman edge to edge: the height is always
-            // the width over 2 (the model is 0.300 x 0.150 m). It is DERIVED,
-            // never stored — a saved height from the old corner grip (e.g.
-            // 500 px on a 732 px wide card) made the stage taller than 2:1,
-            // which shrinks the camera's horizontal span below the 0.300 m
-            // body and cropped the deck on both sides. Width is the only free
-            // dimension; the deck's bottom-right corner grip posts pixel width
-            // changes back to us.
+            // The 2D card's screen is 2:1; the host adds the 52 px header. Height
+            // is derived from width, never stored: the corner grip posts width.
             attachAspectRatioFrameObserver(this, {
                 aspectRatio: 2,
                 heightProp: 'walkmanBaseH',
                 listenerProp: 'walkmanResizeListener',
-                observerProp: 'walkmanFitObserver',
+                observerProp: 'walkmanFitObserver', chromeHeight: 52,
             });
 
             if (this.initialTracks && this.initialTracks.length > 0) {
@@ -1480,7 +1469,7 @@ document.addEventListener('alpine:init', () => {
          * pair, so one code path covers both kinds.
          */
         startStream(term, type, { refresh = false } = {}) {
-            this.closeStream();
+            if (this.destroyed) return; this.closeStream();
             this.resolvedType = type;
             this.streamStatus = 'Tuning in…';
             const url = `${this.base}/api/youtube/mix/${encodeURIComponent(term)}/stream`
@@ -1617,7 +1606,7 @@ document.addEventListener('alpine:init', () => {
          *     same host, so it can't help either).
          */
         async failover(term, type, { transportDead = false, errorCode = '', errorMessage = '' } = {}) {
-            this.streamStatus = '';
+            if (this.destroyed) return; this.streamStatus = '';
             if (transportDead) {
                 this.error = 'Music service is offline.';
                 return;
@@ -1636,7 +1625,7 @@ document.addEventListener('alpine:init', () => {
             // Plain search: cheap, returns the single top hit.
             const searchData = await this.fetchJson(
                 `${this.base}/api/youtube/search?query=${encodeURIComponent(term + ' music')}`, 15000);
-            const hits = Array.isArray(searchData) ? searchData : (searchData ? [searchData] : []);
+            if (this.destroyed) return; const hits = Array.isArray(searchData) ? searchData : (searchData ? [searchData] : []);
             if (this.enqueue(hits) > 0) {
                 this.playAt(0, { auto: true });
                 return;
@@ -1647,7 +1636,7 @@ document.addEventListener('alpine:init', () => {
             }
             // Bare rehydrated widget with no query at all: the library is fine.
             const localData = await this.fetchJson(`${this.base}/api/tracks`, 15000);
-            const local = ((localData && localData.tracks) || [])
+            if (this.destroyed) return; const local = ((localData && localData.tracks) || [])
                 .map(t => ({ id: t.path || t.id, title: t.title, artist: t.artist, path: t.path, isYoutube: false }));
             if (local.length) {
                 this.queue.push(...local);
@@ -1665,7 +1654,7 @@ document.addEventListener('alpine:init', () => {
          * Floored at 90s between attempts.
          */
         maybeRefill() {
-            const remaining = this.queue.length - this.currentIndex - 1;
+            if (this.destroyed) return; const remaining = this.queue.length - this.currentIndex - 1;
             if (!this.isEndless || remaining > 5 || this.refillInFlight || !this.genreFilter) return;
             if (Date.now() - this.lastRefillAt < 90000) return;
             const gen = this.mixGeneration || 0;
@@ -1685,12 +1674,12 @@ document.addEventListener('alpine:init', () => {
             this.fetchJson(
                 `${this.base}/api/music/history/smart/endless-mix/next-batch?${params.toString()}`, 95000)
                 .then(d => {
-                    if (gen !== (this.mixGeneration || 0)) return;
+                    if (this.destroyed || gen !== (this.mixGeneration || 0)) return;
                     const batch = Array.isArray(d) ? d : ((d && d.tracks) || []);
                     const landed = this.enqueue(batch);
                     if (landed) console.log(`[MusicPlayer] Refilled queue with ${landed} tracks.`);
                 })
-                .finally(() => { this.refillInFlight = false; });
+                .finally(() => { if (!this.destroyed) this.refillInFlight = false; });
         },
 
         beginPlaySession(track) {
@@ -1714,7 +1703,7 @@ document.addEventListener('alpine:init', () => {
         },
 
         loadTrack({ shouldPlay = false } = {}) {
-            this.pruneAhead();
+            if (this.destroyed) return; this.pruneAhead();
             if (!this.currentTrack) return;
             if (!this.audio) {
                 this.audio = new Audio();
@@ -1730,7 +1719,7 @@ document.addEventListener('alpine:init', () => {
                 const seq = ++this.ticketLoadSeq;
                 this.fetchJson(`/api/hub/music/stream-ticket?resource=${encodeURIComponent(resource)}`, 5000)
                     .then(d => {
-                        if (seq !== this.ticketLoadSeq || !this.audio || this.currentTrack !== track) return;
+                        if (this.destroyed || seq !== this.ticketLoadSeq || !this.audio || this.currentTrack !== track) return;
                         const tok = (d && d.ticket) || '';
                         this.streamTicket = tok;
                         this.streamTicketResource = resource;
@@ -1752,7 +1741,7 @@ document.addEventListener('alpine:init', () => {
 
         /** Jump to an absolute queue index. The one entry point for playback. */
         playAt(i, { auto = false } = {}) {
-            if (!auto) this.cancelHandoff();
+            if (this.destroyed) return; if (!auto) this.cancelHandoff();
             if (i < 0 || i >= this.queue.length) return;
             if (this.activePlayTrack && this.activePlayTrack !== this.queue[i]) {
                 this.flushPlayEvent(auto ? 'skip' : 'replace');
@@ -1801,7 +1790,7 @@ document.addEventListener('alpine:init', () => {
         },
 
         nextTrack({ auto = false } = {}) {
-            // Auto-advance (track ended, or a stream the CDN refused) must NOT
+            if (this.destroyed) return; // Auto-advance (track ended, or a stream the CDN refused) must NOT
             // abandon a pending handoff — only a deliberate "next" does.
             if (!auto) {
                 this.cancelHandoff();
@@ -1818,7 +1807,7 @@ document.addEventListener('alpine:init', () => {
             } else if (this.isEndless && this.moreLikeCurrent) {
                 const startGen = this.mixGeneration || 0;
                 void this.moreLikeCurrent({ autoPlayNext: true, resumePlayback: shouldResume }).then((landed) => {
-                    if (landed !== 0 || startGen !== (this.mixGeneration || 0) || !this.queue || this.queue.length === 0) return;
+                    if (this.destroyed || landed !== 0 || startGen !== (this.mixGeneration || 0) || !this.queue || this.queue.length === 0) return;
                     const wrapIdx = this.findNextUnblockedIndex
                         ? this.findNextUnblockedIndex(this.currentIndex, 1, true)
                         : ((this.currentIndex + 1) % this.queue.length);
@@ -1894,11 +1883,11 @@ document.addEventListener('alpine:init', () => {
         async settleOnPlayable(i, maxProbes = 25) {
             let probes = 0;
             while (i < this.queue.length && probes < maxProbes) {
-                const t = this.queue[i];
+                if (this.destroyed) return -1; const t = this.queue[i];
                 if (!t || !t.isYoutube || t.probed) return i;
-                t.probed = true;
-                probes++;
-                if (await this.probePlayable(t.id)) return i;
+                t.probed = true; probes++;
+                const playable = await this.probePlayable(t.id);
+                if (this.destroyed) return -1; if (playable) return i;
                 if (this.queue[i] === t) {
                     this.queue.splice(i, 1);   // dead: the next slides into i
                     this.walkmanLibDirty = true;
@@ -1920,19 +1909,18 @@ document.addEventListener('alpine:init', () => {
         // one request that discriminates, `Range: bytes=0-`, needs a CORS
         // preflight from a browser.
         async pruneAhead(lookahead = 4) {
-            if (this.pruneInFlight) return;
+            if (this.destroyed || this.pruneInFlight) return;
             this.pruneInFlight = true;
             try {
                 for (let n = 1; n <= lookahead; n++) {
-                    const i = this.currentIndex + n;
+                    if (this.destroyed) break; const i = this.currentIndex + n;
                     if (i >= this.queue.length) break;
                     const t = this.queue[i];
                     if (!t || !t.isYoutube || t.probed) continue;
                     t.probed = true;
-                    const playable = await this.probePlayable(t.id);
-                    if (!playable && this.queue[i] === t) {
-                        this.queue.splice(i, 1);
-                        this.walkmanLibDirty = true;
+                    if (this.destroyed) break; const playable = await this.probePlayable(t.id);
+                    if (this.destroyed) break; if (!playable && this.queue[i] === t) {
+                        this.queue.splice(i, 1); this.walkmanLibDirty = true;
                         n--;  // the next track slid into this slot
                     }
                 }
@@ -1942,20 +1930,18 @@ document.addEventListener('alpine:init', () => {
         },
 
         async probePlayable(id) {
-            if (!id) return true;
-            const ctrl = new AbortController();
+            if (!id) return true; if (this.destroyed) return false;
+            const ctrl = new AbortController(); probeControllers.add(ctrl);
             const timer = setTimeout(() => ctrl.abort(), 20000);
             try {
-                const res = await fetch(`${this.base}/api/youtube/stream-info/${encodeURIComponent(id)}`,
-                                        { signal: ctrl.signal });
-                if (!res.ok) return true;
-                const d = await res.json();
-                return d.found !== false;
+                if (this.destroyed) return false; const res = await fetch(`${this.base}/api/youtube/stream-info/${encodeURIComponent(id)}`, { signal: ctrl.signal });
+                if (this.destroyed || !res.ok) return !this.destroyed;
+                const d = await res.json(); return this.destroyed ? false : d.found !== false;
             } catch (e) {
                 // Unknown, not dead — a blip must never discard a good track.
-                return true;
+                return !this.destroyed;
             } finally {
-                clearTimeout(timer);
+                clearTimeout(timer); probeControllers.delete(ctrl);
             }
         },
 
@@ -1985,7 +1971,17 @@ document.addEventListener('alpine:init', () => {
 
         // A track that actually plays clears the budget, so a later bad patch
         // gets its own full set of retries.
-        notePlaybackStarted() {
+        clearPrefetchTimers() { (this.prefetchTimers || []).forEach(clearTimeout); this.prefetchTimers = []; clearTimeout(this.prefetchTimer); this.prefetchTimer = null; }, isStale(gen) { return this.destroyed || gen !== (this.mixGeneration || 0); },
+
+        handleAudioPlaying() { if (this.destroyed) return;
+            // Our own track is audible now: the inherited music can stop.
+            this.releaseCarry();
+            this.notePlaybackStarted();
+            if (this.activePlayTrack && !this.activePlayStartedAt) this.activePlayStartedAt = Date.now();
+            this.recordPlayHistory(this.currentTrack);
+        },
+
+        notePlaybackStarted() { if (this.destroyed) return;
             this.deadInARow = 0;
             // Track N just started: warm the stream-info cache for the next
             // five queue entries — N+1 immediately (the most likely next
@@ -1994,8 +1990,7 @@ document.addEventListener('alpine:init', () => {
             // music service's 5h extraction cache — replies are discarded
             // and every error is swallowed, so playback is never touched.
             this.prefetchUpcoming(1);
-            (this.prefetchTimers || []).forEach(clearTimeout);
-            clearTimeout(this.prefetchTimer);
+            this.clearPrefetchTimers();
             // Stagger 2-5 over ~45s: scraper-service extractions cost 8-15s
             // each, and firing five at once would queue them against
             // whatever extraction the player itself needs right now.
@@ -2012,7 +2007,7 @@ document.addEventListener('alpine:init', () => {
         // Fire-and-forget prefetch of the upcoming tracks' stream-info. Pure
         // cache warming on the music service; failures are expected (offline
         // service, dead id, aborted page) and silently ignored by design.
-        prefetchUpcoming(depth) {
+        prefetchUpcoming(depth) { if (this.destroyed) return;
             try {
                 for (let n = 1; n <= depth; n++) {
                     const t = this.queue[this.currentIndex + n];
@@ -2144,8 +2139,9 @@ document.addEventListener('alpine:init', () => {
         },
 
         async fetchHistory() {
+            if (this.destroyed) return;
             try {
-                const res = await this.fetchJson(`${this.base}/api/music/history/recent?limit=20`, 8000);
+                const res = await this.fetchJson(`${this.base}/api/music/history/recent?limit=20`, 8000); if (this.destroyed) return;
                 const serverTracks = this.mapServerHistory(res);
                 if (serverTracks.length) {
                     const existingIds = new Set(serverTracks.map(t => t.id));
@@ -2294,7 +2290,7 @@ document.addEventListener('alpine:init', () => {
         },
 
         requestMix(query) {
-            const q = String(query || '').trim();
+            if (this.destroyed) return; const q = String(query || '').trim();
             if (!q) return;
             this.flushPlayEvent('replace');
             this.cancelHandoff();
@@ -2323,14 +2319,13 @@ document.addEventListener('alpine:init', () => {
         },
 
         async moreLikeCurrent({ autoPlayNext = false, resumePlayback } = {}) {
-            const gen = this.mixGeneration || 0;
+            if (this.destroyed) return null; const gen = this.mixGeneration || 0;
             if (this.moreInFlightPromise) {
                 if (autoPlayNext) {
                     this.pendingAutoAdvance = { gen, startIdx: this.currentIndex, startTrack: this.currentTrack, resumePlayback };
                 }
                 await this.moreInFlightPromise;
-                if (gen !== (this.mixGeneration || 0)) return null;
-                if (autoPlayNext && this.lastMoreLanded === 0) return 0;
+                if (this.isStale(gen)) return null; if (autoPlayNext && this.lastMoreLanded === 0) return 0;
                 return 'deferred';
             }
             const startIdx = this.currentIndex;
@@ -2353,7 +2348,7 @@ document.addEventListener('alpine:init', () => {
                 if (excludeIds.length) params.set('exclude', excludeIds.join(','));
                 const d = await this.fetchJson(
                     `${this.base}/api/music/history/smart/endless-mix/next-batch?${params.toString()}`, 95000);
-                if (gen !== (this.mixGeneration || 0)) return null;
+                if (this.isStale(gen)) return null;
                 const batch = Array.isArray(d) ? d : ((d && d.tracks) || []);
                 const prevLen = this.queue.length;
                 const landed = this.enqueue(batch);
@@ -2616,7 +2611,7 @@ document.addEventListener('alpine:init', () => {
         // Widget → card: setTrack (title/duration/position/playing/shuffle),
         // setLibrary (what the drawer lists) and openQueue.
         // Card → widget: action = prev | play | stop | next | select | shuffle
-        // | toggle | ended.
+        // | toggle | ended | resize | release.
         onWalkmanLoad() {
             this.walkmanReady = true;
             this.walkmanLibDirty = true;
@@ -2630,12 +2625,10 @@ document.addEventListener('alpine:init', () => {
             try { f.contentWindow.postMessage({ type: 'walkman', ...msg }, '*'); } catch (e) {}
         },
 
+        walkmanTrackId(t) { return String((t && (t.id || t.path)) || ''); },
         walkmanLibrary() {
             const src = this.walkmanLibraryMode === 'history' ? (this.recentHistory || []) : (this.queue || []);
-            return src.map(t => {
-                const c = this.cleanTrack(t);
-                return { artist: c.artist, title: c.title, duration: Math.round(t.duration || 0) };
-            });
+            return src.map(t => { const c = this.cleanTrack(t); return { id: this.walkmanTrackId(t), artist: c.artist, title: c.title, duration: Math.round(t.duration || 0) }; });
         },
 
         pushWalkmanLibrary(force = false) {
@@ -2643,10 +2636,10 @@ document.addEventListener('alpine:init', () => {
             if (!force && !this.walkmanLibDirty) return;
             this.walkmanLibDirty = false;
             const lib = this.walkmanLibrary();
-            const sig = this.walkmanLibraryMode + '|' + lib.map(t => `${t.artist}:${t.title}`).join('|');
+            const sig = this.walkmanLibraryMode + '|' + lib.map(t => `${t.id}:${t.artist}:${t.title}`).join('|');
             if (!force && sig === this.walkmanLibLast) return;
             this.walkmanLibLast = sig;
-            this.walkmanPost({ setLibrary: lib });
+            this.walkmanPost({ setLibrary: lib, libraryMode: this.walkmanLibraryMode });
         },
 
         // One identity on the LCD: a track is printed once. YouTube tracks
@@ -2682,9 +2675,9 @@ document.addEventListener('alpine:init', () => {
             if (!this.walkmanReady) return;
             this.pushWalkmanLibrary(forceLibrary);
             const t = this.currentTrack;
-            const title = this.lcdLabel(t);
+            const title = this.lcdLabel(t), id = this.walkmanTrackId(t);
             const sig = [
-                title, Math.round(this.duration || 0), Math.round(this.currentTime || 0),
+                id, title, Math.round(this.duration || 0), Math.round(this.currentTime || 0),
                 this.isPlaying ? 1 : 0, this.isShuffle ? 1 : 0, this.isEndless ? 1 : 0,
                 this.thumbState || '', this.isMuted ? 1 : 0,
                 Math.round((this.volume ?? 1) * 100),
@@ -2692,6 +2685,7 @@ document.addEventListener('alpine:init', () => {
             if (!force && sig === this.walkmanLast) return;
             this.walkmanLast = sig;
             this.walkmanPost({ setTrack: {
+                id,
                 title,
                 artist: t ? (t.artist || '') : '',
                 duration: Math.round(this.duration || 0),
@@ -2699,7 +2693,7 @@ document.addEventListener('alpine:init', () => {
                 playing: !!this.isPlaying,
                 shuffle: !!this.isShuffle,
                 endless: !!this.isEndless,
-                // steady lights on the deck's secondary keys
+                // steady lights on the card's secondary keys
                 thumb: this.thumbState || null,
                 muted: !!this.isMuted,
                 volume: this.isMuted ? (this.prevVolume || 0.78) : this.volume,
@@ -2717,14 +2711,14 @@ document.addEventListener('alpine:init', () => {
                 case 'stop': this.stopPlayback(); break;
                 case 'next': this.nextTrack(); break;
                 case 'shuffle': this.toggleShuffle(); break;
-                case 'select': this.walkmanSelect(payload.index); break;
+                case 'select': this.walkmanSelect(payload); break;
                 case 'toggle': this.walkmanOpen = !!payload.queueOpen; break;
                 case 'ended': this.nextTrack({ auto: true }); break;
                 case 'request_mix': this.requestMix(payload.query); break;
                 case 'more_like': void this.moreLikeCurrent(); break;
                 case 'toggle_endless': this.toggleEndless(payload.endless); break;
                 case 'block_artist': this.blockCurrentArtist(); break;
-                // the six secondary keys on the deck + 3D silver volume fader
+                // the six secondary keys on the card + volume fader
                 case 'thumb_up': this.sendThumb('up'); break;
                 case 'thumb_down': this.sendThumb('down'); break;
                 case 'history': this.toggleWalkmanHistory(); break;
@@ -2741,8 +2735,8 @@ document.addEventListener('alpine:init', () => {
             this.pushWalkmanState(true);
         },
 
-        // Resize from the deck's bottom-right corner grip: continuous pixel
-        // width, with the height derived from the 2:1 device aspect.
+        // Resize from the card's bottom-right corner grip: continuous pixel
+        // width, with the height derived from the 2:1 screen aspect.
         walkmanResize(resizePayload) {
             window.WalkmanSize.applyDrag(this, resizePayload, 2);
         },
@@ -2759,25 +2753,27 @@ document.addEventListener('alpine:init', () => {
             this.pushWalkmanState(true);
         },
 
-        walkmanSelect(i) {
+        walkmanSelect(payload) {
+            const i = typeof payload === 'number' ? payload : payload && payload.index;
             if (i == null || i < 0) return;
-            if (this.walkmanLibraryMode === 'history') {
-                this.playHistoryTrack((this.recentHistory || [])[i]);
-            } else {
-                this.playAt(i);
-            }
+            if (payload && typeof payload === 'object' && payload.libraryMode && payload.libraryMode !== this.walkmanLibraryMode) return;
+            const id = payload && typeof payload === 'object' && payload.id != null ? String(payload.id) : '';
+            const src = this.walkmanLibraryMode === 'history' ? (this.recentHistory || []) : (this.queue || []);
+            let idx = i;
+            if (id) { idx = src.findIndex(t => this.walkmanTrackId(t) === id); if (idx < 0) return; }
+            if (this.walkmanLibraryMode === 'history') this.playHistoryTrack(src[idx]); else this.playAt(idx);
             this.pushWalkmanState(true);
         },
 
         // The drawer lists the queue by default; this swaps it to the recent
         // history (same drawer, same search) and opens it.
         async toggleWalkmanHistory() {
-            this.walkmanLibraryMode = this.walkmanLibraryMode === 'history' ? 'queue' : 'history';
-            this.walkmanLibDirty = true;
-            if (this.walkmanLibraryMode === 'history') await this.fetchHistory();
+            if (this.destroyed) return;
+            const nextMode = this.walkmanLibraryMode === 'history' ? 'queue' : 'history';
+            if (nextMode === 'history') { await this.fetchHistory(); if (this.destroyed) return; }
+            this.walkmanLibraryMode = nextMode; this.walkmanLibDirty = true;
             this.pushWalkmanLibrary(true);
-            this.walkmanOpen = true;
-            this.walkmanPost({ openQueue: true });
+            this.walkmanOpen = true; this.walkmanPost({ openQueue: true });
         },
 
         formatTime(sec) {
@@ -2792,13 +2788,15 @@ document.addEventListener('alpine:init', () => {
             // swaps this widget for a new one. Closing the SSE stream here is
             // load-bearing: an orphaned EventSource keeps auto-reconnecting
             // and re-running the discovery pipeline against the rate limit.
-            this.closeStream();
-            this.cancelHandoff();
+            this.destroyed = true; this.mixGeneration = (this.mixGeneration || 0) + 1; this.pendingAutoAdvance = null; this.clearPrefetchTimers();
+            probeControllers.forEach(c => c.abort()); probeControllers.clear(); clearTimeout(this.thumbStatusTimer); this.thumbStatusTimer = null;
+            this.closeStream(); this.cancelHandoff();
             if (this.walkmanListener) {
                 window.removeEventListener('message', this.walkmanListener);
                 this.walkmanListener = null;
             }
             if (this.walkmanTimer) { clearInterval(this.walkmanTimer); this.walkmanTimer = null; }
+            // teardownWidget() posts the card release before Alpine destroy.
             detachAspectRatioFrameObserver(this, {
                 listenerProp: 'walkmanResizeListener',
                 observerProp: 'walkmanFitObserver',

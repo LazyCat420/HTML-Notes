@@ -225,7 +225,7 @@ _MUSIC_SPECS = (
     ),
     ToolSpec(
         name="music_play",
-        description="Play music in the canvas 3D Walkman player backed by music-player (:8002). Supports local NAS library tracks, saved playlists, favorites, smart mixes (morning-mix, late-night, flow-state, rediscovery, discovery-weekly, youtube-likes), and endless genre/artist radio. In 'auto' mode, prefers matching local library/favorites first.",
+        description="Play music in the canvas 2D Paper Negative music card backed by music-player (:8002). Supports local NAS library tracks, saved playlists, favorites, smart mixes (morning-mix, late-night, flow-state, rediscovery, discovery-weekly, youtube-likes), and endless genre/artist radio. In 'auto' mode, prefers matching local library/favorites first.",
         args_model=MusicPlayArgs,
         handler=_music_play,
         category="music",

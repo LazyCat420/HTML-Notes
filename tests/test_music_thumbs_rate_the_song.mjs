@@ -8,9 +8,9 @@
 // Runs the real musicPlayerWidget (see _music_widget_harness.mjs).
 // Run: `node --test tests/test_music_thumbs_rate_the_song.mjs`.
 
-import { test, mock } from "node:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
-import { streams, loadFactory, mount } from "./_music_widget_harness.mjs";
+import { streams, loadFactory, mount, withTimers } from "./_music_widget_harness.mjs";
 
 async function playing(env) {
   const w = await mount(env.factory, "jazz");
@@ -19,13 +19,6 @@ async function playing(env) {
     { id: "song2", title: "Blue in Green", artist: "Miles Davis" },
   ] });
   return w;
-}
-
-function withTimers(fn) {
-  return async () => {
-    mock.timers.enable({ apis: ["setTimeout"] });
-    try { await fn(); } finally { mock.timers.reset(); }
-  };
 }
 
 test("thumbs up saves THIS song to music-player favorites", withTimers(async () => {

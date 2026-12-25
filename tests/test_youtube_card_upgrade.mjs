@@ -93,8 +93,8 @@ test("saved v2 cards keep their iframe and drop old overlay children in place", 
   const returned = helper.upgradeYoutubeWidget(widget);
   assert.equal(returned, widget, "in-place upgrade must keep the Alpine component");
   assert.equal(parent.replaced, null);
-  assert.equal(iframeEl.getAttribute(":src"), "'/static/crt/player.html?v=3'");
-  assert.equal(iframeEl.getAttribute("src"), "/static/crt/player.html?v=3");
+  assert.equal(iframeEl.getAttribute(":src"), "'/static/crt/player.html?v=4'");
+  assert.equal(iframeEl.getAttribute("src"), "/static/crt/player.html?v=4");
   assert.equal(iframeEl.getAttribute("title"), "YouTube video widget");
   assert.equal(iframeEl.className, "w-full flex-1 min-h-0 border-none block");
   assert.equal(widget.children.length, 2, "only the drag bar and player iframe remain");
@@ -124,7 +124,7 @@ test("legacy rebuilds preserve candidates, search query and drop overlays", () =
     'youtubePlayerWidget("old_video_id", "Old Title", ["bbbbbbbbbbb","ccccccccccc"], "lofi, beats")');
   assert.match(result.innerHTML, /widget-header tv-drag-bar/);
   assert.match(result.innerHTML, /tv-drag-label">TV/);
-  assert.match(result.innerHTML, /\/static\/crt\/player\.html\?v=3/);
+  assert.match(result.innerHTML, /\/static\/crt\/player\.html\?v=4/);
   assert.equal((result.innerHTML.match(/<iframe\b/g) || []).length, 1);
   assert.doesNotMatch(result.innerHTML, /x-text="title"|close-widget-btn|<button|ctl-vote/,
     "legacy title, close and feedback overlays must not be rebuilt over the video");

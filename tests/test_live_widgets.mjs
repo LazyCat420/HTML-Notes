@@ -34,5 +34,5 @@ test("HN.refreshWidget POSTs to the refresh route and paints through the version
   assert.match(body, /method: "POST"/);
   assert.match(body, /HN\.paintCanvas\(data\.content, data\.version\)/);
   const p = indexJs.indexOf("window.HN.paintCanvas = function");
-  assert.match(indexJs.slice(p, p + 400), /renderContent\("", content, version\)/);
+  assert.match(indexJs.slice(p, p + 400), /renderContent\("", content, version, opts\)/);
 });

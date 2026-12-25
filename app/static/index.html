@@ -8,7 +8,7 @@
     <meta name="theme-color" content="#000000">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link rel="stylesheet" href="index.css?v=4.1">
+    <link rel="stylesheet" href="index.css?v=4.2">
     <!-- Deferred: none of these is needed before first paint, and as blocking
          scripts they held the parser for four files (marked/chart/cytoscape are
          only used when a matching widget renders). index.js is deferred too so
@@ -23,7 +23,7 @@
          <head> below (where the old cdn.tailwindcss.com script injected its
          <style>, measured 2026-11-03), so the cascade is unchanged. -->
     <script defer src="js/walkman-size.js?v=1"></script>
-    <script defer src="js/widgets.js?v=2.2"></script>
+    <script defer src="js/widgets.js?v=2.4"></script>
     <script defer src="lib/alpine.min.js"></script>
     <!-- Web fonts never block first paint: the stylesheet loads as print media
          and flips to all once fetched. Each family falls back to a local stack
@@ -39,7 +39,7 @@
         <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&display=swap" rel="stylesheet">
     </noscript>
     <!-- HUD overlay & Brute Ink theme. MUST load after index.css. -->
-    <link rel="stylesheet" href="hud-theme.css?v=1.6">
+    <link rel="stylesheet" href="hud-theme.css?v=1.7">
     <!-- Apply the saved palette BEFORE first paint so a reload never flashes.
          One-time v2 default migration promotes unset/legacy-hud defaults to Brute Ink + 3D Toon icons. -->
     <script>
@@ -171,8 +171,9 @@
          v3.4: smart content quality voting + domain burn + multi-query synthesis. -->
     <div id="undo-dismiss-toast" class="undo-dismiss-toast" role="status" aria-live="polite" hidden></div>
 
-    <script defer src="js/youtube-card-upgrade.js?v=1"></script>
-    <script defer src="index.js?v=4.8"></script>
+    <script defer src="js/youtube-card-upgrade.js?v=2"></script>
+    <script defer src="js/music-self-heal.js?v=1"></script>
+    <script defer src="index.js?v=5.0"></script>
     <script defer src="js/widget-resizer.js?v=1"></script>
     <script type="module" src="js/rail-3d-icons.js?v=1.1"></script>
     <!-- Masonry layout: pairs with the .dashboard-grid CSS (1px row track). Gives
@@ -208,7 +209,6 @@
             grid.querySelectorAll('.widget-container, .glass-card, .turn-envelope').forEach(spanFor);
             flushSpans();
         }
-        window.__masonryLayout = layout;
         var dirtyResize = new Set();
         var resizeRaf = 0;
         function flushResize() {
@@ -241,22 +241,38 @@
             observedGrid = grid;
             gridObserver = new MutationObserver(schedule);
             gridObserver.observe(grid, { childList: true });
-            grid.addEventListener('animationend', schedule);
-            grid.addEventListener('transitionend', schedule);
+            // Capture so the filter sees crt-on/is-entering before the widget's
+            // own animationend handler removes the class.
+            grid.addEventListener('animationend', onGridAnimationEnd, true);
         }
-        var pending = null;
+        function onGridAnimationEnd(e) {
+            var target = e.target;
+            if (!target || !target.classList) return;
+            if (!target.classList.contains('crt-on') && !target.classList.contains('is-entering')) return;
+            schedule();
+        }
+        var pending = 0;
         var settleTimer = 0;
+        var settleTries = 0;
         function schedule() {
             if (pending) return;
             pending = requestAnimationFrame(function () {
-                pending = null; bindMasonryGrid(); observeAll(); layout();
+                pending = 0;
+                clearTimeout(settleTimer);
+                bindMasonryGrid();
+                observeAll();
+                layout();
                 var grid = document.querySelector('#dashboard-grid');
-                if (grid && grid.querySelector('.crt-on, .is-entering')) {
-                    clearTimeout(settleTimer);
-                    settleTimer = setTimeout(function () { bindMasonryGrid(); observeAll(); layout(); }, 180);
+                if (grid && grid.querySelector('.crt-on, .is-entering') && settleTries < 20) {
+                    settleTries++;
+                    settleTimer = setTimeout(schedule, 180);
+                } else if (!grid || !grid.querySelector('.crt-on, .is-entering')) {
+                    settleTries = 0;
                 }
             });
         }
+        window.__masonryLayout = layout;
+        window.__scheduleMasonryLayout = schedule;
         function startMasonryObserver() {
             var lc = document.querySelector('#live-canvas');
             if (!lc) { setTimeout(startMasonryObserver, 300); return; }
@@ -265,8 +281,8 @@
         }
         if (document.readyState !== 'loading') startMasonryObserver();
         else document.addEventListener('DOMContentLoaded', startMasonryObserver);
-        window.addEventListener('resize', layout);
-        window.addEventListener('load', layout);
+        window.addEventListener('resize', schedule);
+        window.addEventListener('load', schedule);
     })();
     </script>
 </body>

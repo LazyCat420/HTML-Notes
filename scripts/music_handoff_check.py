@@ -1,4 +1,4 @@
-"""End-to-end: clicking the mini player's title hands the track to music-player.
+"""End-to-end: the card's Open in Music Player action hands the track to music-player.
 
 The sending half of the canvas -> music-player handoff. What must hold:
 
@@ -28,7 +28,8 @@ Run: .venv/bin/python scripts/music_handoff_check.py
 import sys
 import urllib.parse
 
-from playwright.sync_api import sync_playwright
+from music_widget_geometry import widget_frame
+from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
 
 HOST = "http://10.0.0.16:8035"
 WEB = "3232"
@@ -44,6 +45,16 @@ def check(name, ok, detail=""):
         failures += 1
 
 
+def finish(code=None):
+    print()
+    for ok, name, detail in results:
+        print(f"  {'PASS' if ok else 'FAIL'}  {name}" + (f"   [{detail}]" if not ok and detail else ""))
+    print(f"\n{len(results) - failures}/{len(results)} passed")
+    if code is None:
+        code = 1 if failures else 0
+    sys.exit(code)
+
+
 DATA = """() => {
     const w = document.querySelector('[x-data*="musicPlayerWidget"]');
     if (!w) return null;
@@ -54,6 +65,8 @@ DATA = """() => {
         t: d.audio ? d.audio.currentTime : null,
         paused: d.audio ? d.audio.paused : null,
         queue: d.queue.length,
+        status: d.streamStatus,
+        handoffPending: d.handoffPending,
     };
 }"""
 
@@ -78,9 +91,7 @@ with sync_playwright() as p:
         check("widget resolved a track", True)
     except Exception:
         check("widget resolved a track", False, str(pg.evaluate(DATA)))
-        for ok, name, detail in results:
-            print(f"  {'PASS' if ok else 'FAIL'}  {name}" + (f"   [{detail}]" if not ok else ""))
-        sys.exit(1)
+        finish(1)
 
     # Prefer a real playing position; park the element if the stream is dead.
     played_for_real = True
@@ -100,10 +111,15 @@ with sync_playwright() as p:
     before = pg.evaluate(DATA)
     expect_t = int(before["t"] or 0)
 
-    # The click must open the tab itself — that is what keeps it inside the
-    # user gesture and out of the popup blocker.
+    # The card exposes Open in Music Player inside its iframe; click that
+    # control so the handoff runs inside the user gesture.
+    card = widget_frame(pg, '[x-data*="musicPlayerWidget"] iframe')
+    if card is None:
+        check("music card iframe is present", False, "no music widget frame")
+        finish(1)
+    card.wait_for_selector('#screen .hs-aux[data-action="open"]', timeout=15000)
     with ctx.expect_page(timeout=15000) as popup_info:
-        pg.locator('[x-data*="musicPlayerWidget"] h4').first.click()
+        card.click('#screen .hs-aux[data-action="open"]')
     popup = popup_info.value
     url = urllib.parse.urlparse(popup.url)
     q = urllib.parse.parse_qs(url.query)
@@ -122,18 +138,44 @@ with sync_playwright() as p:
           q.get("artist", [None])[0] == before["track"]["artist"], str(q.get("artist")))
     if before["genre"]:
         check("link carries the genre", q.get("genre", [None])[0] == before["genre"], str(q.get("genre")))
+    handoff = q.get("handoff", [None])[0]
+    check("link carries a handoff rendezvous id",
+          isinstance(handoff, str) and 8 <= len(handoff) <= 64, str(handoff))
 
-    pg.wait_for_timeout(600)
+    # The sender polls the rendezvous record for up to 45 s and only pauses
+    # after the receiver reports playback. Wait for that acknowledgement first
+    # so a slow receiver is not reported as a sender pause failure.
+    acknowledged = True
+    try:
+        pg.wait_for_function(
+            """() => { const w = document.querySelector('[x-data*="musicPlayerWidget"]');
+                       const d = w && Alpine.$data(w);
+                       return d && d.streamStatus === 'Playing in Music Player'; }""",
+            timeout=50000)
+    except PlaywrightTimeoutError:
+        acknowledged = False
+    if acknowledged:
+        try:
+            pg.wait_for_function(
+                """() => { const w = document.querySelector('[x-data*="musicPlayerWidget"]');
+                           const d = w && Alpine.$data(w);
+                           return d && d.audio && d.audio.paused === true; }""",
+                timeout=3000)
+        except PlaywrightTimeoutError:
+            pass
     after = pg.evaluate(DATA)
-    check("the canvas widget stopped playing", after["paused"] is True, f'paused={after["paused"]}')
+    check("the receiver acknowledged playback within the protocol timeout",
+          acknowledged,
+          f'handoff={handoff} status={after.get("status")!r} pending={after.get("handoffPending")!r}')
+    check("the canvas widget paused after receiving the acknowledgement",
+          acknowledged and after["paused"] is True,
+          ("sender failed to pause after acknowledgement" if acknowledged
+           else "receiver never acknowledged; pause was never due")
+          + f'; status={after.get("status")!r} paused={after.get("paused")}')
     check("the widget is still on the canvas", after["track"] is not None)
     check("the widget kept its queue for a local resume", after["queue"] >= 1, f'queue={after["queue"]}')
 
     popup.close()
     b.close()
 
-print()
-for ok, name, detail in results:
-    print(f"  {'PASS' if ok else 'FAIL'}  {name}" + (f"   [{detail}]" if not ok and detail else ""))
-print(f"\n{len(results) - failures}/{len(results)} passed")
-sys.exit(1 if failures else 0)
+finish()

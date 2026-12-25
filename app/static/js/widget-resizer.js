@@ -98,11 +98,11 @@
                 );
                 el.style.gridColumn = `span ${cols}`;
             }
-            // The walkman deck is a 0.300 x 0.150 m object: its height is derived
-            // from its width by the widget itself (walkmanBaseH = width / 2).
-            // A stored height from the old corner grip would crop the deck on
-            // both sides, so a music widget never takes one. Same for the 16:9 TV
-            // window: tvBaseH = width / (16/9), derived.
+            // The 2D Paper Negative music card derives its height from its
+            // width: a 2:1 screen plus the control strip, header and frame. A
+            // stored height from the old corner grip would crop the card, so a
+            // music widget never takes one. Same for the 16:9 TV window:
+            // tvBaseH = width / (16/9), derived.
             if (size.height && !el.classList.contains('music-widget-root')
                               && !el.classList.contains('youtube-player')) {
                 el.style.height = `${size.height}px`;
