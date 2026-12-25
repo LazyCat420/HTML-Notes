@@ -283,6 +283,7 @@ window.WidgetManager = {
         const widgetType = widgetElement.getAttribute?.('data-widget-type') || 'widget';
         const sid = this._sessionId();
         if (id) {
+            this._restoredIds?.delete(id);
             this._dismissedTimes[id] = Date.now();
             const dismissed = this.getDismissed();
             if (!dismissed.includes(id)) {
@@ -389,6 +390,7 @@ window.WidgetManager = {
             : this.closedStack[0];
         const targetId = widgetId || (entry && entry.id) || '';
         if (!targetId) return false;
+        (this._restoredIds ||= new Set()).add(targetId);
 
         // A close animation may still be holding a node with this id; cancel
         // its detach timer and drop it before the restored copy repaints.
@@ -421,16 +423,19 @@ window.WidgetManager = {
                     const data = await res.json();
                     if (Array.isArray(data.closed)) {
                         // Preserve local entries from a newer dismissal whose
-                        // response raced this older restore response.
+                        // response raced this older restore response, but drop
+                        // entries already restored or pending restoration.
+                        const restored = this._restoredIds || new Set();
                         const local = this.closedStack;
                         const htmlMap = new Map(local.map(x => [x.id, x.html]));
-                        const serverIds = new Set(data.closed.map(item => item.id));
-                        const merged = data.closed.map(item => ({
+                        const serverClosed = data.closed.filter(item => !restored.has(item.id));
+                        const serverIds = new Set(serverClosed.map(item => item.id));
+                        const merged = serverClosed.map(item => ({
                             ...item,
                             html: htmlMap.get(item.id) || item.html || '',
                         }));
                         for (const item of local) {
-                            if (!serverIds.has(item.id)) merged.push(item);
+                            if (!serverIds.has(item.id) && !restored.has(item.id)) merged.push(item);
                         }
                         this.closedStack = merged.slice(0, this.MAX_CLOSED_STACK);
                     }
@@ -440,9 +445,12 @@ window.WidgetManager = {
                             force: !document.getElementById(targetId),
                             onStale: (info) => { staleInfo = info || {}; },
                         });
-                        if (staleInfo && staleInfo.versionOnly) {
+                        if (staleInfo && staleInfo.versionOnly
+                            && !(typeof staleInfo.paintedVersion === 'number'
+                                && data.version < staleInfo.paintedVersion)) {
                             // A dismissal advanced the version without painting;
-                            // reconcile this restore under the dismissed filter.
+                            // reconcile this restore under the dismissed filter,
+                            // unless a newer canvas was painted after it.
                             restoredViaServer = window.HN?.reconcileCanvasHtml
                                 ? window.HN.reconcileCanvasHtml(data.content) !== false
                                 : false;

@@ -524,7 +524,7 @@ test("immediate Undo forces a missing restored widget and falls back when paint 
   wm.closedStack.unshift(newerClosed);
   windowMock.HN.paintCanvas = (html, ver, opts) => {
     paintCalls.push([html, ver, opts]);
-    opts.onStale({ versionOnly: true });
+    opts.onStale({ versionOnly: true, paintedVersion: 2 });
     return false;
   };
   const ok2 = await wm.restore("undo-w1");
@@ -545,4 +545,58 @@ test("immediate Undo forces a missing restored widget and falls back when paint 
   };
   assert.equal(await wm.restore("undo-w1"), true);
   assert.equal(reconciled.length, 0, "a painted newer canvas must not trigger local fallback");
+
+  // Even a version-only advance must not let an older restore overwrite a
+  // canvas painted after the restore was committed.
+  reconciled.length = 0;
+  paintCalls.length = 0;
+  wm.closedStack.unshift({ id: "undo-w1", title: "Same Card", widget_type: "note", html: sameHtml });
+  windowMock.HN.paintCanvas = (html, ver, opts) => {
+    paintCalls.push([html, ver, opts]);
+    opts.onStale({ versionOnly: true, paintedVersion: 6 });
+    return false;
+  };
+  assert.equal(await wm.restore("undo-w1"), true);
+  assert.equal(reconciled.length, 0, "an older restore must not erase a newer painted widget");
+});
+
+test("overlapping restores exclude requested targets from older closed lists (claude R4-F2)", async () => {
+  const from = indexJs.indexOf("window.WidgetManager = {");
+  const to = indexJs.indexOf("window.WidgetResizer = {", from);
+  const src = indexJs.slice(from, to);
+  const replies = {};
+  const fetchMock = (url, opts) => new Promise(resolve => {
+    const id = JSON.parse(opts.body).widget_id;
+    replies[id] = resolve;
+  });
+  const store = new Map();
+  const localStorageMock = {
+    getItem: k => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: k => store.delete(k),
+  };
+  const windowMock = {
+    HN: {
+      getSessionId: () => "sess-overlap",
+      paintCanvas: () => true,
+      reconcileCanvasHtml: () => true,
+    },
+    CanvasToolbar: { refresh() {} },
+  };
+  const docMock = {
+    getElementById: () => null,
+    querySelector: () => null,
+  };
+  const fn = new Function("window", "localStorage", "document", "teardownWidget", "fetch", `${src}; return window.WidgetManager;`);
+  const wm = fn(windowMock, localStorageMock, docMock, () => {}, fetchMock);
+  const item = id => ({ id, title: id, widget_type: "note", html: `<div id="${id}"></div>` });
+  wm.closedStack = [item("a"), item("b"), item("c")];
+  const restoreA = wm.restore("a");
+  const restoreB = wm.restore("b");
+  replies.a({ ok: true, json: async () => ({ restored_id: "a", content: item("a").html, version: 3, closed: [item("b"), item("c")] }) });
+  await restoreA;
+  assert.deepEqual(wm.closedStack.map(x => x.id), ["c"], "A reply must not resurrect pending restore B");
+  replies.b({ ok: true, json: async () => ({ restored_id: "b", content: item("b").html, version: 4, closed: [item("c")] }) });
+  await restoreB;
+  assert.deepEqual(wm.closedStack.map(x => x.id), ["c"], "B reply must not list a restored widget as closed");
 });
