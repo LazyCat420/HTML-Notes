@@ -46,7 +46,7 @@ test("explicit removals and canvas reset mark widgets dismissed before teardown"
 
 test("WidgetManager scopes dismissed widgets by session, caps at 100, and supports Undo stack (TCK-1022/1029/I1)", () => {
   const from = indexJs.indexOf("window.WidgetManager = {");
-  const to = indexJs.indexOf("window.WidgetResizer = {", from);
+  const to = indexJs.indexOf("// ─── LEGO: WIDGET LAYOUT", from);
   const src = indexJs.slice(from, to);
   const store = new Map();
   const localStorageMock = {
@@ -309,7 +309,7 @@ test("keyboard data-ask handler enforces link/music/input guards (claude R1-F5)"
 
 test("dismiss migrates legacy storage, merges on empty server stack, clears pre-turn ids, and !res.ok has Retry", () => {
   const from = indexJs.indexOf("window.WidgetManager = {");
-  const to = indexJs.indexOf("window.WidgetResizer = {", from);
+  const to = indexJs.indexOf("// ─── LEGO: WIDGET LAYOUT", from);
   const src = indexJs.slice(from, to);
   const store = new Map([["dismissed_widgets", JSON.stringify(["legacy-card-1"])]]);
   const localStorageMock = {
@@ -339,7 +339,7 @@ test("dismiss migrates legacy storage, merges on empty server stack, clears pre-
 
 test("fast Undo awaits in-flight dismiss before POST restore and keeps closedStack clean (claude R3-F5)", async () => {
   const from = indexJs.indexOf("window.WidgetManager = {");
-  const to = indexJs.indexOf("window.WidgetResizer = {", from);
+  const to = indexJs.indexOf("// ─── LEGO: WIDGET LAYOUT", from);
   const src = indexJs.slice(from, to);
   const store = new Map();
   const localStorageMock = {
@@ -442,7 +442,7 @@ test("renderContent force repaints identical HTML while honoring the version gua
 
 test("immediate Undo forces a missing restored widget and falls back when paint returns false (claude R1-F1)", async () => {
   const from = indexJs.indexOf("window.WidgetManager = {");
-  const to = indexJs.indexOf("window.WidgetResizer = {", from);
+  const to = indexJs.indexOf("// ─── LEGO: WIDGET LAYOUT", from);
   const src = indexJs.slice(from, to);
   const store = new Map();
   const localStorageMock = {
@@ -562,7 +562,7 @@ test("immediate Undo forces a missing restored widget and falls back when paint 
 
 test("overlapping restores exclude requested targets from older closed lists (claude R4-F2)", async () => {
   const from = indexJs.indexOf("window.WidgetManager = {");
-  const to = indexJs.indexOf("window.WidgetResizer = {", from);
+  const to = indexJs.indexOf("// ─── LEGO: WIDGET LAYOUT", from);
   const src = indexJs.slice(from, to);
   const replies = {};
   const fetchMock = (url, opts) => new Promise(resolve => {

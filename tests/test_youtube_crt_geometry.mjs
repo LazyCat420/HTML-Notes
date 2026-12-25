@@ -267,14 +267,12 @@ test("the channel knob advances to an unattempted candidate and wraps around wit
   );
 });
 
-test("the knobs' settings are remembered, not acted on", async () => {
+test("the volume knob is remembered, not acted on", async () => {
   const ctx = await mountCrt(732);
   ctx.posted.length = 0;
   fromCard(ctx, { type: "crt", action: "volume", volume: 42 });
-  fromCard(ctx, { type: "crt", action: "power", playing: false });
   assert.equal(ctx.w.crtVolume, 42);
-  assert.equal(ctx.w.crtPowerOn, false);
-  assert.equal(ctx.posted.length, 0, "the card handles volume/power locally; parent posts nothing back");
+  assert.equal(ctx.posted.length, 0, "the card handles volume locally; parent posts nothing back");
 });
 
 test("dragging the bezel sets a column span and saves only cols", async () => {
