@@ -207,7 +207,6 @@
             grid.querySelectorAll('.widget-container, .glass-card, .turn-envelope').forEach(spanFor);
             flushSpans();
         }
-        window.__masonryLayout = layout;
         var dirtyResize = new Set();
         var resizeRaf = 0;
         function flushResize() {
@@ -240,22 +239,33 @@
             observedGrid = grid;
             gridObserver = new MutationObserver(schedule);
             gridObserver.observe(grid, { childList: true });
-            grid.addEventListener('animationend', schedule);
-            grid.addEventListener('transitionend', schedule);
+            // Capture so the filter sees crt-on/is-entering before the widget's
+            // own animationend handler removes the class.
+            grid.addEventListener('animationend', onGridAnimationEnd, true);
         }
-        var pending = null;
+        function onGridAnimationEnd(e) {
+            var target = e.target;
+            if (!target || !target.classList) return;
+            if (!target.classList.contains('crt-on') && !target.classList.contains('is-entering')) return;
+            schedule();
+        }
+        var pending = 0;
         var settleTimer = 0;
         function schedule() {
             if (pending) return;
             pending = requestAnimationFrame(function () {
-                pending = null; bindMasonryGrid(); observeAll(); layout();
+                pending = 0;
+                clearTimeout(settleTimer);
+                bindMasonryGrid();
+                observeAll();
+                layout();
                 var grid = document.querySelector('#dashboard-grid');
                 if (grid && grid.querySelector('.crt-on, .is-entering')) {
-                    clearTimeout(settleTimer);
-                    settleTimer = setTimeout(function () { bindMasonryGrid(); observeAll(); layout(); }, 180);
+                    settleTimer = setTimeout(schedule, 180);
                 }
             });
         }
+        window.__masonryLayout = schedule;
         function startMasonryObserver() {
             var lc = document.querySelector('#live-canvas');
             if (!lc) { setTimeout(startMasonryObserver, 300); return; }
@@ -264,8 +274,8 @@
         }
         if (document.readyState !== 'loading') startMasonryObserver();
         else document.addEventListener('DOMContentLoaded', startMasonryObserver);
-        window.addEventListener('resize', layout);
-        window.addEventListener('load', layout);
+        window.addEventListener('resize', schedule);
+        window.addEventListener('load', schedule);
     })();
     </script>
 </body>

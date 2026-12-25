@@ -124,6 +124,20 @@ function teardownWidget(el) {
     if (el.__hnDestroyed) return;
     el.__hnDestroyed = true;
     try {
+        // Stop the card's own rAF/timers/AudioContext before Alpine tears the
+        // node down; a detached iframe can outlive its parent frames.
+        const releaseCards = (selector, message) => {
+            const roots = [];
+            if (el.matches?.(selector)) roots.push(el);
+            el.querySelectorAll(selector).forEach(node => roots.push(node));
+            roots.forEach(root => {
+                root.querySelectorAll('iframe').forEach(iframe => {
+                    try { iframe.contentWindow?.postMessage(message, '*'); } catch {}
+                });
+            });
+        };
+        releaseCards('.music-widget-root', { type: 'walkman', action: 'release' });
+        releaseCards('.youtube-player', { type: 'crt', action: 'release' });
         const targets = [el, ...Array.from(el.querySelectorAll('[x-data]'))];
         targets.forEach(node => {
             if (window.Alpine && typeof window.Alpine.$data === 'function') {
@@ -234,6 +248,8 @@ window.WidgetManager = {
     },
     dismiss(widgetElement) {
         if (!widgetElement) return;
+        if (widgetElement.__hnClosing || widgetElement.__hnDestroyed) return;
+        widgetElement.__hnClosing = true;
         const opts = arguments[1] || {};
         // Tells media widgets this is the USER closing them: the music player
         // otherwise keeps its audio going for a replacement to adopt.
@@ -314,15 +330,36 @@ window.WidgetManager = {
         widgetElement.classList.remove('crt-on');
         widgetElement.classList.add('crt-off');
         const grid = widgetElement.closest ? widgetElement.closest('#dashboard-grid') : null;
+        const mediaCard = widgetElement.classList.contains('music-widget-root')
+            || widgetElement.classList.contains('youtube-player');
+        let detached = false;
+        let fallbackTimer = 0;
         const detach = () => {
-            teardownWidget(widgetElement);
+            if (detached) return;
+            detached = true;
+            clearTimeout(fallbackTimer);
+            widgetElement.removeEventListener('animationend', onAnimEnd);
+            widgetElement.querySelectorAll('iframe').forEach(iframe => {
+                try { iframe.src = 'about:blank'; } catch {}
+                try { iframe.remove(); } catch {}
+            });
             widgetElement.remove();
             if (window.CanvasDensity) window.CanvasDensity.update(grid || document.querySelector('#dashboard-grid'));
             if (window.CanvasToolbar?.refresh) window.CanvasToolbar.refresh();
-            if (window.__masonryLayout) requestAnimationFrame(window.__masonryLayout);
+            if (window.__masonryLayout) window.__masonryLayout();
         };
-        widgetElement.addEventListener('animationend', detach, { once: true });
-        setTimeout(detach, 700);
+        const onAnimEnd = (e) => {
+            if (e.target !== widgetElement) return;
+            if (typeof e.animationName !== 'string' || !e.animationName.startsWith('crt-power-off')) return;
+            detach();
+        };
+        widgetElement.__hnCancelClose = () => {
+            detached = true;
+            clearTimeout(fallbackTimer);
+            widgetElement.removeEventListener('animationend', onAnimEnd);
+        };
+        widgetElement.addEventListener('animationend', onAnimEnd);
+        fallbackTimer = setTimeout(detach, mediaCard ? 320 : 560);
     },
     async restore(widgetId) {
         const entry = widgetId
@@ -330,6 +367,14 @@ window.WidgetManager = {
             : this.closedStack[0];
         const targetId = widgetId || (entry && entry.id) || '';
         if (!targetId) return false;
+
+        // A close animation may still be holding a node with this id; cancel
+        // its detach timer and drop it before the restored copy repaints.
+        const stale = document.getElementById(targetId);
+        if (stale && stale.classList.contains('crt-off')) {
+            if (typeof stale.__hnCancelClose === 'function') stale.__hnCancelClose();
+            stale.remove();
+        }
 
         this._saveDismissed(this.getDismissed().filter(x => x !== targetId));
         this.closedStack = this.closedStack.filter(x => x.id !== targetId);
@@ -462,11 +507,10 @@ window.WidgetResizer = {
         // Inline styles beat the Tailwind col-span-*/h-[380px] classes baked into
         // the widget HTML by the server factory.
         if (!window.WalkmanSize?.applySaved(el, size) && size.cols) el.style.gridColumn = `span ${size.cols}`;
-        // The walkman deck is a 0.300 x 0.150 m object: its height is derived
-        // from its width by the widget itself (walkmanBaseH = width / 2).
-        // A stored height from the old corner grip would crop the deck on
-        // both sides, so a music widget never takes one. Same for the 16:9 TV
-        // window: tvBaseH = width / (16/9), derived.
+        // The music card is 2:1: its height is derived from its width by the
+        // widget itself (walkmanBaseH = width / 2). A stored height from the
+        // old corner grip would crop the card, so a music widget never takes
+        // one. Same for the 16:9 TV card: tvBaseH = width / (16/9), derived.
         if (size.height && !el.classList.contains('music-widget-root')
                           && !el.classList.contains('youtube-player')) {
             el.style.height = `${size.height}px`;
@@ -752,74 +796,6 @@ document.addEventListener("DOMContentLoaded", () => {
     window.HN = window.HN || {};
     window.__hnCharts = window.__hnCharts || new Set();
 
-    // Serialize heavy 3D <model-viewer> iframe boots (the Walkman) one at a
-    // time so its WebGL2 shader compile never stacks on the shared same-origin
-    // main thread, and pause Rail3D while a 3D card boots.
-    window.HN.media3dQueue = (function () {
-        const pending = [];
-        let active = false;
-        const SAFETY_MS = 10000;
-        const YIELD_MS = 120;
-
-        function setRailPaused(paused) {
-            try { window.HN.Rail3D?.setPaused?.(paused, 'media3d'); } catch {}
-        }
-
-        function afterFrames(n, cb) {
-            if (n <= 0 || typeof requestAnimationFrame !== 'function') {
-                setTimeout(cb, YIELD_MS);
-                return;
-            }
-            requestAnimationFrame(() => afterFrames(n - 1, cb));
-        }
-
-        function pump() {
-            if (active) return;
-            const job = pending.shift();
-            if (!job) {
-                setRailPaused(false);
-                return;
-            }
-            active = true;
-            setRailPaused(true);
-            let finished = false;
-            const timer = setTimeout(finish, SAFETY_MS);
-            function finish() {
-                if (finished) return;
-                finished = true;
-                clearTimeout(timer);
-                job.resolve();
-                if (pending.length > 0) {
-                    afterFrames(2, () => {
-                        active = false;
-                        pump();
-                    });
-                } else {
-                    active = false;
-                    setRailPaused(false);
-                }
-            }
-            try {
-                const ret = job.bootFn(finish);
-                if (ret && typeof ret.then === 'function') {
-                    ret.then(finish, finish);
-                }
-            } catch {
-                finish();
-            }
-        }
-
-        return {
-            enqueue(label, bootFn) {
-                return new Promise((resolve) => {
-                    pending.push({ label: String(label || 'card'), bootFn, resolve });
-                    pump();
-                });
-            },
-            isBusy() { return active || pending.length > 0; },
-        };
-    })();
-
     window.HN.THEMES = [
         { name: "brute", label: "Brute Ink", swatch: ["#000000", "#111111", "#ffffff"] },
         { name: "hud", label: "HUD Cyan", swatch: ["#050a12", "#0a1626", "#55d6ff"] },
@@ -1013,37 +989,38 @@ document.addEventListener("DOMContentLoaded", () => {
             if (!grid) return;
             const widgets = Array.from(grid.querySelectorAll(':scope > .widget-container, :scope > .glass-card:not(.system-message):not(.turn-envelope)'));
             const count = widgets.length;
+            const prevCount = grid.__hnDensityCount;
+            let changed = prevCount !== count;
+            grid.__hnDensityCount = count;
 
             // Auto-density: compact columns when 3 or more widgets exist
-            if (count >= 3) {
-                grid.classList.add('density-compact');
-            } else {
-                grid.classList.remove('density-compact');
+            const compact = count >= 3;
+            if (grid.classList.contains('density-compact') !== compact) {
+                grid.classList.toggle('density-compact', compact);
+                changed = true;
             }
 
             // Feed aging: top 2 are active hero cards; older cards (index >= 2)
             // compress so they don't push the canvas feed into endless scrolling.
             widgets.forEach((w, idx) => {
-                if (idx >= 2 && count >= 3) {
-                    w.classList.add('is-feed-aged');
-                    this.ensureExpandButton(w);
-                } else {
-                    w.classList.remove('is-feed-aged');
+                const aged = idx >= 2 && count >= 3;
+                if (w.classList.contains('is-feed-aged') !== aged) {
+                    w.classList.toggle('is-feed-aged', aged);
+                    changed = true;
                 }
+                if (aged && this.ensureExpandButton(w)) changed = true;
             });
 
-            if (window.__masonryLayout) {
-                requestAnimationFrame(window.__masonryLayout);
-            }
+            if (changed && window.__masonryLayout) window.__masonryLayout();
         },
 
         ensureExpandButton(el) {
-            if (!el || el.querySelector('.widget-expand-toggle')) return;
-            // The walkman deck has no compressible body: a "full / compact"
+            if (!el || el.querySelector('.widget-expand-toggle')) return false;
+            // The music card has no compressible body: a "full / compact"
             // chip on it would be a stray box that toggles nothing. Same for
-            // the 16:9 TV window — one object, no drawer.
+            // the 16:9 TV card — one object, no drawer.
             if (el.classList.contains('music-widget-root')
-                || el.classList.contains('youtube-player')) return;
+                || el.classList.contains('youtube-player')) return false;
             const btn = document.createElement('button');
             btn.className = 'widget-expand-toggle';
             btn.type = 'button';
@@ -1055,9 +1032,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 el.classList.toggle('is-expanded');
                 const isExp = el.classList.contains('is-expanded');
                 btn.innerHTML = `<span class="material-symbols-outlined" style="font-size: 14px;">${isExp ? 'unfold_less' : 'unfold_more'}</span>`;
-                if (window.__masonryLayout) {
-                    requestAnimationFrame(window.__masonryLayout);
-                }
+                if (window.__masonryLayout) window.__masonryLayout();
             });
 
             // Put next to close button if possible, else append
@@ -1067,6 +1042,7 @@ document.addEventListener("DOMContentLoaded", () => {
             } else {
                 el.appendChild(btn);
             }
+            return true;
         }
     };
 
@@ -4351,10 +4327,13 @@ document.addEventListener("DOMContentLoaded", () => {
                     newWidget.setAttribute('data-hn-config', JSON.stringify(cfg));
                     newWidget.setAttribute('x-data', `musicPlayerWidget(${JSON.stringify(cfg)})`);
                     newWidget.innerHTML = `
-                        <!-- Every control lives on the 3D deck: no chips, no frame. -->
-                        <div class="relative z-10 flex-1 min-h-0">
-                            <iframe x-ref="walkman" :src="walkmanSrc" @load="onWalkmanLoad()" class="w-full h-full block border-0" title="Walkman music player" allow="autoplay"></iframe>
+                        <!-- The card owns the screen, five transport keys and six secondary
+                             keys; the drag header is the only chrome outside the iframe. -->
+                        <div class="widget-header music-drag-bar" title="Drag to move">
+                            <span class="music-drag-label">MUSIC</span>
+                            <span class="material-symbols-outlined music-drag-icon">drag_indicator</span>
                         </div>
+                        <iframe x-ref="walkman" :src="walkmanSrc" @load="onWalkmanLoad()" class="w-full flex-1 min-h-0 border-0 block" title="Walkman music player" allow="autoplay"></iframe>
 
                         <div x-show="error" x-transition class="absolute bottom-2 left-1/2 -translate-x-1/2 bg-red-500/90 text-white text-xs px-3 py-1 rounded-full backdrop-blur-md whitespace-nowrap shadow-lg z-20" x-text="error" style="display: none;"></div>
                     `;
@@ -4433,11 +4412,11 @@ document.addEventListener("DOMContentLoaded", () => {
             }
             
             // 3. Ensure close button exists and attach vanilla fallback click listener.
-            // The Walkman deck and TV card carry their own close controls
-            // (deck key / control strip); never bolt another × over them.
-            const boxless = widget.classList.contains('music-widget-root') || widget.classList.contains('youtube-player');
+            // The music and TV cards carry their own close controls in their
+            // paper header/control strips; never bolt another × over them.
+            const selfClosing = widget.classList.contains('music-widget-root') || widget.classList.contains('youtube-player');
             let closeBtn = widget.querySelector('.close-widget-btn') || widget.querySelector('button[title="Close Widget"]');
-            if (!closeBtn && !boxless) {
+            if (!closeBtn && !selfClosing) {
                 widget.classList.add('group');
                 
                 closeBtn = document.createElement('button');

@@ -20,29 +20,25 @@ const CHROME_H = 34;
 const MOVE_BAR_H = 18;
 const FRAME_Y = TV_FRAME_BORDER * 2;
 
-// The walkman deck paints itself and stays boxless; the TV is now a framed
-// 2D paper widget. Both still suppress the HUD bracket/sweep pseudo-elements,
-// and the TV must not keep the old boxless frame/hover reset.
-test("index.css keeps the boxless deck and suppresses HUD pseudo-elements on both media cards", () => {
-  const from = indexCss.indexOf("/* ─── BOXLESS WIDGETS");
-  const to = indexCss.indexOf("/* ─── HOLOGRAPHIC WIDGET FRAMES");
-  assert.ok(from > 0 && to > from, "the BOXLESS WIDGETS block must exist");
-  const rules = indexCss.slice(from, to);
-  assert.match(rules, /clip-path:\s*none\s*!important/, "the octagon clip would crop the walkman deck");
-  assert.match(rules, /transform:\s*none\s*!important/, "the hover lift would slide the walkman deck");
-  assert.ok(!/\.widget-container\.youtube-player,\s*\n\s*\.widget-container\.youtube-player:hover\s*\{/.test(rules),
+// Both media cards now wear the Paper Negative frame in hud-theme.css. They
+// still suppress the HUD bracket/sweep pseudo-elements, and neither may keep
+// the retired boxless frame/hover reset.
+test("index.css keeps media cards framed and suppresses HUD pseudo-elements", () => {
+  assert.ok(!/\.widget-container\.music-widget-root,\s*\n\s*\.widget-container\.music-widget-root:hover\s*\{/.test(indexCss),
+    "the framed music card must not use the boxless frame reset");
+  assert.ok(!/\.widget-container\.youtube-player,\s*\n\s*\.widget-container\.youtube-player:hover\s*\{/.test(indexCss),
     "the framed TV must not use the boxless frame reset");
   for (const sel of [".widget-container.youtube-player::before",
                      ".widget-container.music-widget-root::before"]) {
-    const at = rules.indexOf(sel);
+    const at = indexCss.indexOf(sel);
     assert.ok(at > 0, `${sel} must be suppressed`);
-    const decl = rules.slice(at, rules.indexOf("}", at));
+    const decl = indexCss.slice(at, indexCss.indexOf("}", at));
     assert.match(decl, /content:\s*none\s*!important/, `${sel} must not draw the cyan corner bracket`);
   }
 });
 
 test("Paper Negative shell uses a layout border so adjacent frames keep their gutter", () => {
-  const selector = ":root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] {";
+  const selector = ":root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] {";
   const at = hudThemeCss.indexOf(selector);
   assert.ok(at >= 0, "the common [class] shell rule must exist so it outranks Brute Ink/light themes");
   const decl = hudThemeCss.slice(at, hudThemeCss.indexOf("}", at));
@@ -65,7 +61,7 @@ test("Paper Negative shell uses a layout border so adjacent frames keep their gu
 });
 
 test("Paper Negative keeps content media colour while the TV card owns its strip", () => {
-  const shell = ":root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] {";
+  const shell = ":root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] {";
   const shellAt = hudThemeCss.indexOf(shell);
   assert.ok(shellAt >= 0);
   const decl = hudThemeCss.slice(shellAt, hudThemeCss.indexOf("}", shellAt));
@@ -97,7 +93,7 @@ test("Paper Negative keeps notes, header toggles and glass chrome readable", () 
     "notes preview text must switch to bone on the carbon widget face");
   assert.match(hudThemeCss, /\.glass-card-header\s*\{[\s\S]*?background:\s*var\(--pn-paper\)/);
   assert.match(hudThemeCss, /\.glass-card \.widget-expand-toggle/);
-  const frameAt = hudThemeCss.indexOf(":root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] iframe {");
+  const frameAt = hudThemeCss.indexOf(":root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] iframe {");
   assert.ok(frameAt > 0);
   const frameDecl = hudThemeCss.slice(frameAt, hudThemeCss.indexOf("}", frameAt));
   assert.match(frameDecl, /box-shadow:\s*none\s*!important/);

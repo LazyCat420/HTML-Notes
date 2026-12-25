@@ -49,6 +49,9 @@ test("WidgetManager scopes dismissed widgets by session, caps at 100, and suppor
       outerHTML: `<div id="w-${i}"></div>`,
       closest: () => null,
       addEventListener() {},
+      removeEventListener() {},
+      querySelector: () => null,
+      querySelectorAll: () => [],
       remove() {},
     }, { skipServer: true });
   }
@@ -364,6 +367,9 @@ test("fast Undo awaits in-flight dismiss before POST restore and keeps closedSta
     outerHTML: '<div id="race-w1"></div>',
     closest: () => null,
     addEventListener() {},
+    removeEventListener() {},
+    querySelector: () => null,
+    querySelectorAll: () => [],
     remove() {},
   });
   const restorePromise = wm.restore("race-w1");

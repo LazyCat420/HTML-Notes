@@ -1,7 +1,7 @@
 // Global Alpine.js widget registry for the Smart Dashboard Lego System
 
 document.addEventListener('alpine:init', () => {
-    // Shared 3D media-card frame helpers (used by the Walkman music player and the 16:9 TV player).
+    // Shared media-card frame helpers (used by the 2D Walkman music card and the 16:9 TV player).
     // Kept inside this closure so standalone harness tests (tests/_music_widget_harness.mjs) run self-contained.
     function attachAspectRatioFrameObserver(widgetContext, { aspectRatio, heightProp, listenerProp, observerProp, minHeight = 120, chromeHeight = 0, minVideoHeight = 0 }) {
         const updateHeight = () => {
@@ -1179,14 +1179,14 @@ document.addEventListener('alpine:init', () => {
         // It keeps playing until THIS widget's first track is audible, so a
         // new music ask changes the song instead of cutting to silence.
         carry: null,
-        // The 3D walkman card (doc-client/static/walkman-player.html) embedded
-        // in an iframe. It owns the body, LCD, keys and the library drawer;
-        // this component owns the audio and drives the card over postMessage.
+        // The 2D paper card (app/static/walkman/player.html) embedded in an
+        // iframe. It owns the screen, queue and controls; this component owns
+        // the audio and drives the card over postMessage.
         walkmanBase: cfg.cardUrl || '',
         walkmanOpen: false,          // drawer open → the card grows
-        walkmanBaseH: 284,           // closed height; derived from width/2
+        walkmanBaseH: 336,           // closed height; derived from width/2 + 52px chrome
         walkmanResizeListener: null,
-        walkmanFitObserver: null,    // keeps the card at the device's own 2:1 aspect
+        walkmanFitObserver: null,    // keeps the card at the card's own 2:1 aspect
         walkmanReady: false,
         walkmanTimer: null,
         walkmanLast: '',
@@ -1202,13 +1202,13 @@ document.addEventListener('alpine:init', () => {
             const base = this.walkmanBase || '/static/walkman/player.html';
             // driven=1: the host owns the clock, so the card never advances or
             // ends a track on its own. paused=1: no light until the host says.
-            // v=4: corner-grip-only resize surface, shared model-viewer, demand-driven LCD.
-            return `${base}${base.includes('?') ? '&' : '?'}driven=1&paused=1&v=4`;
+            // v=5: 2D paper card (no model-viewer), corner-grip resize surface, demand-driven screen.
+            return `${base}${base.includes('?') ? '&' : '?'}driven=1&paused=1&v=5`;
         },
 
-        // The deck has no frame; its own bottom-right corner grip posts a
-        // continuous pixel width, stored as {width} in localStorage. The drawer
-        // adds its own 148 px on top of whatever width the grip chose.
+        // The 2D card's own bottom-right corner grip posts a continuous pixel
+        // width, stored as {width} in localStorage. The drawer adds its own
+        // 148 px on top of whatever width the grip chose.
         get walkmanHeight() {
             return this.walkmanBaseH + (this.walkmanOpen ? 148 : 0);
         },
@@ -1340,19 +1340,17 @@ document.addEventListener('alpine:init', () => {
                 this.pushWalkmanState();
             }, 1000);
 
-            // The card draws the walkman edge to edge: the height is always
-            // the width over 2 (the model is 0.300 x 0.150 m). It is DERIVED,
-            // never stored — a saved height from the old corner grip (e.g.
-            // 500 px on a 732 px wide card) made the stage taller than 2:1,
-            // which shrinks the camera's horizontal span below the 0.300 m
-            // body and cropped the deck on both sides. Width is the only free
-            // dimension; the deck's bottom-right corner grip posts pixel width
-            // changes back to us.
+            // The 2D paper card's screen is 2:1; the host adds the 52 px widget
+            // header on top. Height is DERIVED from width, never stored — a
+            // saved height from the old corner grip made the stage taller than
+            // 2:1 and cropped the card. Width is the only free dimension; the
+            // card's bottom-right corner grip posts pixel width changes back.
             attachAspectRatioFrameObserver(this, {
                 aspectRatio: 2,
                 heightProp: 'walkmanBaseH',
                 listenerProp: 'walkmanResizeListener',
                 observerProp: 'walkmanFitObserver',
+                chromeHeight: 52,
             });
 
             if (this.initialTracks && this.initialTracks.length > 0) {
@@ -2616,7 +2614,7 @@ document.addEventListener('alpine:init', () => {
         // Widget → card: setTrack (title/duration/position/playing/shuffle),
         // setLibrary (what the drawer lists) and openQueue.
         // Card → widget: action = prev | play | stop | next | select | shuffle
-        // | toggle | ended.
+        // | toggle | ended | resize | release.
         onWalkmanLoad() {
             this.walkmanReady = true;
             this.walkmanLibDirty = true;
@@ -2699,7 +2697,7 @@ document.addEventListener('alpine:init', () => {
                 playing: !!this.isPlaying,
                 shuffle: !!this.isShuffle,
                 endless: !!this.isEndless,
-                // steady lights on the deck's secondary keys
+                // steady lights on the card's secondary keys
                 thumb: this.thumbState || null,
                 muted: !!this.isMuted,
                 volume: this.isMuted ? (this.prevVolume || 0.78) : this.volume,
@@ -2724,7 +2722,7 @@ document.addEventListener('alpine:init', () => {
                 case 'more_like': void this.moreLikeCurrent(); break;
                 case 'toggle_endless': this.toggleEndless(payload.endless); break;
                 case 'block_artist': this.blockCurrentArtist(); break;
-                // the six secondary keys on the deck + 3D silver volume fader
+                // the six secondary keys on the card + volume fader
                 case 'thumb_up': this.sendThumb('up'); break;
                 case 'thumb_down': this.sendThumb('down'); break;
                 case 'history': this.toggleWalkmanHistory(); break;
@@ -2741,8 +2739,8 @@ document.addEventListener('alpine:init', () => {
             this.pushWalkmanState(true);
         },
 
-        // Resize from the deck's bottom-right corner grip: continuous pixel
-        // width, with the height derived from the 2:1 device aspect.
+        // Resize from the card's bottom-right corner grip: continuous pixel
+        // width, with the height derived from the 2:1 screen aspect.
         walkmanResize(resizePayload) {
             window.WalkmanSize.applyDrag(this, resizePayload, 2);
         },
@@ -2799,6 +2797,12 @@ document.addEventListener('alpine:init', () => {
                 this.walkmanListener = null;
             }
             if (this.walkmanTimer) { clearInterval(this.walkmanTimer); this.walkmanTimer = null; }
+            // Stop the card's rAF/timers/AudioContext before the iframe is
+            // swapped or torn down; idempotent with the parent teardown.
+            if (this.walkmanReady) {
+                this.walkmanPost({ action: 'release' });
+                this.walkmanReady = false;
+            }
             detachAspectRatioFrameObserver(this, {
                 listenerProp: 'walkmanResizeListener',
                 observerProp: 'walkmanFitObserver',

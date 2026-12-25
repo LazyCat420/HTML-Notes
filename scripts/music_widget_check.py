@@ -79,18 +79,27 @@ with sync_playwright() as p:
 
     # 2b. Geometry on the SSE-rendered widget (not an injected one): the canvas
     # re-render path (renderDynamicComponents -> initCanvasWidgets) must keep the
-    # walkman's Alpine height binding. A stripped inline height leaves the deck
-    # in a 4:1 auto-height box, so the card would no longer be 2:1.
+    # 2D card's derived height: 2:1 screen + 18 px drag header + 34 px controls
+    # = width/2 + 52. A stripped inline height leaves the card in an auto-height
+    # box instead.
     geo = pg.evaluate(
         """() => {
             const w = document.querySelector('[x-data*="musicPlayerWidget"]');
             const r = w.getBoundingClientRect();
             const cs = getComputedStyle(w);
+            const head = w.querySelector(':scope > .widget-header.music-drag-bar');
+            const ifr = w.querySelector('iframe');
+            const hr = head ? head.getBoundingClientRect() : null;
+            const ir = ifr ? ifr.getBoundingClientRect() : null;
             return { w: r.width, h: r.height, inlineH: w.style.height,
-                     maxH: cs.maxHeight, handle: !!w.querySelector(':scope > .widget-resize-handle') };
+                     maxH: cs.maxHeight, headerH: hr ? hr.height : 0,
+                     iframeH: ir ? ir.height : 0,
+                     handle: !!w.querySelector(':scope > .widget-resize-handle') };
         }""")
-    check("SSE-rendered widget keeps its derived 2:1 height",
-          geo["w"] > 40 and abs(geo["h"] - geo["w"] / 2) <= 2,
+    check("SSE-rendered widget keeps its derived height (width/2 + 52px chrome)",
+          geo["w"] > 40 and abs(geo["h"] - (geo["w"] / 2 + 52)) <= 2
+          and abs(geo["headerH"] - 18) <= 1
+          and abs(geo["iframeH"] - (geo["h"] - geo["headerH"])) <= 2,
           str(geo))
     check("no corner grip on the music widget", not geo["handle"], str(geo))
 
@@ -99,8 +108,8 @@ with sync_playwright() as p:
         """() => Alpine.$data(document.querySelector('[x-data*="musicPlayerWidget"]')).queue.length""")
     check("queue holds multiple tracks", qlen > 1, f"queue={qlen}")
 
-    # The queue lives on the deck's card now: the drawer and its rows are inside
-    # the iframe (#queue / #qrows), opened by the k4 "Queue" key hotspot.
+    # The queue lives on the 2D card's #queue drawer inside the iframe, opened
+    # by the #controls .hs-key[data-action="queue"] key.
     card = None
     for _ in range(30):
         card = next((f for f in pg.frames if "player.html" in (f.url or "")), None)
@@ -109,14 +118,40 @@ with sync_playwright() as p:
         pg.wait_for_timeout(200)
     check("walkman card iframe is present", card is not None, "no player.html frame")
     if card:
-        card.evaluate("() => document.querySelectorAll('.hs-key')[4].click()")
+        dom = card.evaluate(
+            """() => {
+                const card = document.getElementById('card');
+                const vol = document.querySelector('#controls input#volTrack');
+                return {
+                    order: [...card.children].map(n => n.id).join(','),
+                    scr: !!document.querySelector('#screen .lcd canvas#scr'),
+                    aux: [...document.querySelectorAll('#screen .hs-aux')]
+                        .map(b => b.dataset.action),
+                    keys: [...document.querySelectorAll('#controls .hs-key')]
+                        .map(b => b.dataset.action),
+                    vol: vol ? {type: vol.type, min: vol.min, max: vol.max} : null,
+                    grip: !!document.querySelector('#controls #resize-grip'),
+                    retired: !!document.querySelector(
+                        'model-viewer, #mv, .hs-screen, #cornerGrip'),
+                };
+            }""")
+        check("card renders the 2D Paper Negative DOM",
+              dom["order"] == "screen,queue,controls" and dom["scr"]
+              and dom["aux"] == ["thumb_up", "thumb_down", "history", "open", "close", "mute"]
+              and dom["keys"] == ["prev", "play", "stop", "next", "queue"]
+              and dom["vol"] == {"type": "range", "min": "0", "max": "100"}
+              and dom["grip"] and not dom["retired"],
+              str(dom))
+
+        card.evaluate(
+            """() => document.querySelector('#controls .hs-key[data-action="queue"]').click()""")
         try:
             card.wait_for_function(
                 "() => document.getElementById('queue').classList.contains('on')", timeout=5000)
             opened = True
         except Exception:
             opened = False
-        check("queue key opens the drawer on the deck", opened,
+        check("queue key opens the drawer on the card", opened,
               card.evaluate("() => document.getElementById('queue').className"))
         rows = card.locator("#qrows .row").count()
         check("queue panel shows upcoming rows", rows >= 1, f"rows={rows}")
@@ -126,10 +161,12 @@ with sync_playwright() as p:
                 const w = document.querySelector('[x-data*="musicPlayerWidget"]');
                 const d = Alpine.$data(w);
                 return { open: d.walkmanOpen, base: d.walkmanBaseH, h: d.walkmanHeight,
+                         width: w.getBoundingClientRect().width,
                          box: Math.round(w.getBoundingClientRect().height) };
             }""")
         check("the card tells the host the drawer opened",
               host["open"] is True and host["h"] == host["base"] + 148
+              and abs(host["base"] - (host["width"] / 2 + 52)) <= 2
               and abs(host["box"] - host["h"]) <= 1, str(host))
 
         if rows >= 1:

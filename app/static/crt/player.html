@@ -466,6 +466,20 @@ function noSignal(message, watchUrl) {
 }
 function hideNosig() { $('nosig').classList.remove('on'); }
 
+function release() {
+  ++tuneSeq;
+  clearTimeout(swapTimer); clearTimeout(revealTimer);
+  swapTimer = 0; revealTimer = 0;
+  if (player && typeof player.destroy === 'function') {
+    try { player.destroy(); } catch (err) {}
+  }
+  player = null;
+  const old = $('yt');
+  if (old) old.remove();
+  stopNoise();
+  state.playing = false;
+}
+
 /* ---- controls ---- */
 $('ch-btn').addEventListener('click', e => {
   e.stopPropagation();
@@ -552,6 +566,7 @@ addEventListener('message', e => {
   else if (d.action === 'state') {
     if (d.volume !== undefined) applyVolume(Number(d.volume) || 0, false);
   }
+  else if (d.action === 'release') release();
 });
 
 /* ---- boot ---- */

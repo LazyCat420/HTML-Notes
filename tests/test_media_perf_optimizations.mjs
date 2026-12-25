@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import vm from "node:vm";
 import { loadFactory } from "./_music_widget_harness.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -16,51 +15,20 @@ const indexJs = readFileSync(join(staticDir, "index.js"), "utf8");
 const indexHtml = readFileSync(join(staticDir, "index.html"), "utf8");
 const railJs = readFileSync(join(staticDir, "js", "rail-3d-icons.js"), "utf8");
 
-test("Walkman uses the shared vendor model-viewer.min.js + studio.hdr with no duplicates", () => {
-  assert.ok(existsSync(join(staticDir, "vendor", "model-viewer.min.js")));
-  assert.ok(existsSync(join(staticDir, "vendor", "studio.hdr")));
-  assert.ok(!existsSync(join(staticDir, "walkman", "model-viewer.min.js")), "duplicate walkman model-viewer must be removed");
-  assert.ok(!existsSync(join(staticDir, "walkman", "models", "studio.hdr")), "duplicate walkman studio.hdr must be removed");
-  assert.ok(!existsSync(join(staticDir, "crt", "model-viewer.min.js")), "duplicate crt model-viewer must be removed");
-  assert.ok(!existsSync(join(staticDir, "crt", "models", "studio.hdr")), "duplicate crt studio.hdr must be removed");
-
-  assert.ok(walkmanHtml.includes("/static/vendor/model-viewer.min.js"), "walkman must load shared vendor model-viewer.min.js");
-  assert.ok(walkmanHtml.includes('environment-image="/static/vendor/studio.hdr"'), "walkman must use shared vendor studio.hdr");
-  assert.ok(walkmanHtml.includes('shadow-intensity="0"'), "walkman must disable edge-on shadow pass");
-  assert.ok(!walkmanHtml.includes('shadow-intensity="1"'), "walkman must not keep shadow-intensity=1");
-  assert.ok(walkmanHtml.includes("data-src="), "walkman must defer model-viewer src via data-src");
-  assert.ok(walkmanHtml.includes("media3dQueue"), "walkman must coordinate boot through parent media3dQueue");
-});
-
-test("2D TV card boots without model-viewer, poster or 3D queue", () => {
-  assert.ok(!crtHtml.includes("<model-viewer") && !crtHtml.includes("/static/vendor/model-viewer"),
-    "2D TV card must not load model-viewer");
-  assert.ok(!crtHtml.includes("poster.webp"), "2D TV card must not depend on the 3D poster");
-  assert.ok(!crtHtml.includes("media3dQueue"), "2D TV card must not queue behind the 3D cards");
+test("2D music and TV cards boot without model-viewer, posters or the 3D queue", () => {
+  for (const [name, html] of [["music", walkmanHtml], ["TV", crtHtml]]) {
+    assert.ok(!html.includes("<model-viewer"), `${name} card must not use model-viewer`);
+    assert.ok(!html.includes("/static/vendor/model-viewer"), `${name} card must not load model-viewer`);
+    assert.ok(!html.includes("poster.webp"), `${name} card must not depend on a 3D poster`);
+    assert.ok(!html.includes("studio.hdr"), `${name} card must not load an HDR environment`);
+    assert.ok(!html.includes("media3dQueue"), `${name} card must not queue behind 3D cards`);
+  }
+  assert.ok(walkmanHtml.includes("id=\"controls\""), "2D music card keeps its control row");
+  assert.ok(walkmanHtml.includes("id=\"resize-grip\""), "2D music card keeps its corner resize grip");
   assert.ok(crtHtml.includes("emit({ action: 'ready' })"), "2D TV card keeps the ready handshake");
   assert.ok(crtHtml.includes("id=\"controls\""), "2D TV card keeps its own control row");
   assert.ok(crtHtml.includes("id=\"resize-grip\""), "2D TV card keeps its corner resize grip");
   assert.ok(crtHtml.includes("id=\"nosig-link\""), "2D TV card keeps the watch-on-YouTube fallback link");
-});
-
-test("Walkman ships a lightweight transparent WebP poster; the retired CRT poster is not referenced", () => {
-  const p = join(staticDir, "walkman/poster.webp");
-  assert.ok(existsSync(p), "missing poster walkman/poster.webp");
-  const sz = statSync(p).size;
-  assert.ok(sz > 4096 && sz < 100 * 1024, `poster walkman/poster.webp size ${sz}B out of expected range`);
-  assert.ok(walkmanHtml.includes('src="/static/walkman/poster.webp"'));
-  assert.ok(!crtHtml.includes('src="/static/crt/poster.webp"'));
-});
-
-test("Walkman eliminates 60fps syncScreen thrashing, 4x backing store, and per-pixel shadowBlur", () => {
-  assert.ok(!walkmanHtml.includes("BACKING = 4"), "4x LCD supersampling must be capped");
-  assert.ok(!walkmanHtml.includes("ctx.shadowBlur"), "per-pixel Canvas2D shadowBlur must be removed");
-  const tickStart = walkmanHtml.indexOf("function tick(now){");
-  assert.ok(tickStart !== -1, "tick() must exist");
-  const tickEnd = walkmanHtml.indexOf("document.addEventListener('visibilitychange'", tickStart);
-  const tickBody = walkmanHtml.slice(tickStart, tickEnd);
-  assert.ok(!tickBody.includes("syncScreen("), "tick() must never call syncScreen() on every animation frame");
-  assert.ok(tickBody.includes("needsTick()"), "tick() must be demand-driven and stop when DRIVEN and idle");
 });
 
 test("CRT uses pre-baked noise frames with rAF and visibility gating instead of 40ms setInterval", () => {
@@ -103,78 +71,15 @@ test("musicPlayerWidget skips walkmanLibrary() when walkmanLibDirty is false", a
   w.destroy();
 });
 
-test("window.HN.media3dQueue serializes two concurrent 3D card boots and pauses/resumes Rail3D", async () => {
-  const start = indexJs.indexOf("window.HN.media3dQueue = (function () {");
-  assert.ok(start !== -1, "window.HN.media3dQueue missing in index.js");
-  const end = indexJs.indexOf("})();", start) + 5;
-  const snippet = indexJs.slice(start, end);
-
-  const pauseLog = [];
-  const sandbox = {
-    window: {
-      HN: {
-        Rail3D: { setPaused: (paused, token) => pauseLog.push([paused, token]) },
-      },
-    },
-    setTimeout,
-    clearTimeout,
-    requestAnimationFrame: (cb) => setTimeout(cb, 0),
-  };
-  vm.runInNewContext(snippet, sandbox);
-  const q = sandbox.window.HN.media3dQueue;
-  assert.ok(q && typeof q.enqueue === "function");
-
-  let activeCount = 0;
-  let maxConcurrent = 0;
-  const order = [];
-  let releaseFirst;
-
-  const p1 = q.enqueue("walkman", (done) => {
-    activeCount++;
-    maxConcurrent = Math.max(maxConcurrent, activeCount);
-    order.push("start:walkman");
-    releaseFirst = () => { activeCount--; order.push("end:walkman"); done(); };
-  });
-  const p2 = q.enqueue("crt", (done) => {
-    activeCount++;
-    maxConcurrent = Math.max(maxConcurrent, activeCount);
-    order.push("start:crt");
-    setTimeout(() => { activeCount--; order.push("end:crt"); done(); }, 10);
-  });
-
-  // CRT must not start while Walkman is still booting
-  assert.deepEqual(order, ["start:walkman"]);
-  assert.deepEqual(pauseLog, [[true, "media3d"]]);
-
-  releaseFirst();
-  await Promise.all([p1, p2]);
-
-  assert.equal(maxConcurrent, 1, "at most one 3D card may boot at a time");
-  assert.deepEqual(order, ["start:walkman", "end:walkman", "start:crt", "end:crt"]);
-  assert.deepEqual(pauseLog.at(-1), [false, "media3d"], "Rail3D must resume once queue drains");
-});
-
 test("SpeechRecognition wake-word guards isSecureContext and backs off instead of tight onend restart loop", () => {
   assert.ok(indexJs.includes("SpeechRecognition && window.isSecureContext"), "must guard SpeechRecognition on isSecureContext");
   assert.ok(indexJs.includes("recognition.onerror"), "must stop on fatal SpeechRecognition errors");
   assert.ok(indexJs.includes("wakeWordRapidFails"), "must back off and cap rapid consecutive restarts");
 });
 
-test("Round 1 cross-review fixes: lamps z-index, eager boot guard, CRT import fallback, volume push skips library scan", async () => {
-  // R1-F3: Walkman lamps must sit above model-viewer (z-index:1)
-  assert.match(walkmanHtml, /\.lamp\{[^}]*z-index:\s*2/, "Walkman .lamp overlays must paint above model-viewer");
-  // The Walkman sets loading=eager inside its boot slot, guards disconnect/pagehide, and re-enqueues on slow import
-  for (const [name, html] of [["walkman", walkmanHtml]]) {
-    assert.ok(html.includes("mv.setAttribute('loading', 'eager')"), `${name} must force eager load while owning boot slot`);
-    assert.ok(html.includes("if (abandoned || !mv.isConnected) return;"), `${name} must ignore late import resolution after pagehide/disconnect`);
-    assert.ok(html.includes("slotExpired && q"), `${name} must re-enqueue on late import after slot expiry instead of stranding on poster`);
-  }
-  // The 2D TV card has no model import path; errors still show NO SIGNAL and stop snow.
+test("media fixes: CRT error stops snow, volume drag skips library scan, history/shuffle mark dirty", async () => {
   assert.ok(crtHtml.includes("stopNoise();\n  $('nosig')"), "TV error state must stop snow before showing NO SIGNAL");
-  // R1-F7: Walkman load() restarts standalone tick
-  assert.match(walkmanHtml, /function load\(i\)\{[\s\S]*?ensureTick\(\);/, "Walkman load() must call ensureTick()");
 
-  // R1-F2 & R1-F6: volume drag does NOT force library scan; recordPlayHistory & toggleShuffle DO mark dirty
   const { factory } = loadFactory();
   const w = factory({ genre: "", autoplay: false });
   w.$el = { dataset: {} };

@@ -1330,8 +1330,8 @@ body.rail-expanded .rail-settings-drawer {
    every canvas widget: a soft paper-white shell around a deep carbon
    face, matte rounded corners, bone readouts, ash secondary text.
    Flat and quiet — no HUD cuts, brackets, glow or light sweeps.
-   The music widget keeps its own boxless device (it draws its own
-   shell inside the iframe); the TV card gets the same paper frame.
+   Both the music and TV cards share this paper frame and a quiet
+   drag header above their iframe stage.
    ════════════════════════════════════════════════════════════════ */
 :root {
     --pn-paper: #e8e6df;
@@ -1349,7 +1349,7 @@ body.rail-expanded .rail-settings-drawer {
    `[class]` raises specificity above the Brute Ink and light-theme overrides
    without relying on a theme attribute that may be absent. Content media
    keeps its own colours; only the shell and chrome use the monochrome palette. */
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] {
     background: var(--pn-carbon) !important;
     background-image: none !important;
     border: 10px solid var(--pn-paper) !important;
@@ -1366,7 +1366,7 @@ body.rail-expanded .rail-settings-drawer {
     isolation: isolate;
 }
 
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class]:hover {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class]:hover {
     background: var(--pn-carbon) !important;
     border-color: var(--pn-bone) !important;
     box-shadow:
@@ -1376,15 +1376,15 @@ body.rail-expanded .rail-settings-drawer {
 }
 
 /* No HUD corners or light sweep on the paper shell. */
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class]::before,
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class]::after {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class]::before,
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class]::after {
     content: none !important;
     display: none !important;
 }
 
 /* Content palette inside the carbon face. */
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .text-white,
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] h3 {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .text-white,
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] h3 {
     color: var(--pn-bone) !important;
     text-shadow: none !important;
 }
@@ -1392,91 +1392,91 @@ body.rail-expanded .rail-settings-drawer {
 /* Light-theme overrides match every [class*="text-white"] descendant, so the
    opacity variants must be answered here too (with a slight tonal falloff
    instead of letting light-theme ink leak onto the carbon face). */
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] [class*="text-white/"] {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] [class*="text-white/"] {
     color: var(--pn-muted) !important;
 }
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .text-white\/90 {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .text-white\/90 {
     color: var(--pn-bone) !important;
 }
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .text-white\/80 {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .text-white\/80 {
     color: #d8d6cf !important;
 }
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .text-white\/70 {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .text-white\/70 {
     color: #cbc9c2 !important;
 }
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .text-white\/60 {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .text-white\/60 {
     color: var(--pn-muted) !important;
 }
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .text-white\/50 {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .text-white\/50 {
     color: var(--pn-ash) !important;
 }
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .text-white\/40 {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .text-white\/40 {
     color: #77756f !important;
 }
 
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .text-slate-900,
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .text-slate-100,
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .text-slate-200 {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .text-slate-900,
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .text-slate-100,
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .text-slate-200 {
     color: #d8d6cf !important;
 }
 
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .text-slate-300 {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .text-slate-300 {
     color: var(--pn-muted) !important;
 }
 
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .text-slate-400,
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .text-slate-500 {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .text-slate-400,
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .text-slate-500 {
     color: var(--pn-ash) !important;
 }
 
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .text-purple-200,
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .text-purple-300,
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .text-purple-400,
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .text-emerald-300,
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .text-green-300,
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .text-cyan-300,
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .text-blue-300,
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .text-amber-300,
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .text-orange-300,
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .text-rose-300,
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .text-red-500 {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .text-purple-200,
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .text-purple-300,
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .text-purple-400,
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .text-emerald-300,
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .text-green-300,
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .text-cyan-300,
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .text-blue-300,
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .text-amber-300,
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .text-orange-300,
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .text-rose-300,
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .text-red-500 {
     color: var(--pn-paper) !important;
 }
 
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .text-purple-300\/70 {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .text-purple-300\/70 {
     color: #a6a49d !important;
 }
 
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .font-mono,
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .text-4xl,
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .metric-value {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .font-mono,
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .text-4xl,
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .metric-value {
     color: var(--pn-bone) !important;
     text-shadow: none !important;
 }
 
 /* Inset panels, chips and list surfaces stay flat neutral blocks. */
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .bg-black\/30,
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .bg-black\/40,
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .bg-slate-900\/60,
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .bg-slate-950\/40,
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .bg-slate-950\/60,
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .bg-white\/5,
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .bg-white\/10 {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .bg-black\/30,
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .bg-black\/40,
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .bg-slate-900\/60,
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .bg-slate-950\/40,
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .bg-slate-950\/60,
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .bg-white\/5,
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .bg-white\/10 {
     background-color: rgba(255, 255, 255, 0.045) !important;
     background-image: none !important;
 }
 
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .border-white\/5,
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .border-white\/10,
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .border-white\/15,
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .border-slate-700,
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .border-purple-400\/30,
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .border-purple-400\/40 {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .border-white\/5,
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .border-white\/10,
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .border-white\/15,
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .border-slate-700,
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .border-purple-400\/30,
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .border-purple-400\/40 {
     border-color: var(--pn-line) !important;
 }
 
 /* Paper-LCD header: reversed light strip on top of the black face. */
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .widget-header {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .widget-header {
     background: var(--pn-bone) !important;
     background-image: none !important;
     border-bottom: 1px solid var(--pn-carbon) !important;
@@ -1486,12 +1486,12 @@ body.rail-expanded .rail-settings-drawer {
     min-height: 46px;
 }
 
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .widget-header::after {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .widget-header::after {
     content: none !important;
     display: none !important;
 }
 
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .widget-header h3 {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .widget-header h3 {
     color: var(--pn-carbon) !important;
     font-family: "Inter", ui-sans-serif, system-ui, sans-serif !important;
     text-transform: uppercase !important;
@@ -1501,38 +1501,38 @@ body.rail-expanded .rail-settings-drawer {
     text-shadow: none !important;
 }
 
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .widget-header .material-symbols-outlined {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .widget-header .material-symbols-outlined {
     color: var(--pn-carbon) !important;
     filter: none !important;
 }
 
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .widget-header .text-slate-400 {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .widget-header .text-slate-400 {
     color: #55544f !important;
 }
 
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .widget-header .close-widget-btn {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .widget-header .close-widget-btn {
     color: var(--pn-carbon) !important;
 }
 
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .widget-header .close-widget-btn:hover,
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .glass-card-header .close-widget-btn:hover {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .widget-header .close-widget-btn:hover,
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .glass-card-header .close-widget-btn:hover {
     color: #66645e !important;
 }
 
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .widget-header .live-chrome {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .widget-header .live-chrome {
     color: #55544f !important;
 }
 
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .widget-header .live-chrome button {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .widget-header .live-chrome button {
     color: var(--pn-carbon) !important;
 }
 
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .widget-header .live-chrome button[aria-pressed="false"] {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .widget-header .live-chrome button[aria-pressed="false"] {
     color: var(--pn-ash) !important;
     background: transparent !important;
 }
 
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .widget-header .live-chrome button[aria-pressed="true"] {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .widget-header .live-chrome button[aria-pressed="true"] {
     color: var(--pn-carbon) !important;
     background: var(--pn-bone) !important;
     border: 1px solid var(--pn-carbon) !important;
@@ -1540,47 +1540,47 @@ body.rail-expanded .rail-settings-drawer {
     padding: 1px 4px !important;
 }
 
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .glass-card-header {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .glass-card-header {
     background: var(--pn-paper) !important;
     border-bottom: 1px solid var(--pn-carbon) !important;
     color: var(--pn-carbon) !important;
 }
 
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .glass-card-header .glass-card-title {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .glass-card-header .glass-card-title {
     color: var(--pn-carbon) !important;
     text-shadow: none !important;
 }
 
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .glass-card-header .material-symbols-outlined,
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .glass-card-header .close-widget-btn {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .glass-card-header .material-symbols-outlined,
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .glass-card-header .close-widget-btn {
     color: var(--pn-carbon) !important;
     text-shadow: none !important;
 }
 
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .notes-preview {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .notes-preview {
     color: var(--pn-bone) !important;
 }
 
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .notes-preview a {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .notes-preview a {
     color: var(--pn-bone) !important;
     text-decoration-color: var(--pn-ash) !important;
 }
 
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .close-widget-btn:hover {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .close-widget-btn:hover {
     color: var(--pn-bone) !important;
     text-shadow: none !important;
 }
 
 /* News / data card details. */
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .data-card-figure {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .data-card-figure {
     background: #1a1a18 !important;
     border: 1px solid var(--pn-line) !important;
     border-radius: 14px !important;
     box-shadow: none !important;
 }
 
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .item-badge,
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .quality-flag-badge {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .item-badge,
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .quality-flag-badge {
     background: transparent !important;
     color: var(--pn-paper) !important;
     border: 1px solid var(--pn-ash) !important;
@@ -1588,7 +1588,7 @@ body.rail-expanded .rail-settings-drawer {
     box-shadow: none !important;
 }
 
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .item-thumb {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .item-thumb {
     background: #232321 !important;
     background-image: none !important;
     border-radius: 10px !important;
@@ -1596,28 +1596,28 @@ body.rail-expanded .rail-settings-drawer {
     --tw-ring-color: #4a4a46 !important;
 }
 
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .item-source,
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .answer-prose a {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .item-source,
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .answer-prose a {
     color: var(--pn-bone) !important;
     text-decoration-color: var(--pn-ash);
 }
 
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .item-source:hover,
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] .answer-prose a:hover {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .item-source:hover,
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] .answer-prose a:hover {
     color: #ffffff !important;
 }
 
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] blockquote {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] blockquote {
     border-left-color: var(--pn-paper) !important;
     color: var(--pn-muted) !important;
 }
 
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] table {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] table {
     color: var(--pn-bone) !important;
 }
 
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] th,
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] td {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] th,
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] td {
     border-color: var(--pn-line) !important;
 }
 
@@ -1657,7 +1657,7 @@ body.rail-expanded .rail-settings-drawer {
     line-height: 1;
 }
 
-:root body :is(.widget-container:not(.music-widget-root), .canvas-widget, .dashboard-grid .glass-card)[class] iframe {
+:root body :is(.widget-container, .canvas-widget, .dashboard-grid .glass-card)[class] iframe {
     border: 1px solid #2a2a28 !important;
     border-radius: 14px !important;
     background: #0b0b0b !important;
@@ -1665,6 +1665,43 @@ body.rail-expanded .rail-settings-drawer {
 }
 
 :root body .widget-container.youtube-player[class] iframe {
+    background: var(--pn-carbon) !important;
+    border: 0 !important;
+    border-radius: 0 0 14px 14px !important;
+    box-shadow: none !important;
+}
+
+/* Music card: same 18px carbon drag bar as the TV; the card iframe fills the
+   face edge to edge. */
+:root body .widget-container.music-widget-root[class] > .widget-header {
+    flex: 0 0 18px !important;
+    height: 18px !important;
+    min-height: 0 !important;
+    padding: 0 8px !important;
+    display: flex !important;
+    align-items: center;
+    justify-content: space-between;
+    box-sizing: border-box;
+    background: var(--pn-carbon) !important;
+    color: var(--pn-bone) !important;
+    border-bottom: 1px solid #2a2a28 !important;
+    cursor: grab;
+    touch-action: none;
+}
+
+:root body .widget-container.music-widget-root[class] > .widget-header .music-drag-label {
+    color: var(--pn-bone) !important;
+    font: 700 9px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+    letter-spacing: 0.18em;
+}
+
+:root body .widget-container.music-widget-root[class] > .widget-header .music-drag-icon {
+    color: var(--pn-ash) !important;
+    font-size: 14px !important;
+    line-height: 1;
+}
+
+:root body .widget-container.music-widget-root[class] iframe {
     background: var(--pn-carbon) !important;
     border: 0 !important;
     border-radius: 0 0 14px 14px !important;

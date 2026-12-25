@@ -6,29 +6,44 @@ from app.main import app
 client = TestClient(app)
 
 
-def test_shared_vendor_and_poster_static_assets_serve_with_cache_control():
+def test_retired_3d_assets_are_gone():
     for path in (
         "/static/vendor/model-viewer.min.js",
         "/static/vendor/studio.hdr",
         "/static/walkman/poster.webp",
         "/static/crt/poster.webp",
+        "/static/walkman/models/player-body-v3-lite.glb",
+    ):
+        res = client.get(path)
+        assert res.status_code == 404, f"retired asset {path} should be gone, got {res.status_code}"
+
+
+def test_active_static_assets_serve_with_cache_control():
+    for path in (
+        "/static/icons/icon-192.png",
+        "/static/walkman/player.html?v=5",
+        "/static/crt/player.html?v=3",
+        "/static/js/widgets.js",
     ):
         res = client.get(path)
         assert res.status_code == 200, f"expected 200 for {path}, got {res.status_code}"
         cc = res.headers.get("cache-control", "")
-        assert "public" in cc and "max-age=86400" in cc, f"unexpected Cache-Control for {path}: {cc!r}"
+        assert "public" in cc, f"unexpected Cache-Control for {path}: {cc!r}"
+    # ?v= fingerprinted cards and icons get the long cache TTL.
+    res = client.get("/static/walkman/player.html?v=5")
+    assert "max-age=86400" in res.headers.get("cache-control", "")
 
 
 def test_static_js_is_gzip_compressed_when_accepted():
-    res = client.get("/static/vendor/model-viewer.min.js", headers={"Accept-Encoding": "gzip"})
+    res = client.get("/static/js/widgets.js", headers={"Accept-Encoding": "gzip"})
     assert res.status_code == 200
     assert res.headers.get("content-encoding") == "gzip"
     assert "accept-encoding" in res.headers.get("vary", "").lower()
-    assert len(res.content) > 500_000
+    assert len(res.content) > 1000
 
 
-def test_webp_posters_skip_gzip_overhead():
-    res = client.get("/static/walkman/poster.webp", headers={"Accept-Encoding": "gzip"})
+def test_binary_images_skip_gzip_overhead():
+    res = client.get("/static/icons/icon-192.png", headers={"Accept-Encoding": "gzip"})
     assert res.status_code == 200
     assert res.headers.get("content-encoding") is None
 
