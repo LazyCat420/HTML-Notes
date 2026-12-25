@@ -1386,7 +1386,7 @@ def render_stock_card(widget_id: str, config: dict) -> str:
     }
 
     return f"""
-    <div id="{widget_id}" class="widget-container col-span-2 relative overflow-hidden rounded-[2rem] shadow-2xl bg-slate-900/60 backdrop-blur-xl border border-white/10 text-white p-5 flex flex-col h-[620px] group"
+    <div id="{widget_id}" class="widget-container stock-card col-span-2 relative overflow-hidden rounded-[2rem] shadow-2xl bg-slate-900/60 backdrop-blur-xl border border-white/10 text-white p-5 flex flex-col h-[620px] group"
          x-data="stockCardWidget({json_escape(snapshot)})">
         <div class="absolute top-4 right-12 z-20 opacity-60 group-hover:opacity-100 transition-opacity">{live_chrome(live_ttl("stock_card", config))}</div>
         <button title="Close Widget" class="close-widget-btn absolute top-4 right-4 text-white/40 hover:text-white/80 opacity-0 group-hover:opacity-100 transition-opacity z-20">

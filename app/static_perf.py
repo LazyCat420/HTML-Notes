@@ -11,9 +11,7 @@ _LONG_CACHE_PREFIXES = (
     "/static/vendor/",
     "/static/lib/",
     "/static/walkman/models/",
-    "/static/crt/models/",
     "/static/walkman/poster.webp",
-    "/static/crt/poster.webp",
     "/icons/",
 )
 
@@ -49,9 +47,9 @@ class SafeGZipMiddleware:
 class CachedStaticFiles(StaticFiles):
     """StaticFiles mount with sensible Cache-Control headers.
 
-    Immutable 3D models, shared vendor bundles, posters, and ?v= fingerprinted
-    assets cache for 24h (+7d stale-while-revalidate) so the Walkman iframe and
-    the TV card reuse cached copies instead of re-fetching megabytes.
+    Immutable Walkman assets (models, poster), shared vendor bundles, and ?v=
+    fingerprinted assets cache for 24h (+7d stale-while-revalidate) so the
+    Walkman iframe reuses cached copies instead of re-fetching megabytes.
     """
 
     async def get_response(self, path: str, scope):

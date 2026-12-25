@@ -1,7 +1,7 @@
 // ═══════════════════════════════════════════════════════════
 // HTML Notes PWA — Service Worker
-// Cache-first for heavy immutable static assets (3D models, vendor libs,
-// posters); network-first for app shell; bypasses API/SSE endpoints.
+// Cache-first for heavy immutable static assets (Walkman models and poster,
+// vendor libs); network-first for app shell; bypasses API/SSE endpoints.
 // ═══════════════════════════════════════════════════════════
 
 // DEV GUARD: Self-destruct on localhost to prevent stale cache issues
@@ -26,9 +26,7 @@ if (
         '/static/vendor/',
         '/static/lib/',
         '/static/walkman/models/',
-        '/static/crt/models/',
         '/static/walkman/poster.webp',
-        '/static/crt/poster.webp',
     ];
 
     // ── Install: Pre-cache the app shell ──
@@ -53,7 +51,7 @@ if (
         self.clients.claim();
     });
 
-    // ── Fetch: cache-first for heavy 3D/vendor assets; network-first for shell ──
+    // ── Fetch: cache-first for heavy Walkman/vendor assets; network-first for shell ──
     self.addEventListener('fetch', (event) => {
         if (event.request.method !== 'GET') return;
         const url = new URL(event.request.url);

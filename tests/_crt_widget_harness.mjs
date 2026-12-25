@@ -1,6 +1,6 @@
 // Shared fake browser for running the REAL youtubePlayerWidget from widgets.js
 // in node. The CRT card is a separate document: it posts ready / embed-error /
-// channel-up / volume / power / resize, and the widget posts tune / error back.
+// channel-up / volume / resize, and the widget posts tune / error back.
 // This harness gives the widget a card window that records what it posts and a
 // window event bus it can be driven through.
 
