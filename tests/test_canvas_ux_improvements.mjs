@@ -163,12 +163,14 @@ test("self-heal matches server mini_music_player widgets and ignores id substrin
 
 test("runChatTurn cleans data-provisional in finally, distinguishes dropped streams, and attaches Retry (TCK-1027/I3)", () => {
   const s = indexJs.indexOf("async function runChatTurn(text, controller");
-  const e = indexJs.indexOf("function scrollToBottom()", s);
+  const e = indexJs.indexOf("function hideLogWhenIdle()", s);
+  assert.ok(s > 0 && e > s, "runChatTurn slice markers must exist");
   const src = indexJs.slice(s, e);
   assert.match(src, /let sawDoneEvent = false;/);
   assert.match(src, /Connection lost before response finished\./);
   assert.match(src, /finally\s*\{[\s\S]*?removeAttribute\(['"]data-provisional['"]\)/);
-  assert.match(src, /turn-retry-btn/);
+  assert.match(src, /renderError\("Connection lost before response finished\.", \{ retryText: text, retryOpts: turnOpts \}\)/);
+  assert.match(indexJs, /retryBtn\.className = ['"]turn-retry-btn['"]/);
 });
 
 test("CanvasToolbar filters by query and type pill, manages Closed tray, and vendored static libs exist", () => {
