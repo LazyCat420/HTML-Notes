@@ -91,7 +91,7 @@ test("legacy linked data-card title spans restore as source anchors; unlinked ro
   const mixed = normalize(LEGACY_LINKED_ROW + LEGACY_UNLINKED_ROW);
   assert.equal((mixed.match(/data-ask="/g) || []).length, 1, "only the unlinked row should retain data-ask");
 
-  const dollarTitle = normalize(LEGACY_LINKED_ROW.replace("Fed holds rates", () => "Price $&amp; fees"));
+  const dollarTitle = normalize(LEGACY_LINKED_ROW.replaceAll("Fed holds rates", () => "Price $&amp; fees"));
   assert.match(dollarTitle, /<a href="https:\/\/r\.com\/a"[^>]*>Price \$&amp; fees<\/a>/, "title text must be inserted literally");
 });
 
@@ -151,8 +151,8 @@ test("history and server-restored canvases normalize legacy titles through sanit
   const sanitizeAt = indexJs.indexOf("function sanitizeCanvasHtml(");
   assert.ok(sanitizeAt > 0, "sanitizeCanvasHtml missing");
   const sanitizeSrc = indexJs.slice(sanitizeAt, indexJs.indexOf("window.__hnSanitizeCanvasHtml", sanitizeAt));
-  assert.match(sanitizeSrc, /const clean = normalizeLegacyCardTitles\(dirty \|\| ""\);/);
-  assert.match(sanitizeSrc, /DOMPurify\.sanitize\(clean, CANVAS_DOMPURIFY_CONFIG\)/);
+  assert.match(sanitizeSrc, /normalizeLegacyCardTitles\(dirty \|\| ""\)/);
+  assert.match(sanitizeSrc, /DOMPurify\.sanitize\(normalizeLegacyCardTitles\(dirty \|\| ""\), CANVAS_DOMPURIFY_CONFIG\)/);
 
   const reconcileAt = indexJs.indexOf("function reconcileCanvas(");
   assert.ok(reconcileAt > 0, "reconcileCanvas missing");

@@ -8,6 +8,7 @@ the existing build_answer_config path when possible, and rejected with
 actionable feedback for the model when synthesis cannot produce one.
 """
 import pytest
+import app.main  # noqa: F401 — prime app.main before direct app.utils/imports (circular-import order)
 
 from app.harness.hydration import (
     _is_recipe_request,

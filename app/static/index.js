@@ -140,17 +140,8 @@ function teardownWidget(el) {
         console.warn('[Widget] Teardown error:', e);
     }
 }
-window.teardownWidget = teardownWidget;
-
 // Promote legacy linked data-card title spans to anchors using the row's .item-source href.
-function normalizeLegacyCardTitles(html) {
-    const s = String(html || ""); if (!s.includes("data-card-item") || !s.includes("item-source")) return s;
-    return s.replace(/<li\b[^>]*\sclass="[^"]*\bdata-card-item\b[^"]*"[^>]*>[\s\S]*?<\/li>/gi, (item) => {
-        const src = item.match(/<a\b(?=[^>]*\sclass="[^"]*\bitem-source\b)(?=[^>]*\shref="([^"]+)")[^>]*>/i);
-        const title = src && item.match(/<span\b(?=[^>]*\bdata-ask\s*=)(?=[^>]*\bdata-ask-focus\b)(?=[^>]*\bfont-semibold\b)[^>]*>[\s\S]*?<\/span>/i);
-        return title ? item.replace(title[0], () => `<a href="${src[1]}" target="_blank" rel="noopener" class="text-sm font-semibold text-white leading-snug hover:text-purple-200 hover:underline">${title[0].replace(/^<span\b[^>]*>/, "").replace(/<\/span>$/, "")}</a>`) : item;
-    });
-}
+window.teardownWidget = teardownWidget; function normalizeLegacyCardTitles(html) { const s = String(html || ""); if (!s.includes("data-card-item") || !s.includes("item-source")) return s; return s.replace(/<li\b[^>]*\sclass="[^"]*\bdata-card-item\b[^"]*"[^>]*>[\s\S]*?<\/li>/gi, (item) => { const src = item.match(/<a\b(?=[^>]*\sclass="[^"]*\bitem-source\b)(?=[^>]*\shref="([^"]+)")[^>]*>/i); const title = src && item.match(/<span\b(?=[^>]*\bdata-ask\s*=)(?=[^>]*\bdata-ask-focus\b)(?=[^>]*\bfont-semibold\b)[^>]*>[\s\S]*?<\/span>/i); return title ? item.replace(title[0], () => `<a href="${src[1]}" target="_blank" rel="noopener" class="text-sm font-semibold text-white leading-snug hover:text-purple-200 hover:underline">${title[0].replace(/^<span\b[^>]*>/, "").replace(/<\/span>$/, "")}</a>`) : item; }); }
 
 window.WidgetManager = {
     MAX_DISMISSED: 100,
@@ -524,8 +515,7 @@ document.addEventListener("DOMContentLoaded", () => {
     // Scope Alpine attribute allowance strictly to canvas sanitization so
     // chat-bubble HTML cannot smuggle x-data/x-init/@click payloads.
     function sanitizeCanvasHtml(dirty) {
-        const clean = normalizeLegacyCardTitles(dirty || "");
-        if (!window.DOMPurify) return clean;
+        if (!window.DOMPurify) return normalizeLegacyCardTitles(dirty || "");
         const hook = (node, data) => {
             const name = data.attrName || "";
             if (name.startsWith('x-') || name.startsWith('@') || name.startsWith(':')) {
@@ -534,7 +524,7 @@ document.addEventListener("DOMContentLoaded", () => {
         };
         DOMPurify.addHook('uponSanitizeAttribute', hook);
         try {
-            return DOMPurify.sanitize(clean, CANVAS_DOMPURIFY_CONFIG);
+            return DOMPurify.sanitize(normalizeLegacyCardTitles(dirty || ""), CANVAS_DOMPURIFY_CONFIG);
         } finally {
             DOMPurify.removeHooks('uponSanitizeAttribute');
         }
