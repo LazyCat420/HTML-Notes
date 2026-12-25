@@ -420,21 +420,36 @@ window.WidgetManager = {
                 if (res.ok) {
                     const data = await res.json();
                     if (Array.isArray(data.closed)) {
-                        const htmlMap = new Map(this.closedStack.map(x => [x.id, x.html]));
-                        this.closedStack = data.closed.slice(0, this.MAX_CLOSED_STACK).map(item => ({
+                        // Preserve local entries from a newer dismissal whose
+                        // response raced this older restore response.
+                        const local = this.closedStack;
+                        const htmlMap = new Map(local.map(x => [x.id, x.html]));
+                        const serverIds = new Set(data.closed.map(item => item.id));
+                        const merged = data.closed.map(item => ({
                             ...item,
-                            html: htmlMap.get(item.id) || '',
+                            html: htmlMap.get(item.id) || item.html || '',
                         }));
+                        for (const item of local) {
+                            if (!serverIds.has(item.id)) merged.push(item);
+                        }
+                        this.closedStack = merged.slice(0, this.MAX_CLOSED_STACK);
                     }
                     if (data.content && window.HN?.paintCanvas) {
-                        let stale = false;
+                        let staleInfo = null;
                         const painted = window.HN.paintCanvas(data.content, data.version, {
                             force: !document.getElementById(targetId),
-                            onStale: () => { stale = true; },
+                            onStale: (info) => { staleInfo = info || {}; },
                         });
-                        // A stale snapshot was deliberately skipped because a newer
-                        // canvas won; local fallback must not resurrect old HTML.
-                        restoredViaServer = stale || painted !== false;
+                        if (staleInfo && staleInfo.versionOnly) {
+                            // A dismissal advanced the version without painting;
+                            // reconcile this restore under the dismissed filter.
+                            restoredViaServer = window.HN?.reconcileCanvasHtml
+                                ? window.HN.reconcileCanvasHtml(data.content) !== false
+                                : false;
+                        } else {
+                            // A newer painted canvas won; local fallback must not resurrect old HTML.
+                            restoredViaServer = Boolean(staleInfo) || painted !== false;
+                        }
                     }
                 }
             } catch {}
@@ -2022,6 +2037,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 widgetSourceSnapshots.clear();
                 lastRenderedComponentHtml = "";
                 canvasVersion = 0;
+                canvasVersionPainted = 0;
                 state.sessionId = generateUUID();
                 localStorage.setItem("html_notes_session_id", state.sessionId);
                 if (window.WidgetManager && window.WidgetManager.setClosedWidgets) {
@@ -2781,14 +2797,22 @@ document.addEventListener("DOMContentLoaded", () => {
         // delete the newer widget. Never go backwards.
         if (typeof version === "number") {
             if (version < canvasVersion) {
-                if (opts && typeof opts.onStale === "function") opts.onStale();
+                if (opts && typeof opts.onStale === "function") {
+                    opts.onStale({
+                        versionOnly: canvasVersion > canvasVersionPainted,
+                        canvasVersion,
+                        paintedVersion: canvasVersionPainted,
+                    });
+                }
                 return false;
             }
             canvasVersion = version;
         }
 
         lastRenderedComponentHtml = componentHtml;
-        return reconcileCanvas(elements.liveCanvas, componentHtml, opts);
+        const painted = reconcileCanvas(elements.liveCanvas, componentHtml, opts);
+        if (painted && typeof version === "number") canvasVersionPainted = version;
+        return painted;
     }
 
     // ─── HISTORY & PERSISTENCE LOGIC ────────────────────────────────
@@ -2800,7 +2824,10 @@ document.addEventListener("DOMContentLoaded", () => {
             // Adopt the server's canvas version: our snapshot now reflects every
             // commit up to it, so the server won't judge our next current_canvas
             // stale (see _run_turn's stale-snapshot guard).
-            if (data.canvas_version) canvasVersion = data.canvas_version;
+            if (data.canvas_version) {
+                canvasVersion = data.canvas_version;
+                canvasVersionPainted = data.canvas_version;
+            }
             if (Array.isArray(data.closed_widgets) && window.WidgetManager && window.WidgetManager.setClosedWidgets) {
                 window.WidgetManager.setClosedWidgets(data.closed_widgets);
             }
@@ -3056,6 +3083,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const chatQueue = [];
     const activeTurns = new Set();
     let canvasVersion = 0;
+    let canvasVersionPainted = 0;
 
     function updateQueueIndicator() {
         if (!elements.queueBadge) return;

@@ -412,12 +412,13 @@ test("renderContent force repaints identical HTML while honoring the version gua
   const src = indexJs.slice(from, to);
   const reconciled = [];
   const fn = new Function(
-    "reconcileCanvas", "elements", "canvasVersion", "lastRenderedComponentHtml",
-    `${src}; return renderContent;`,
+    "reconcileCanvas", "elements", "canvasVersion", "canvasVersionPainted",
+    "lastRenderedComponentHtml", `${src}; return renderContent;`,
   );
   const renderContent = fn(
     (container, html, opts) => { reconciled.push([container, html, opts]); return true; },
     { liveCanvas: "live-canvas" },
+    5,
     5,
     null,
   );
@@ -432,9 +433,10 @@ test("renderContent force repaints identical HTML while honoring the version gua
   assert.equal(reconciled[1][1], html);
   assert.deepEqual(reconciled[1][2], { force: true });
   const stale = [];
-  assert.equal(renderContent("", html, 4, { force: true, onStale: () => stale.push("stale") }), false,
+  assert.equal(renderContent("", html, 4, { force: true, onStale: info => stale.push(info) }), false,
     "force must not bypass the monotonic version guard");
-  assert.deepEqual(stale, ["stale"], "a rejected older version must notify restore");
+  assert.equal(stale.length, 1, "a rejected older version must notify restore");
+  assert.equal(stale[0].versionOnly, false, "a painted canvas is not version-only");
   assert.equal(reconciled.length, 2);
 });
 
@@ -512,19 +514,35 @@ test("immediate Undo forces a missing restored widget and falls back when paint 
   assert.equal(reconciled.length, 1, "a false paint result must run the local entry.html fallback");
   assert.match(reconciled[0], /id="undo-w1"/);
 
-  // A newer canvas can arrive before a second restore response. The version
-  // guard reports the stale snapshot and restore must not run the old fallback.
+  // A dismissal can advance the version without painting; a stale restore must
+  // still reconcile A while preserving B's newer dismissal and closed stack.
   reconciled.length = 0;
   paintCalls.length = 0;
   nodePresent = false;
+  const newerClosed = { id: "newer-b", title: "B", widget_type: "note", html: "<div id=newer-b></div>" };
+  wm.closedStack.push({ id: "undo-w1", title: "Same Card", widget_type: "note", html: sameHtml });
+  wm.closedStack.unshift(newerClosed);
   windowMock.HN.paintCanvas = (html, ver, opts) => {
     paintCalls.push([html, ver, opts]);
-    opts.onStale();
+    opts.onStale({ versionOnly: true });
     return false;
   };
-  wm.closedStack.push({ id: "undo-w1", title: "Same Card", widget_type: "note", html: sameHtml });
   const ok2 = await wm.restore("undo-w1");
   assert.equal(ok2, true);
   assert.equal(typeof paintCalls[0][2].onStale, "function", "restore must supply stale notification");
-  assert.equal(reconciled.length, 0, "a stale server snapshot must not trigger local fallback");
+  assert.equal(reconciled.length, 1, "a dismissal-only version advance must reconcile the restored widget");
+  assert.match(reconciled[0], /id="undo-w1"/);
+  assert.ok(wm.closedStack.some(x => x.id === "newer-b"), "a newer dismissal must stay in the closed stack");
+
+  // A stale snapshot rejected because a newer canvas was painted must skip.
+  reconciled.length = 0;
+  paintCalls.length = 0;
+  wm.closedStack.unshift({ id: "undo-w1", title: "Same Card", widget_type: "note", html: sameHtml });
+  windowMock.HN.paintCanvas = (html, ver, opts) => {
+    paintCalls.push([html, ver, opts]);
+    opts.onStale({ versionOnly: false });
+    return false;
+  };
+  assert.equal(await wm.restore("undo-w1"), true);
+  assert.equal(reconciled.length, 0, "a painted newer canvas must not trigger local fallback");
 });
