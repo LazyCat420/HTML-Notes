@@ -30,7 +30,7 @@ function extract(startMarker, endMarker) {
 }
 
 const src = extract("async pruneAhead(", "        // A stream the CDN will not serve");
-const make = new Function("fetch", "setTimeout", "clearTimeout", "AbortController", `return { ${src} };`);
+const make = new Function("fetch", "setTimeout", "clearTimeout", "AbortController", "probeControllers", `return { ${src} };`);
 
 function widget({ dead = [], failFetch = false, badJson = false } = {}) {
   const asked = [];
@@ -48,7 +48,7 @@ function widget({ dead = [], failFetch = false, badJson = false } = {}) {
     pruneInFlight: false,
     queue: ["a", "b", "c", "d", "e"].map(id => ({ id, isYoutube: true })),
   };
-  Object.assign(self, make(fakeFetch, (fn, ms) => 0, () => { }, class { abort() { } signal = null; }));
+  Object.assign(self, make(fakeFetch, (fn, ms) => 0, () => { }, class { abort() { } signal = null; }, new Set()));
   return { self, asked };
 }
 
@@ -128,7 +128,7 @@ test("local-library tracks are left alone — the probe is YouTube-only", async 
 
 const settleSrc = extract("async settleOnPlayable(", "        // Drop tracks the CDN");
 const probeSrc = extract("async probePlayable(", "        // A stream the CDN will not serve");
-const makeSettle = new Function("fetch", "setTimeout", "clearTimeout", "AbortController",
+const makeSettle = new Function("fetch", "setTimeout", "clearTimeout", "AbortController", "probeControllers",
   `return { ${settleSrc} ${probeSrc} };`);
 
 function settler({ dead = [] } = {}) {
@@ -144,7 +144,7 @@ function settler({ dead = [] } = {}) {
     streamStatus: "",
     queue: ["a", "b", "c", "d", "e"].map(id => ({ id, isYoutube: true })),
   };
-  Object.assign(self, makeSettle(fakeFetch, () => 0, () => { }, class { abort() { } signal = null; }));
+  Object.assign(self, makeSettle(fakeFetch, () => 0, () => { }, class { abort() { } signal = null; }, new Set()));
   return { self, asked };
 }
 

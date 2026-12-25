@@ -13,7 +13,9 @@ Run: .venv/bin/python scripts/music_widget_check.py
 """
 import sys
 import urllib.parse
-from playwright.sync_api import sync_playwright
+from music_widget_geometry import (base_height, border_ok, height_matches, iframe_matches,
+                                   measure_widget_js, widget_frame)
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, sync_playwright
 
 HOST = "http://10.0.0.16:8035"
 MUSIC = ":8002"
@@ -79,18 +81,18 @@ with sync_playwright() as p:
 
     # 2b. Geometry on the SSE-rendered widget (not an injected one): the canvas
     # re-render path (renderDynamicComponents -> initCanvasWidgets) must keep the
-    # walkman's Alpine height binding. A stripped inline height leaves the deck
-    # in a 4:1 auto-height box, so the card would no longer be 2:1.
-    geo = pg.evaluate(
-        """() => {
-            const w = document.querySelector('[x-data*="musicPlayerWidget"]');
-            const r = w.getBoundingClientRect();
-            const cs = getComputedStyle(w);
-            return { w: r.width, h: r.height, inlineH: w.style.height,
-                     maxH: cs.maxHeight, handle: !!w.querySelector(':scope > .widget-resize-handle') };
-        }""")
-    check("SSE-rendered widget keeps its derived 2:1 height",
-          geo["w"] > 40 and abs(geo["h"] - geo["w"] / 2) <= 2,
+    # 2D card's derived height: 2:1 screen + 18 px drag header + 34 px controls
+    # = width/2 + 52. A stripped inline height leaves the card in an auto-height
+    # box instead.
+    geo = pg.evaluate(measure_widget_js(extra="""Object.assign(base, {
+      inlineH: el.style.height,
+    });"""))
+    check("SSE-rendered widget keeps its derived height (content width/2 + 52px + 10px border)",
+          geo["w"] > 40
+          and height_matches(geo)
+          and border_ok(geo)
+          and abs(geo["headerH"] - 18) <= 1
+          and iframe_matches(geo),
           str(geo))
     check("no corner grip on the music widget", not geo["handle"], str(geo))
 
@@ -99,37 +101,66 @@ with sync_playwright() as p:
         """() => Alpine.$data(document.querySelector('[x-data*="musicPlayerWidget"]')).queue.length""")
     check("queue holds multiple tracks", qlen > 1, f"queue={qlen}")
 
-    # The queue lives on the deck's card now: the drawer and its rows are inside
-    # the iframe (#queue / #qrows), opened by the k4 "Queue" key hotspot.
-    card = None
-    for _ in range(30):
-        card = next((f for f in pg.frames if "player.html" in (f.url or "")), None)
-        if card:
-            break
-        pg.wait_for_timeout(200)
-    check("walkman card iframe is present", card is not None, "no player.html frame")
-    if card:
-        card.evaluate("() => document.querySelectorAll('.hs-key')[4].click()")
+    # The queue lives on the 2D card's #queue drawer inside the iframe, opened
+    # by the #controls .hs-key[data-action="queue"] key.
+    card = widget_frame(pg, '[x-data*="musicPlayerWidget"] iframe')
+    check("walkman card iframe is present", card is not None, "no music widget frame")
+    if card is not None:
+        try:
+            card.wait_for_selector('#controls .hs-key', timeout=15000)
+        except PlaywrightTimeoutError:
+            pass
+        controls_ready = card.evaluate(
+            "() => !!document.querySelector('#controls .hs-key') && "
+            "!!document.getElementById('scr')")
+        check("walkman card controls are ready", controls_ready, "card controls never appeared")
+    if card is not None and controls_ready:
+        dom = card.evaluate(
+            """() => {
+                const card = document.getElementById('card');
+                const vol = document.querySelector('#controls input#volTrack');
+                return {
+                    order: [...card.children].map(n => n.id).join(','),
+                    scr: !!document.querySelector('#screen .lcd canvas#scr'),
+                    aux: [...document.querySelectorAll('#screen .hs-aux')]
+                        .map(b => b.dataset.action),
+                    keys: [...document.querySelectorAll('#controls .hs-key')]
+                        .map(b => b.dataset.action),
+                    vol: vol ? {type: vol.type, min: vol.min, max: vol.max} : null,
+                    grip: !!document.querySelector('#controls #resize-grip'),
+                    retired: !!document.querySelector(
+                        'model-viewer, #mv, .hs-screen, #cornerGrip'),
+                };
+            }""")
+        check("card renders the 2D Paper Negative DOM",
+              dom["order"] == "screen,queue,controls" and dom["scr"]
+              and dom["aux"] == ["thumb_up", "thumb_down", "history", "open", "close", "mute"]
+              and dom["keys"] == ["prev", "play", "stop", "next", "queue"]
+              and dom["vol"] == {"type": "range", "min": "0", "max": "100"}
+              and dom["grip"] and not dom["retired"],
+              str(dom))
+
+        card.evaluate(
+            """() => document.querySelector('#controls .hs-key[data-action="queue"]').click()""")
         try:
             card.wait_for_function(
                 "() => document.getElementById('queue').classList.contains('on')", timeout=5000)
             opened = True
         except Exception:
             opened = False
-        check("queue key opens the drawer on the deck", opened,
+        check("queue key opens the drawer on the card", opened,
               card.evaluate("() => document.getElementById('queue').className"))
         rows = card.locator("#qrows .row").count()
         check("queue panel shows upcoming rows", rows >= 1, f"rows={rows}")
         pg.wait_for_timeout(400)
-        host = pg.evaluate(
-            """() => {
-                const w = document.querySelector('[x-data*="musicPlayerWidget"]');
-                const d = Alpine.$data(w);
-                return { open: d.walkmanOpen, base: d.walkmanBaseH, h: d.walkmanHeight,
-                         box: Math.round(w.getBoundingClientRect().height) };
-            }""")
+        host = pg.evaluate(measure_widget_js(extra="""const d = Alpine.$data(el);
+      Object.assign(base, {
+        open: d.walkmanOpen, base: d.walkmanBaseH, h: d.walkmanHeight,
+        width: base.w, box: Math.round(base.h),
+      });"""))
         check("the card tells the host the drawer opened",
               host["open"] is True and host["h"] == host["base"] + 148
+              and abs(host["base"] - base_height(host)) <= 2
               and abs(host["box"] - host["h"]) <= 1, str(host))
 
         if rows >= 1:

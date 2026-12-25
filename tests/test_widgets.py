@@ -308,9 +308,10 @@ def test_pipes_without_a_separator_are_not_a_table():
 
 def test_music_player_carries_kind_base_and_embeds_the_walkman_card():
     # The widget is a thin client over the music-player service: routing's
-    # genre/artist guess (kind), the service base URL and the 3D card's URL must
-    # reach the Alpine component. The body, LCD, keys and the queue drawer live
-    # in the embedded walkman card, so the template's job is the iframe + bridge.
+    # genre/artist guess (kind), the service base URL and the 2D card's URL must
+    # reach the Alpine component. The screen, controls and queue drawer live in
+    # the embedded Paper Negative card, so the template owns the framed shell,
+    # the drag header and the iframe bridge.
     out = generate_widget_html(
         "mini_music_player", "w-music",
         {"genre": "jungle", "kind": "genre", "autoplay": True})
@@ -324,24 +325,36 @@ def test_music_player_carries_kind_base_and_embeds_the_walkman_card():
     assert '@load="onWalkmanLoad()"' in out, "the iframe must hand its state over on load"
     assert "walkmanHeight" in out, "the card must size from walkmanHeight"
     assert 'x-show="error"' in out, "error toast missing"
-    # The deck floats: no frame class on the ROOT (the chips legitimately carry
-    # their own border), no wrapper surface around the iframe. index.css opts
-    # .music-widget-root out of the glass frame.
     import re
+    header = re.search(r'<div class="widget-header[^"]*"[^>]*title="Drag to move"', out)
+    assert header, "the music card needs a drag header above the iframe"
+    assert out.index(header.group(0)) < out.index("<iframe"), "drag header must precede the iframe"
     root = re.search(r'<div id="w-music"[^>]*class="([^"]*)"', out)
     assert root, "root element missing"
     root_cls = root.group(1)
-    assert "music-widget-root" in root_cls, "the boxless opt-out class is missing"
-    for frame_class in ("rounded-[2rem]", "bg-gradient-to-br", "shadow-2xl",
-                        "backdrop-blur-xl", "border", "overflow-hidden"):
-        assert frame_class not in root_cls.split(), f"root still carries the frame class {frame_class!r}"
-    assert 'class="relative z-10 flex-1 min-h-0"' in out, "the iframe must sit on the bare canvas"
-    # Every control moved onto the 3D deck: the widget itself is only the
-    # iframe (plus its error toast), so no chip row, no close button.
-    assert "<button" not in out, "a floating control chip reappeared above the deck"
-    assert "close-widget-btn" not in out, "the deck's close key owns dismissal"
-    assert "thumb_up" not in out, "thumbs belong to the deck's secondary keys"
+    assert "music-widget-root" in root_cls, "the music root class is missing"
+    assert "widget-container" in root_cls, "the root must wear the Paper Negative widget shell"
+    assert "overflow-hidden" in root_cls, "the framed card must clip the iframe to its border"
+    assert "model-viewer" not in out, "the 3D card must not return"
+    assert "close-widget-btn" not in out, "the card's close key owns dismissal"
+    assert "thumb_up" not in out, "thumbs belong to the card's secondary keys"
     assert "{{" not in out, "unsubstituted f-string braces leaked into HTML"
+
+
+def test_music_error_banner_sits_above_controls_and_wraps():
+    import re
+    from pathlib import Path
+    out = generate_widget_html(
+        "mini_music_player", "w-music", {"genre": "jungle", "kind": "genre", "autoplay": True})
+    index_js = (Path(__file__).resolve().parent.parent / "app" / "static" / "index.js").read_text()
+    for name, html in (("factory", out), ("self-heal", index_js)):
+        banner = re.search(r'<div[^>]*x-show="error"[^>]*>', html)
+        assert banner, f"{name} music error banner missing"
+        tag = banner.group(0)
+        assert "top-" in tag and "bottom-" not in tag, f"{name} banner must sit above the controls"
+        assert "max-w-[calc(100%-1rem)]" in tag and "break-words" in tag, f"{name} long errors must wrap"
+        assert "whitespace-nowrap" not in tag, f"{name} long errors must not be clipped"
+        assert "pointer-events-none" in tag, f"{name} banner must not intercept the controls"
 
 
 def test_music_player_kind_changes_the_signature():
@@ -353,48 +366,6 @@ def test_music_player_kind_changes_the_signature():
     same_sig = _content_sig("mini_music_player", {"kind": "genre", "genre": "jungle", "autoplay": True})
     assert genre_sig != artist_sig
     assert genre_sig == same_sig
-
-
-def test_walkman_glb_and_player_html_have_silver_volume_fader_uniform_keys_and_taller_lcd():
-    import json
-    import re
-    import struct
-    from pathlib import Path
-
-    root = Path(__file__).resolve().parent.parent
-    glb_path = root / "app" / "static" / "walkman" / "models" / "player-body-v3-lite.glb"
-    player_html_path = root / "app" / "static" / "walkman" / "player.html"
-
-    raw = glb_path.read_bytes()
-    magic, _version, _length = struct.unpack_from("<4sII", raw, 0)
-    assert magic == b"glTF"
-    chunk_len, chunk_type = struct.unpack_from("<II", raw, 12)
-    assert chunk_type == 0x4E4F534A  # JSON
-    gltf = json.loads(raw[20 : 20 + chunk_len].decode("utf-8"))
-    node_names = {n.get("name") for n in gltf.get("nodes", [])}
-
-    for expected in (
-        "VOL_KNOB", "VOL_PLATE", "VOL_SCALE", "VOL_BEZEL", "VOL_SLOT",
-        "AUX_WELL", "TRANSPORT_WELL",
-        "KEY_prev", "KEY_play", "KEY_stop", "KEY_next", "KEY_queue",
-        "AUX_thumb_up", "AUX_thumb_down", "AUX_history", "AUX_open", "AUX_close", "AUX_mute",
-    ):
-        assert expected in node_names, f"missing 3D node {expected} in player-body-v3-lite.glb"
-
-    html = player_html_path.read_text(encoding="utf-8")
-    assert "GLASS_W = 0.232, GLASS_H = 0.062" in html, "LCD glass must use the expanded 0.232x0.062 m window"
-    assert "getObjectByName('VOL_KNOB')" in html, "player.html must drive the 3D VOL_KNOB mesh"
-    assert 'id="volTrack"' in html and 'slot="hotspot-v0"' in html and 'slot="hotspot-v1"' in html
-    assert "action: 'volume'" in html
-
-    # All 5 bottom transport keys must be uniform in height (0.019 m, 27-37% smaller than old 0.026/0.030 m)
-    assert "Math.round(0.019 * pxPerM)" in html
-    assert "0.030 : 0.026" not in html
-    key_positions = re.findall(r'slot="hotspot-k\d"\s+data-position="([^"]+)"', html)
-    assert len(key_positions) == 5
-    for pos in key_positions:
-        _x, y, z = pos.split()
-        assert y == "-0.0535" and z == "0.0205", f"non-uniform transport key position: {pos}"
 
 
 def test_music_player_widget_volume_slider_bridge_and_persistence():

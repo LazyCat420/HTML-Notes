@@ -74,56 +74,35 @@ window.HN = (function () {
     };
 })();
 
-// ─── MUSIC SELF-HEAL HELPERS ──────────────────────────────────────
-// The server is the source of truth for a widget's config: it stamps
-// data-hn-config (strict JSON) next to x-data. The self-heal below used to
-// decide "broken" by sniffing for a play-button icon the walkman card no longer
-// has, so it rebuilt EVERY music widget with a hardcoded genre ('jazz') and
-// threw the real ask away (2026-11-03, "buckethead instrumentals" → jazz).
-// Rules now: rebuild only when the Alpine wiring is actually missing or in the
-// pre-options positional format, and never invent a genre.
-function musicWidgetNeedsRebuild(el) {
-    const xdata = (el && el.getAttribute && el.getAttribute('x-data')) || '';
-    if (!xdata.includes('musicPlayerWidget')) return true;
-    if (!xdata.includes('musicPlayerWidget({')) return true;       // positional = stale
-    if (!el.children || el.children.length === 0) return true;
-    return !el.querySelector('iframe');                             // walkman card gone
-}
+// Music self-heal helpers live in js/music-self-heal.js.
 
-function recoverMusicWidgetConfig(el) {
-    const getAttr = (attrName) => (el && el.getAttribute && el.getAttribute(attrName)) || '';
-    const raw = getAttr('data-hn-config');
-    if (raw) {
-        try {
-            const cfg = JSON.parse(raw);
-            if (cfg && typeof cfg === 'object') return cfg;
-        } catch (e) { /* fall through to the x-data forms */ }
-    }
-    const xdata = getAttr('x-data');
-    let configMatch = xdata.match(/musicPlayerWidget\(\s*\{[^}]*?\bgenre\s*:\s*("(?:[^"\\]|\\.)*")/);
-    if (configMatch) {
-        try {
-            const kind = xdata.match(/\bkind\s*:\s*("(?:[^"\\]|\\.)*")/);
-            return { genre: JSON.parse(configMatch[1]), kind: kind ? JSON.parse(kind[1]) : '', autoplay: true };
-        } catch (e) { /* malformed literal */ }
-    }
-    configMatch = xdata.match(/musicPlayerWidget\(\s*(['"])((?:(?!\1).)*)\1/);
-    if (configMatch) return { genre: configMatch[2], kind: '', autoplay: true };
-    // Pre-walkman markup kept the genre in a label span.
-    const span = el && el.querySelector ? el.querySelector('.text-purple-200') : null;
-    const label = span && span.textContent ? span.textContent.trim() : '';
-    if (label && label !== 'Radio') return { genre: label.toLowerCase(), kind: '', autoplay: true };
-    // Nothing recoverable: empty genre = the music service's own default mix.
-    return { genre: '', kind: '', autoplay: true };
+function scheduleMasonry() {
+    if (window.__scheduleMasonryLayout) window.__scheduleMasonryLayout();
+    else if (window.__masonryLayout) window.__masonryLayout();
 }
-// ─── END MUSIC SELF-HEAL HELPERS ──────────────────────────────────
 
 // ─── LEGO: WIDGET MANAGER ─────────────────────────────────────────
-function teardownWidget(el) {
+function teardownWidget(el, opts) {
     if (!el || !el.querySelectorAll) return;
     if (el.__hnDestroyed) return;
     el.__hnDestroyed = true;
+    const dismiss = !!(opts && opts.dismiss);
+    if (dismiss && el.dataset) el.dataset.userDismissed = '1';
     try {
+        // Stop the card's own rAF/timers/AudioContext before Alpine tears the
+        // node down; a detached iframe can outlive its parent frames.
+        const releaseCards = (selector, message) => {
+            const roots = [];
+            if (el.matches?.(selector)) roots.push(el);
+            el.querySelectorAll(selector).forEach(node => roots.push(node));
+            roots.forEach(root => {
+                root.querySelectorAll('iframe').forEach(iframe => {
+                    try { iframe.contentWindow?.postMessage(message, '*'); } catch {}
+                });
+            });
+        };
+        releaseCards('.music-widget-root', { type: 'walkman', action: 'release' });
+        releaseCards('.youtube-player', { type: 'crt', action: 'release' });
         const targets = [el, ...Array.from(el.querySelectorAll('[x-data]'))];
         targets.forEach(node => {
             if (window.Alpine && typeof window.Alpine.$data === 'function') {
@@ -235,6 +214,8 @@ window.WidgetManager = {
     },
     dismiss(widgetElement) {
         if (!widgetElement) return;
+        if (widgetElement.__hnClosing || widgetElement.__hnDestroyed) return;
+        widgetElement.__hnClosing = true;
         const opts = arguments[1] || {};
         // Tells media widgets this is the USER closing them: the music player
         // otherwise keeps its audio going for a replacement to adopt.
@@ -249,6 +230,7 @@ window.WidgetManager = {
         const widgetType = widgetElement.getAttribute?.('data-widget-type') || 'widget';
         const sid = this._sessionId();
         if (id) {
+            this._restoredIds?.delete(id);
             this._dismissedTimes[id] = Date.now();
             const dismissed = this.getDismissed();
             if (!dismissed.includes(id)) {
@@ -308,22 +290,74 @@ window.WidgetManager = {
             }
         }
         teardownWidget(widgetElement);
-        // Collapse to a scanline and blink out, like a CRT losing power, then
-        // detach. animationend can be missed if the element is re-rendered
-        // mid-animation, so a timeout guarantees the node still goes away.
+        this._stageClose(widgetElement);
+    },
+    _stageClose(widgetElement) {
+        // Collapse like a CRT losing power, then detach. animationend can be
+        // missed if the element is re-rendered mid-animation, so a timeout
+        // guarantees the node still goes away.
         if (widgetElement.classList.contains('crt-off')) return;
         widgetElement.classList.remove('crt-on');
         widgetElement.classList.add('crt-off');
         const grid = widgetElement.closest ? widgetElement.closest('#dashboard-grid') : null;
+        const mediaCard = widgetElement.classList.contains('music-widget-root')
+            || widgetElement.classList.contains('youtube-player');
+        let detached = false;
+        let fallbackTimer = 0;
         const detach = () => {
-            teardownWidget(widgetElement);
+            if (detached) return;
+            detached = true;
+            clearTimeout(fallbackTimer);
+            widgetElement.removeEventListener('animationend', onAnimEnd);
+            widgetElement.querySelectorAll('iframe').forEach(iframe => {
+                try { iframe.src = 'about:blank'; } catch {}
+                try { iframe.remove(); } catch {}
+            });
             widgetElement.remove();
             if (window.CanvasDensity) window.CanvasDensity.update(grid || document.querySelector('#dashboard-grid'));
             if (window.CanvasToolbar?.refresh) window.CanvasToolbar.refresh();
-            if (window.__masonryLayout) requestAnimationFrame(window.__masonryLayout);
+            if (typeof scheduleMasonry === 'function') scheduleMasonry();
         };
-        widgetElement.addEventListener('animationend', detach, { once: true });
-        setTimeout(detach, 700);
+        const onAnimEnd = (e) => {
+            if (e.target !== widgetElement) return;
+            if (typeof e.animationName !== 'string' || !e.animationName.startsWith('crt-power-off')) return;
+            detach();
+        };
+        widgetElement.__hnCancelClose = () => {
+            detached = true;
+            clearTimeout(fallbackTimer);
+            widgetElement.removeEventListener('animationend', onAnimEnd);
+        };
+        widgetElement.addEventListener('animationend', onAnimEnd);
+        fallbackTimer = setTimeout(detach, mediaCard ? 320 : 560);
+    },
+    _dropClosing(targetId) {
+        const stale = document.getElementById(targetId);
+        if (!stale || !stale.classList.contains('crt-off')) return;
+        if (typeof stale.__hnCancelClose === 'function') stale.__hnCancelClose();
+        stale.remove();
+    },
+    _restoreClosed(closed) {
+        const restored = this._restoredIds || new Set();
+        const local = this.closedStack.filter(item => !restored.has(item.id));
+        const localIds = new Set(local.map(item => item.id));
+        const htmlMap = new Map(local.map(x => [x.id, x.html]));
+        const serverOnly = closed
+            .filter(item => !restored.has(item.id) && !localIds.has(item.id))
+            .map(item => ({ ...item, html: htmlMap.get(item.id) || item.html || '' }));
+        this.closedStack = [...local, ...serverOnly].slice(0, this.MAX_CLOSED_STACK);
+    },
+    _restorePaint(data, targetId) {
+        let staleInfo = null;
+        const painted = window.HN.paintCanvas(data.content, data.version, {
+            force: !document.getElementById(targetId),
+            onStale: (info) => { staleInfo = info || {}; },
+        });
+        if (staleInfo && staleInfo.versionOnly
+            && !(typeof staleInfo.paintedVersion === 'number' && data.version < staleInfo.paintedVersion)) {
+            return window.HN?.reconcileCanvasHtml ? window.HN.reconcileCanvasHtml(data.content, data.version) !== false : false;
+        }
+        return Boolean(staleInfo) || painted !== false;
     },
     async restore(widgetId) {
         const entry = widgetId
@@ -331,7 +365,10 @@ window.WidgetManager = {
             : this.closedStack[0];
         const targetId = widgetId || (entry && entry.id) || '';
         if (!targetId) return false;
+        (this._restoredIds ||= new Set()).add(targetId);
 
+        // A close animation may still be holding a node with this id.
+        this._dropClosing(targetId);
         this._saveDismissed(this.getDismissed().filter(x => x !== targetId));
         this.closedStack = this.closedStack.filter(x => x.id !== targetId);
         const toast = document.getElementById('undo-dismiss-toast');
@@ -353,17 +390,8 @@ window.WidgetManager = {
                 });
                 if (res.ok) {
                     const data = await res.json();
-                    if (Array.isArray(data.closed)) {
-                        const htmlMap = new Map(this.closedStack.map(x => [x.id, x.html]));
-                        this.closedStack = data.closed.slice(0, this.MAX_CLOSED_STACK).map(item => ({
-                            ...item,
-                            html: htmlMap.get(item.id) || '',
-                        }));
-                    }
-                    if (data.content && window.HN?.paintCanvas) {
-                        window.HN.paintCanvas(data.content, data.version);
-                        restoredViaServer = true;
-                    }
+                    if (Array.isArray(data.closed)) this._restoreClosed(data.closed);
+                    if (data.content && window.HN?.paintCanvas) restoredViaServer = this._restorePaint(data, targetId);
                 }
             } catch {}
         }
@@ -382,7 +410,7 @@ window.WidgetManager = {
         const gridNow = document.querySelector('#dashboard-grid');
         if (window.CanvasDensity) window.CanvasDensity.update(gridNow);
         if (window.CanvasToolbar?.refresh) window.CanvasToolbar.refresh();
-        if (window.__masonryLayout) requestAnimationFrame(window.__masonryLayout);
+        if (typeof scheduleMasonry === 'function') scheduleMasonry();
         return true;
     },
     isDismissed(id) {
@@ -568,74 +596,6 @@ document.addEventListener("DOMContentLoaded", () => {
     const ICON_STYLE_KEY = "html_notes_icon_style";
     window.HN = window.HN || {};
     window.__hnCharts = window.__hnCharts || new Set();
-
-    // Serialize heavy 3D <model-viewer> iframe boots (the Walkman) one at a
-    // time so its WebGL2 shader compile never stacks on the shared same-origin
-    // main thread, and pause Rail3D while a 3D card boots.
-    window.HN.media3dQueue = (function () {
-        const pending = [];
-        let active = false;
-        const SAFETY_MS = 10000;
-        const YIELD_MS = 120;
-
-        function setRailPaused(paused) {
-            try { window.HN.Rail3D?.setPaused?.(paused, 'media3d'); } catch {}
-        }
-
-        function afterFrames(n, cb) {
-            if (n <= 0 || typeof requestAnimationFrame !== 'function') {
-                setTimeout(cb, YIELD_MS);
-                return;
-            }
-            requestAnimationFrame(() => afterFrames(n - 1, cb));
-        }
-
-        function pump() {
-            if (active) return;
-            const job = pending.shift();
-            if (!job) {
-                setRailPaused(false);
-                return;
-            }
-            active = true;
-            setRailPaused(true);
-            let finished = false;
-            const timer = setTimeout(finish, SAFETY_MS);
-            function finish() {
-                if (finished) return;
-                finished = true;
-                clearTimeout(timer);
-                job.resolve();
-                if (pending.length > 0) {
-                    afterFrames(2, () => {
-                        active = false;
-                        pump();
-                    });
-                } else {
-                    active = false;
-                    setRailPaused(false);
-                }
-            }
-            try {
-                const ret = job.bootFn(finish);
-                if (ret && typeof ret.then === 'function') {
-                    ret.then(finish, finish);
-                }
-            } catch {
-                finish();
-            }
-        }
-
-        return {
-            enqueue(label, bootFn) {
-                return new Promise((resolve) => {
-                    pending.push({ label: String(label || 'card'), bootFn, resolve });
-                    pump();
-                });
-            },
-            isBusy() { return active || pending.length > 0; },
-        };
-    })();
 
     window.HN.THEMES = [
         { name: "brute", label: "Brute Ink", swatch: ["#000000", "#111111", "#ffffff"] },
@@ -830,38 +790,39 @@ document.addEventListener("DOMContentLoaded", () => {
             if (!grid) return;
             const widgets = Array.from(grid.querySelectorAll(':scope > .widget-container, :scope > .glass-card:not(.system-message):not(.turn-envelope)'));
             const count = widgets.length;
+            const prevCount = grid.__hnDensityCount;
+            let changed = prevCount !== count;
+            grid.__hnDensityCount = count;
 
             // Auto-density: compact columns when 3 or more widgets exist
-            if (count >= 3) {
-                grid.classList.add('density-compact');
-            } else {
-                grid.classList.remove('density-compact');
+            const compact = count >= 3;
+            if (grid.classList.contains('density-compact') !== compact) {
+                grid.classList.toggle('density-compact', compact);
+                changed = true;
             }
 
             // Feed aging: top 2 are active hero cards; older cards (index >= 2)
             // compress so they don't push the canvas feed into endless scrolling.
             widgets.forEach((w, idx) => {
-                if (idx >= 2 && count >= 3) {
-                    w.classList.add('is-feed-aged');
-                    this.ensureExpandButton(w);
-                } else {
-                    w.classList.remove('is-feed-aged');
+                const aged = idx >= 2 && count >= 3;
+                if (w.classList.contains('is-feed-aged') !== aged) {
+                    w.classList.toggle('is-feed-aged', aged);
+                    changed = true;
                 }
+                if (aged && this.ensureExpandButton(w)) changed = true;
             });
 
             window.WidgetResizer?.scan(grid);
-            if (window.__masonryLayout) {
-                requestAnimationFrame(window.__masonryLayout);
-            }
+            if (changed && typeof scheduleMasonry === 'function') scheduleMasonry();
         },
 
         ensureExpandButton(el) {
-            if (!el || el.querySelector('.widget-expand-toggle')) return;
-            // The walkman deck has no compressible body: a "full / compact"
+            if (!el || el.querySelector('.widget-expand-toggle')) return false;
+            // The music card has no compressible body: a "full / compact"
             // chip on it would be a stray box that toggles nothing. Same for
-            // the 16:9 TV window — one object, no drawer.
+            // the 16:9 TV card — one object, no drawer.
             if (el.classList.contains('music-widget-root')
-                || el.classList.contains('youtube-player')) return;
+                || el.classList.contains('youtube-player')) return false;
             const btn = document.createElement('button');
             btn.className = 'widget-expand-toggle';
             btn.type = 'button';
@@ -873,9 +834,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 el.classList.toggle('is-expanded');
                 const isExp = el.classList.contains('is-expanded');
                 btn.innerHTML = `<span class="material-symbols-outlined" style="font-size: 14px;">${isExp ? 'unfold_less' : 'unfold_more'}</span>`;
-                if (window.__masonryLayout) {
-                    requestAnimationFrame(window.__masonryLayout);
-                }
+                if (typeof scheduleMasonry === 'function') scheduleMasonry();
             });
 
             // Put next to close button if possible, else append
@@ -885,6 +844,7 @@ document.addEventListener("DOMContentLoaded", () => {
             } else {
                 el.appendChild(btn);
             }
+            return true;
         }
     };
 
@@ -1616,7 +1576,7 @@ document.addEventListener("DOMContentLoaded", () => {
             }
             const { clear } = els();
             if (clear) clear.hidden = !q && activeType === "all";
-            if (window.__masonryLayout) requestAnimationFrame(window.__masonryLayout);
+            if (typeof scheduleMasonry === 'function') scheduleMasonry();
         }
 
         function renderClosedPopover(closedBtn, popover, closedItems) {
@@ -1832,12 +1792,15 @@ document.addEventListener("DOMContentLoaded", () => {
                 widgetSourceSnapshots.clear();
                 lastRenderedComponentHtml = "";
                 canvasVersion = 0;
+                canvasVersionPainted = 0;
                 state.sessionId = generateUUID();
                 localStorage.setItem("html_notes_session_id", state.sessionId);
                 if (window.WidgetManager && window.WidgetManager.setClosedWidgets) {
                     window.WidgetManager.setClosedWidgets([]);
                 }
                 elements.chatHistoryMessages.innerHTML = "";
+                elements.liveCanvas.querySelectorAll('.widget-container, .glass-card, .canvas-widget')
+                    .forEach(w => teardownWidget(w, { dismiss: true }));
                 elements.liveCanvas.innerHTML = `
                     <div id="dashboard-grid" class="dashboard-grid">
                         <div id="welcome-message" class="system-message col-span-full">
@@ -2092,7 +2055,7 @@ document.addEventListener("DOMContentLoaded", () => {
         node.querySelectorAll('img, iframe').forEach(function (el) {
             if (el.__masonryLoadHooked) return;
             el.__masonryLoadHooked = true;
-            var relayout = function () { if (window.__masonryLayout) window.__masonryLayout(); };
+            var relayout = function () { if (typeof scheduleMasonry === 'function') scheduleMasonry(); };
             el.addEventListener('load', relayout);
             el.addEventListener('error', relayout);
         });
@@ -2346,7 +2309,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!el || !el.classList.contains('is-pending-reveal')) return;
         el.classList.remove('is-pending-reveal');
         flagCanvasChange(el, 'is-entering');
-        if (window.__masonryLayout) requestAnimationFrame(window.__masonryLayout);
+        if (typeof scheduleMasonry === 'function') scheduleMasonry();
     }
 
     // Called when a sentence begins playing: bring in the next widget in step.
@@ -2420,7 +2383,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 if (existing.hasAttribute('data-turn-envelope')) return;
                 if (existing.id && !newIds.has(existing.id)) {
                     widgetSourceSnapshots.delete(existing.id);
-                    teardownWidget(existing);
+                    teardownWidget(existing, { dismiss: true });
                     existing.remove();
                 }
             });
@@ -2536,9 +2499,7 @@ document.addEventListener("DOMContentLoaded", () => {
         // MutationObserver's timing — a replaced node lost its observer
         // registration, and a too-short span left standing for even one frame is a
         // visible overlap. The observer/second-pass still run as backups.
-        if (changed && window.__masonryLayout) {
-            requestAnimationFrame(window.__masonryLayout);
-        }
+        if (changed) if (typeof scheduleMasonry === 'function') scheduleMasonry();
         if (changed && window.CanvasToolbar && window.CanvasToolbar.refresh) {
             window.CanvasToolbar.refresh();
         }
@@ -2579,19 +2540,31 @@ document.addEventListener("DOMContentLoaded", () => {
     function renderContent(textContent, componentHtml, version, opts) {
         // The text content goes to TTS and Chat History.
         // We ONLY render the HTML component to the live canvas.
-        if (!componentHtml || componentHtml === lastRenderedComponentHtml) return false;
+        if (!componentHtml) return false;
+        if (componentHtml === lastRenderedComponentHtml && !(opts && opts.force)) return false;
 
         // Server canvas commits are versioned and monotonic. With several turns
         // in flight, a slow turn's component event can arrive after a faster turn
         // already committed a newer canvas — painting the older one would quietly
         // delete the newer widget. Never go backwards.
         if (typeof version === "number") {
-            if (version < canvasVersion) return false;
+            if (version < canvasVersion) {
+                if (opts && typeof opts.onStale === "function") {
+                    opts.onStale({
+                        versionOnly: canvasVersion > canvasVersionPainted,
+                        canvasVersion,
+                        paintedVersion: canvasVersionPainted,
+                    });
+                }
+                return false;
+            }
             canvasVersion = version;
         }
 
         lastRenderedComponentHtml = componentHtml;
-        return reconcileCanvas(elements.liveCanvas, componentHtml, opts);
+        const painted = reconcileCanvas(elements.liveCanvas, componentHtml, opts);
+        if (painted && typeof version === "number") canvasVersionPainted = version;
+        return painted;
     }
 
     // ─── HISTORY & PERSISTENCE LOGIC ────────────────────────────────
@@ -2600,9 +2573,13 @@ document.addEventListener("DOMContentLoaded", () => {
             const res = await fetch(`/session/${state.sessionId}/history`);
             if (!res.ok) return;
             const data = await res.json();
-            // Adopt the server's canvas version: our snapshot reflects every commit up
-            // to it, so the server won't judge our next current_canvas stale (_run_turn).
-            if (data.canvas_version) canvasVersion = data.canvas_version;
+            // Adopt the server's canvas version: our snapshot now reflects every
+            // commit up to it, so the server won't judge our next current_canvas
+            // stale (see _run_turn's stale-snapshot guard).
+            if (data.canvas_version) {
+                canvasVersion = data.canvas_version;
+                canvasVersionPainted = data.canvas_version;
+            }
             if (Array.isArray(data.closed_widgets) && window.WidgetManager && window.WidgetManager.setClosedWidgets) {
                 window.WidgetManager.setClosedWidgets(data.closed_widgets);
             }
@@ -2855,6 +2832,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const chatQueue = [];
     const activeTurns = new Set();
     let canvasVersion = 0;
+    let canvasVersionPainted = 0;
 
     function updateQueueIndicator() {
         if (!elements.queueBadge) return;
@@ -3081,7 +3059,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 node.classList.remove("is-arriving");
                 node.removeEventListener("animationend", once);
             }, { once: true });
-            if (window.__masonryLayout) requestAnimationFrame(window.__masonryLayout);
+            if (typeof scheduleMasonry === 'function') scheduleMasonry();
             return true;
         }
 
@@ -3166,7 +3144,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 if (queuedTimer) clearTimeout(queuedTimer);
                 node.classList.add("is-delivered");
                 const drop = () => { if (node && node.parentElement) node.remove();
-                                     if (window.__masonryLayout) requestAnimationFrame(window.__masonryLayout); };
+                                     if (typeof scheduleMasonry === 'function') scheduleMasonry(); };
                 node.addEventListener("animationend", drop, { once: true });
                 // Never leave a card on the canvas because an animation did not
                 // fire (reduced-motion, a backgrounded tab).
@@ -3190,7 +3168,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 // Failures carry information — leave them up a beat longer, the
                 // same bargain the status bar already makes.
                 setTimeout(() => { if (node && node.parentElement) node.remove();
-                                   if (window.__masonryLayout) requestAnimationFrame(window.__masonryLayout); }, 4000);
+                                   if (typeof scheduleMasonry === 'function') scheduleMasonry(); }, 4000);
             }
         };
     }
@@ -3221,9 +3199,9 @@ document.addEventListener("DOMContentLoaded", () => {
     // Paint a server canvas through the SAME versioned path a turn's
     // component event uses (monotonic version guard + reconcile + Alpine
     // init), so a refresh can never repaint an older canvas over a newer one.
-    window.HN.paintCanvas = function (content, version) {
+    window.HN.paintCanvas = function (content, version, opts) {
         if (!content) return false;
-        const painted = renderContent("", content, version);
+        const painted = renderContent("", content, version, opts);
         if (painted) renderDynamicComponents(elements.liveCanvas);
         return painted;
     };
@@ -3288,9 +3266,12 @@ document.addEventListener("DOMContentLoaded", () => {
     window.HN.adoptCanvasVersion = function (v) {
         if (typeof v === "number" && v > canvasVersion) canvasVersion = v;
     };
-    window.HN.reconcileCanvasHtml = function (rawHtml) {
+    window.HN.reconcileCanvasHtml = function (rawHtml, version) {
         const painted = reconcileCanvas(elements.liveCanvas, rawHtml);
-        if (painted) renderDynamicComponents(elements.liveCanvas);
+        if (painted) {
+            renderDynamicComponents(elements.liveCanvas);
+            if (typeof version === "number" && version > canvasVersionPainted) canvasVersionPainted = version;
+        }
         return painted;
     };
     window.HN.openEventStream = openEventStream;
@@ -4135,8 +4116,8 @@ document.addEventListener("DOMContentLoaded", () => {
             if (resolvedType === 'mini_music_player' || resolvedType === 'music_player' || resolvedType === 'music') {
                 // See MUSIC SELF-HEAL HELPERS: a healthy server-rendered node
                 // is left alone; a rebuild keeps the server's config.
-                if (musicWidgetNeedsRebuild(widget)) {
-                    const cfg = recoverMusicWidgetConfig(widget);
+                if (MusicSelfHeal.needsRebuild(widget)) {
+                    const cfg = MusicSelfHeal.recoverConfig(widget);
 
                     const newWidget = document.createElement('div');
                     newWidget.id = widget.id;
@@ -4146,8 +4127,8 @@ document.addEventListener("DOMContentLoaded", () => {
                     if (!newWidget.hasAttribute('data-widget-type')) newWidget.setAttribute('data-widget-type', 'mini_music_player');
                     // Height moved from a static class to a :class binding so the
                     // queue panel can expand the card — strip any stale static one.
-                    newWidget.className = widget.className.replace(/\bh-\[\d+px\]\b/g, '').replace(/\s+/g, ' ').trim();
-                    if (!newWidget.className.includes('music-widget-root')) newWidget.className += ' music-widget-root';
+                    newWidget.className = widget.className.replace(/\b(?:h-\[\d+px\]|is-entering|is-updating|crt-on)\b/g, '').replace(/\s+/g, ' ').trim();
+                    MusicSelfHeal.ensureClasses(newWidget);
                     newWidget.className = newWidget.className.replace(/\blg:col-span-3\b/g, '').replace(/\s+/g, ' ').trim();
                     // Object form: Alpine's string form calls setAttribute('style', ...),
                     // which REPLACES the whole inline style and wipes the
@@ -4158,12 +4139,10 @@ document.addEventListener("DOMContentLoaded", () => {
                     newWidget.setAttribute('data-hn-config', JSON.stringify(cfg));
                     newWidget.setAttribute('x-data', `musicPlayerWidget(${JSON.stringify(cfg)})`);
                     newWidget.innerHTML = `
-                        <!-- Every control lives on the 3D deck: no chips, no frame. -->
-                        <div class="relative z-10 flex-1 min-h-0">
-                            <iframe x-ref="walkman" :src="walkmanSrc" @load="onWalkmanLoad()" class="w-full h-full block border-0" title="Walkman music player" allow="autoplay"></iframe>
-                        </div>
+                        <div class="widget-header music-drag-bar" title="Drag to move"><span class="music-drag-label">MUSIC</span><span class="material-symbols-outlined music-drag-icon">drag_indicator</span></div>
+                        <iframe x-ref="walkman" :src="walkmanSrc" @load="onWalkmanLoad()" class="w-full flex-1 min-h-0 border-0 block" title="Walkman music player" allow="autoplay"></iframe>
 
-                        <div x-show="error" x-transition class="absolute bottom-2 left-1/2 -translate-x-1/2 bg-red-500/90 text-white text-xs px-3 py-1 rounded-full backdrop-blur-md whitespace-nowrap shadow-lg z-20" x-text="error" style="display: none;"></div>
+                        <div x-show="error" x-transition class="absolute top-9 left-1/2 -translate-x-1/2 w-max max-w-[calc(100%-1rem)] bg-red-500/90 text-white text-xs px-3 py-1 rounded-lg backdrop-blur-md text-center leading-tight break-words pointer-events-none shadow-lg z-20" x-text="error" style="display: none;"></div>
                     `;
                     
                     widget.parentNode.replaceChild(newWidget, widget);
@@ -4240,11 +4219,11 @@ document.addEventListener("DOMContentLoaded", () => {
             }
             
             // 3. Ensure close button exists and attach vanilla fallback click listener.
-            // The Walkman deck and TV card carry their own close controls
-            // (deck key / control strip); never bolt another × over them.
-            const boxless = widget.classList.contains('music-widget-root') || widget.classList.contains('youtube-player');
+            // The music and TV cards carry their own close controls in their
+            // paper header/control strips; never bolt another × over them.
+            const selfClosing = widget.classList.contains('music-widget-root') || widget.classList.contains('youtube-player');
             let closeBtn = widget.querySelector('.close-widget-btn') || widget.querySelector('button[title="Close Widget"]');
-            if (!closeBtn && !boxless) {
+            if (!closeBtn && !selfClosing) {
                 widget.classList.add('group');
                 
                 closeBtn = document.createElement('button');

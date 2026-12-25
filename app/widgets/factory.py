@@ -1293,11 +1293,11 @@ def render_mini_music_player(widget_id: str, config: dict) -> str:
     # (the self-heal rehydration for music widgets that lost their Alpine
     # attrs). Structural changes here must be mirrored there.
     #
-    # The card itself is the 3D walkman built in doc-client
-    # (static/walkman-player.html). It is embedded, not reimplemented: the
-    # iframe owns the body, LCD, keys and the library drawer, while this
-    # component keeps the real player (audio element, queue, history, thumbs)
-    # and drives the card over postMessage.
+    # The card itself is the 2D Paper Negative player
+    # (app/static/walkman/player.html). It is embedded, not reimplemented: the
+    # iframe owns the screen, controls and queue drawer, while this component
+    # keeps the real player (audio element, queue, history, thumbs) and drives
+    # the card over postMessage.
     from app.config import MUSIC_PLAYER_URL, MUSIC_PLAYER_WEB_URL, WALKMAN_CARD_URL, WALLGARDEN_URL
     genre = config.get("genre", "")
     kind = config.get("kind", "")
@@ -1324,16 +1324,16 @@ def render_mini_music_player(widget_id: str, config: dict) -> str:
     cfg_js = hn_config
 
     return f"""
-    <div id="{widget_id}" class="widget-container music-widget-root col-span-2 relative text-white flex flex-col" :style="{{ height: walkmanHeight + 'px' }}" data-hn-config="{hn_config}" x-data="musicPlayerWidget({cfg_js})">
-        <!-- Every control lives on the deck itself: the LCD, the five transport
-             keys, and six secondary keys (thumbs, history, mute, open, close)
-             engraved into the body. Nothing floats above it, so the widget is
-             just the device on the canvas. -->
-        <div class="relative z-10 flex-1 min-h-0">
-            <iframe x-ref="walkman" :src="walkmanSrc" @load="onWalkmanLoad()" class="w-full h-full block border-0" title="Walkman music player" allow="autoplay"></iframe>
+    <div id="{widget_id}" class="widget-container music-widget-root col-span-2 relative overflow-hidden text-white flex flex-col" :style="{{ height: walkmanHeight + 'px' }}" data-hn-config="{hn_config}" x-data="musicPlayerWidget({cfg_js})">
+        <!-- The card owns the screen, five transport keys and six secondary
+             keys; the drag header is the only chrome outside the iframe. -->
+        <div class="widget-header music-drag-bar" title="Drag to move">
+            <span class="music-drag-label">MUSIC</span>
+            <span class="material-symbols-outlined music-drag-icon">drag_indicator</span>
         </div>
+        <iframe x-ref="walkman" :src="walkmanSrc" @load="onWalkmanLoad()" class="w-full flex-1 min-h-0 border-0 block" title="Walkman music player" allow="autoplay"></iframe>
 
-        <div x-show="error" x-transition class="absolute bottom-2 left-1/2 -translate-x-1/2 bg-red-500/90 text-white text-xs px-3 py-1 rounded-full backdrop-blur-md whitespace-nowrap shadow-lg z-20" x-text="error" style="display: none;"></div>
+        <div x-show="error" x-transition class="absolute top-9 left-1/2 -translate-x-1/2 w-max max-w-[calc(100%-1rem)] bg-red-500/90 text-white text-xs px-3 py-1 rounded-lg backdrop-blur-md text-center leading-tight break-words pointer-events-none shadow-lg z-20" x-text="error" style="display: none;"></div>
     </div>
     """
 
@@ -1354,7 +1354,7 @@ def render_youtube_player(widget_id: str, config: dict) -> str:
             <span class="tv-drag-label">TV</span>
             <span class="material-symbols-outlined tv-drag-icon">drag_indicator</span>
         </div>
-        <iframe x-ref="crt" :src="'/static/crt/player.html?v=3'" class="w-full flex-1 min-h-0 border-none block" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen title="YouTube video widget"></iframe>
+        <iframe x-ref="crt" :src="'/static/crt/player.html?v=4'" class="w-full flex-1 min-h-0 border-none block" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen title="YouTube video widget"></iframe>
     </div>
     """
 

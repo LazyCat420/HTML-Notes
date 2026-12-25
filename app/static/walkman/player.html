@@ -3,219 +3,433 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Walkman player — embeddable card</title>
+<title>Walkman player — Paper Negative card</title>
 <style>
+  /* A plain 2D card inside the parent's paper-negative shell: a carbon face
+     holding a bone (inverted) pixel LCD plus recessed utility keys, a bone
+     library drawer, and a bone control strip. No 3D runtime on this page. */
+  :root {
+    --pn-paper: #e8e6df;
+    --pn-bone: #f1f0ea;
+    --pn-carbon: #111111;
+    --pn-ash: #8c8c86;
+    --pn-muted: #b7b5ae;
+  }
   /* Dark form controls only when the card is opened on its own. In an iframe
      the root must stay light-scheme: Chrome paints the document's base
      background (#121212 under color-scheme:dark) behind transparent content,
-     which showed up as an opaque box around the device in the widget. */
-  html.standalone{ color-scheme: dark; }
-  #queue ::-webkit-scrollbar{width:8px}
-  #queue ::-webkit-scrollbar-track{background:rgba(255,255,255,.04); border-radius:4px}
-  #queue ::-webkit-scrollbar-thumb{background:rgba(255,179,71,.35); border-radius:4px}
-  #queue ::-webkit-scrollbar-thumb:hover{background:rgba(255,179,71,.55)}
-  html,body{margin:0; height:100%; background:transparent; overflow:hidden;
-    font:13px/1.3 ui-sans-serif,system-ui,sans-serif; color:#e6ebf0}
-  /* No box around the device: it floats on whatever is behind the card. */
-  #card{position:relative; display:flex; flex-direction:column;
-    width:100%; height:100%; min-height:0;
-    border-radius:0; overflow:visible; background:transparent;}
-  /* the device keeps the top; the library drawer slides in under the keys */
-  #stage{position:relative; flex:1 1 auto; min-height:0}
-  /* opened directly (not embedded): show the card at the size it will occupy
-     in the hub, 300 x 150, centred, instead of blowing it up to the viewport */
-  html.standalone, html.standalone body{height:auto; min-height:100%}
-  /* the 150 px card sits centred vertically; its top edge then stays put, so
-     opening the drawer grows the card downward instead of moving the device */
-  html.standalone body{display:block; overflow:auto;
-    padding:max(24px, calc(50vh - 75px)) 24px 24px;
-    background:radial-gradient(90% 120% at 50% 0%, #141a1f 0%, #070a0c 70%)}
-  html.standalone #card{width:300px; height:auto; min-height:0; margin:0 auto;
-    box-shadow:none}
-  html.standalone #stage{flex:0 0 150px; height:150px}
-  html.standalone #queue.on{height:132px}
-  html.standalone body::after{content:"walkman-player · 300 × 150 (the size it takes in the hub) + drawer";
-    position:fixed; bottom:12px; left:0; right:0; text-align:center;
-    font:11px/1 ui-monospace,monospace; letter-spacing:.06em; color:#5d6a74}
-  model-viewer{width:100%; height:100%; display:block; --poster-color:transparent;
-    position:relative; z-index:1;}
-  /* Corner grip is the only resize surface. It sits above the model-viewer and
-     the hotspot overlays; hidden when the card is opened on its own. */
-  .corner-grip{position:absolute; right:0; bottom:0; width:16px; height:16px;
-    z-index:6; cursor:nwse-resize; touch-action:none; opacity:0;
-    transition:opacity .15s ease;
-    background-image:
-        linear-gradient(135deg, transparent 44%, rgba(127,212,255,.85) 44%, rgba(127,212,255,.85) 56%, transparent 56%),
-        linear-gradient(135deg, transparent 64%, rgba(127,212,255,.55) 64%, rgba(127,212,255,.55) 76%, transparent 76%);}
-  @media (max-width:280px){ .corner-grip{width:13px; height:13px} }
-  #stage:hover .corner-grip, .corner-grip.dragging{opacity:1}
-  html.standalone .corner-grip{display:none}
-  model-viewer:not([data-loaded]) > *{visibility:hidden}
-  .card-poster{position:absolute; inset:0; width:100%; height:100%;
-    object-fit:contain; pointer-events:none; z-index:0; display:block}
-  .card-poster.hidden{display:none}
-  /* model-viewer fades hotspots to 25% by default — the LCD must stay fully lit */
-  .hs-screen{width:186px; height:50px; pointer-events:auto; cursor:pointer;
-    --min-hotspot-opacity:1;
-    border-radius:3px; overflow:hidden; background:#0a1009;
-    box-shadow:inset 0 0 8px rgba(255,179,71,.07)}
-  .hs-screen canvas{width:100%; height:100%; display:block;
-    image-rendering:pixelated; filter:drop-shadow(0 0 2px rgba(255,190,90,.42))}
-  /* hotspots are position:static by default, which parked the glow behind the
-     WebGL canvas — anchor it to the key and keep it lit while selected */
-  .hs-key{position:relative; width:38px; height:16px; border-radius:4px; cursor:pointer;
-    --min-hotspot-opacity:1; background:transparent; border:none; outline:none;
-    -webkit-tap-highlight-color:transparent; transition:box-shadow .28s ease}
-  /* The key is lit from underneath, so the light is only visible where the
-     key does not cover it: a halo that hugs the key's silhouette. Two 3D
-     anchor hotspots per key give its projected rect; the lamp sits on that
-     rect and paints with box-shadow, which is clipped to outside the border
-     box — so the key face is never lit, only the seam around it. */
-  .hs-anchor{position:absolute; width:0; height:0; pointer-events:none;
-    --min-hotspot-opacity:1}
-  /* Secondary keys: 6 recessed utility keys on the left of the utility row. */
-  .hs-aux{position:relative; width:32px; height:20px; border-radius:4px; cursor:pointer;
-    --min-hotspot-opacity:1; background:transparent; border:none; outline:none;
-    -webkit-tap-highlight-color:transparent; transition:box-shadow .28s ease}
-  /* Interactive drag/click/wheel rail projected onto the 3D silver volume fader */
-  #volTrack{position:absolute; cursor:ew-resize; touch-action:none;
-    background:transparent; border:0; padding:0; outline:none; z-index:4;
-    border-radius:4px}
-  #volTrack:focus-visible{box-shadow:0 0 0 1px rgba(255,214,136,.65)}
-  .lamp{position:absolute; pointer-events:none; border-radius:4px; opacity:0;
-    z-index:2; transition:opacity .3s ease;
-    box-shadow:0 0 0 1px rgba(255,214,136,.5),
-               0 0 7px 1px rgba(255,176,62,.3),
-               0 0 17px 4px rgba(255,146,36,.13)}
-  .lamp.on{opacity:1}
-  /* the queue key pops a pickable library drawer down under the keys: search by
-     artist, shuffle, click a row to play it. It never covers the device. */
-  /* collapsed to zero height, then pops down under the keys */
-  #queue{flex:0 0 auto; display:flex; flex-direction:column; gap:6px;
-    height:0; padding:0 8px; overflow:hidden; opacity:0; pointer-events:none;
-    background:linear-gradient(180deg, rgba(12,16,19,.96), rgba(6,9,10,.99));
-    box-shadow:inset 0 1px 0 rgba(255,214,136,.10);
-    transition:height .24s ease, padding .24s ease, opacity .18s ease,
-               box-shadow .24s ease}
-  /* in a fixed-height embed the drawer gives way to the device rather than
-     pushing it out of the card */
-  #queue.on{height:min(132px, 50%); padding:7px 8px 8px; opacity:1; pointer-events:auto;
-    box-shadow:inset 0 1px 0 rgba(255,214,136,.10),
-               inset 0 2px 0 rgba(255,179,71,.20)}
-  #queue .bar{display:flex; gap:6px; align-items:center; flex:none}
-  #queue .close{flex:none; width:20px; height:20px; padding:0; line-height:1;
-    border-radius:6px; cursor:pointer; font:13px/1 ui-sans-serif,system-ui,sans-serif;
-    color:#8b96a0; background:rgba(255,255,255,.06);
-    border:1px solid rgba(255,255,255,.12)}
-  #queue .close:hover{color:#ffcf87; border-color:rgba(255,179,71,.5)}
-  #queue input{flex:1; min-width:0; padding:4px 6px; border-radius:6px; outline:none;
-    background:rgba(255,255,255,.05); border:1px solid rgba(255,255,255,.12);
-    color:#e6ebf0; font:11px ui-sans-serif,system-ui,sans-serif}
-  #queue input::placeholder{color:#6b7780}
-  #queue input:focus{border-color:rgba(255,179,71,.55); background:rgba(255,179,71,.06)}
-  #queue .shuf{flex:none; padding:4px 6px; border-radius:6px; cursor:pointer;
-    font:9px/1 ui-monospace,monospace; letter-spacing:.08em;
-    color:#9aa6b0; background:rgba(255,255,255,.06); border:1px solid rgba(255,255,255,.12)}
-  #queue .shuf.on{color:#ffcf87; border-color:rgba(255,179,71,.6); background:rgba(255,179,71,.14)}
-  #queue .shuf.danger:hover{color:#f87171; border-color:rgba(248,113,113,.6)}
-  #qrows{flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain}
-  #qrows .row{display:flex; gap:8px; align-items:baseline; padding:3px 4px;
-    border-radius:5px; cursor:pointer; font-size:11px}
-  #qrows .row:hover{background:rgba(255,255,255,.07)}
-  #qrows .row.cur{background:rgba(255,179,71,.15); color:#ffd489}
-  #qrows .row i{font-style:normal; color:#ffb347; font-variant-numeric:tabular-nums; width:12px; flex:none}
-  #qrows .row b{font-weight:600; color:#dfe6ec; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
-  #qrows .row.cur b{color:#ffd489}
-  #qrows .row span{color:#8b96a0; font-size:10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
-  #qrows .empty{color:#6b7780; font-size:11px; padding:6px 4px}
+     which showed up as an opaque box around the card in the widget. */
+  html.standalone { color-scheme: dark; }
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: transparent;
+    overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+    font: 13px/1.3 ui-sans-serif, system-ui, sans-serif;
+    color: var(--pn-bone);
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+
+  #card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    background: var(--pn-carbon);
+    overflow: hidden;
+  }
+
+  /* Carbon face: bone pixel LCD on top, bone-outlined utility keys below. */
+  #screen {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 6px 8px;
+    background: var(--pn-carbon);
+    overflow: hidden;
+  }
+  #screen .lcd {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    border-radius: 8px;
+    overflow: hidden;
+    background: var(--pn-bone);
+    cursor: pointer;
+    box-shadow: inset 0 0 0 1px rgba(17, 17, 17, 0.10);
+  }
+  #scr {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    image-rendering: pixelated;
+  }
+  #screen .aux-row {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 0;
+  }
+
+  /* Six recessed utility keys: Like, Dislike, History, Open, Close, Mute. */
+  .hs-aux {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 20px;
+    padding: 0;
+    border: 1px solid var(--pn-bone);
+    border-radius: 5px;
+    background: transparent;
+    color: var(--pn-bone);
+    cursor: pointer;
+    outline: none;
+    -webkit-tap-highlight-color: transparent;
+    transition: background-color 0.12s ease, color 0.12s ease;
+  }
+  .hs-aux svg {
+    width: 12px;
+    height: 12px;
+    display: block;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.4;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    pointer-events: none;
+  }
+  .hs-aux:hover,
+  .hs-aux[aria-pressed="true"] { background: var(--pn-bone); color: var(--pn-carbon); }
+  .hs-aux:focus-visible { box-shadow: 0 0 0 2px var(--pn-bone); }
+
+  /* Library drawer: a paper slip between the carbon screen and the strip.
+     Height snaps (no height animation) so the LCD never resizes mid-slide. */
+  #queue::-webkit-scrollbar { width: 6px; }
+  #queue ::-webkit-scrollbar { width: 6px; }
+  #queue ::-webkit-scrollbar-track { background: rgba(17, 17, 17, 0.06); border-radius: 3px; }
+  #queue ::-webkit-scrollbar-thumb { background: rgba(17, 17, 17, 0.32); border-radius: 3px; }
+  #queue ::-webkit-scrollbar-thumb:hover { background: rgba(17, 17, 17, 0.52); }
+  #queue {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    height: 0;
+    padding: 0 8px;
+    overflow: hidden;
+    opacity: 0;
+    pointer-events: none;
+    background: var(--pn-bone);
+    color: var(--pn-carbon);
+    transition: opacity 0.16s ease;
+  }
+  #queue.on {
+    height: 148px;
+    padding: 7px 8px;
+    opacity: 1;
+    pointer-events: auto;
+    border-top: 1px solid var(--pn-carbon);
+  }
+  #queue .bar { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; flex: none; }
+  #queue input[type="search"] {
+    flex: 1 1 120px;
+    min-width: 0;
+    height: 24px;
+    padding: 0 6px;
+    border-radius: 6px;
+    outline: none;
+    background: transparent;
+    border: 1px solid var(--pn-carbon);
+    color: var(--pn-carbon);
+    font: 600 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+    letter-spacing: 0.04em;
+  }
+  #queue input::placeholder { color: var(--pn-ash); }
+  #queue input:focus { background: #ffffff; }
+  #queue .shuf {
+    flex: none;
+    height: 22px;
+    padding: 0 6px;
+    border-radius: 6px;
+    cursor: pointer;
+    font: 600 9px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+    letter-spacing: 0.08em;
+    white-space: nowrap;
+    color: var(--pn-carbon);
+    background: transparent;
+    border: 1px solid var(--pn-carbon);
+    outline: none;
+  }
+  #queue .shuf.on { color: var(--pn-bone); background: var(--pn-carbon); }
+  #queue .shuf.danger:hover { color: var(--pn-bone); background: #7a1f1f; border-color: #7a1f1f; }
+  #queue .close {
+    flex: none;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    line-height: 1;
+    border-radius: 6px;
+    cursor: pointer;
+    font: 14px/1 ui-sans-serif, system-ui, sans-serif;
+    color: var(--pn-carbon);
+    background: transparent;
+    border: 1px solid var(--pn-carbon);
+    outline: none;
+  }
+  #queue .close:hover { background: var(--pn-carbon); color: var(--pn-bone); }
+  #queue .shuf:focus-visible,
+  #queue .close:focus-visible { box-shadow: 0 0 0 2px var(--pn-carbon); }
+  #qrows { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  #qrows .row {
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
+    padding: 3px 4px;
+    border-radius: 5px;
+    cursor: pointer;
+    font-size: 11px;
+    color: var(--pn-carbon);
+  }
+  #qrows .row:hover { background: rgba(17, 17, 17, 0.07); }
+  #qrows .row.cur { background: var(--pn-carbon); color: var(--pn-bone); }
+  #qrows .row i {
+    font-style: normal;
+    color: inherit;
+    opacity: 0.6;
+    font-variant-numeric: tabular-nums;
+    width: 12px;
+    flex: none;
+  }
+  #qrows .row b {
+    font-weight: 600;
+    color: inherit;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #qrows .row.cur b { color: inherit; }
+  #qrows .row span {
+    color: inherit;
+    opacity: 0.62;
+    font-size: 10px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #qrows .empty { color: var(--pn-ash); font-size: 11px; padding: 6px 4px; }
+
+  /* Bone control strip: five transport keys, volume range, resize grip. */
+  #controls {
+    position: relative;
+    flex: 0 0 34px;
+    height: 34px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 8px;
+    background: var(--pn-bone);
+    color: var(--pn-carbon);
+    border-top: 1px solid var(--pn-carbon);
+    font: 600 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+    letter-spacing: 0.08em;
+  }
+  .hs-key {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 24px;
+    min-width: 26px;
+    padding: 0 6px;
+    border: 1px solid var(--pn-carbon);
+    border-radius: 6px;
+    background: transparent;
+    color: var(--pn-carbon);
+    cursor: pointer;
+    outline: none;
+    -webkit-tap-highlight-color: transparent;
+    transition: background-color 0.12s ease, color 0.12s ease;
+  }
+  .hs-key svg {
+    width: 12px;
+    height: 12px;
+    display: block;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.4;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    pointer-events: none;
+  }
+  .hs-key:hover,
+  .hs-key[aria-pressed="true"],
+  .hs-key.lamp-on { background: var(--pn-carbon); color: var(--pn-bone); }
+  .hs-key:focus-visible { box-shadow: 0 0 0 2px var(--pn-carbon); }
+  .vol-wrap {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    margin-left: 2px;
+    font: inherit;
+    letter-spacing: inherit;
+    white-space: nowrap;
+  }
+  #volTrack {
+    width: 64px;
+    height: 16px;
+    margin: 0;
+    padding: 0;
+    accent-color: var(--pn-carbon);
+    cursor: pointer;
+  }
+  #volTrack:focus-visible { outline: 2px solid var(--pn-carbon); outline-offset: 2px; }
+  #resize-grip {
+    flex: 0 0 auto;
+    width: 24px;
+    height: 24px;
+    margin-left: auto;
+    padding: 0;
+    border: 1px solid var(--pn-carbon);
+    border-radius: 6px;
+    cursor: nwse-resize;
+    touch-action: none;
+    -webkit-tap-highlight-color: transparent;
+    background:
+      linear-gradient(135deg, transparent 44%, var(--pn-carbon) 44%, var(--pn-carbon) 56%, transparent 56%),
+      linear-gradient(135deg, transparent 64%, var(--pn-ash) 64%, var(--pn-ash) 76%, transparent 76%);
+  }
+  #resize-grip.dragging { background-color: rgba(17, 17, 17, 0.10); }
+  html.standalone #resize-grip { display: none; }
+
+  @media (max-width: 360px) {
+    #controls { gap: 4px; padding: 0 5px; }
+    .hs-key { min-width: 24px; padding: 0 4px; }
+    .vol-label { display: none; }
+    #volTrack { width: 48px; }
+    #screen .aux-row { gap: 4px; }
+    .hs-aux { width: 24px; }
+  }
+  @media (max-width: 280px) {
+    #controls { flex-basis: 34px; height: 34px; gap: 3px; padding: 0 4px; }
+    .hs-key { min-width: 21px; height: 22px; padding: 0 3px; }
+    #volTrack { width: 34px; }
+    #resize-grip { width: 20px; height: 22px; }
+    #queue .bar { gap: 4px; }
+    #queue .shuf { padding: 0 4px; font-size: 8px; letter-spacing: 0.04em; }
+  }
+
+  /* Opened directly (not embedded): dark page, one card at 2:1 plus the
+     control strip, centred, instead of blowing up to the viewport. The
+     resize grip only exists inside the widget. */
+  html.standalone, html.standalone body { height: auto; min-height: 100%; }
+  html.standalone body {
+    display: block;
+    overflow: auto;
+    padding: max(24px, calc(50vh - 137px)) 24px 48px;
+    background: #0b0b0f;
+  }
+  html.standalone #card {
+    width: 480px;
+    height: 274px;
+    min-height: 0;
+    margin: 0 auto;
+    border-radius: 14px;
+    box-shadow: 0 0 0 10px var(--pn-paper), 0 24px 60px rgba(0, 0, 0, 0.55);
+  }
+  html.standalone.queue-open #card { height: 422px; }
+  html.standalone body::after {
+    content: "walkman-player · 480 × 240 · paper negative card";
+    position: fixed;
+    bottom: 12px;
+    left: 0;
+    right: 0;
+    text-align: center;
+    font: 11px/1 ui-monospace, monospace;
+    letter-spacing: 0.06em;
+    color: #5d6a74;
+  }
 </style>
 </head>
 <body>
 <div id="card">
-  <div id="stage">
-  <img id="poster" class="card-poster" src="/static/walkman/poster.webp" alt="" aria-hidden="true">
-  <model-viewer id="mv" data-src="/static/walkman/models/player-body-v3-lite.glb"
-    camera-orbit="0deg 90deg 0.4275m" min-camera-orbit="auto 78deg 0.2m" max-camera-orbit="auto 102deg 2m"
-    field-of-view="20deg" environment-image="/static/vendor/studio.hdr"
-    tone-mapping="aces" exposure="1" shadow-intensity="0"
-    interaction-prompt="none" disable-tap disable-pan disable-rotate alt="3D cassette music player">
-    <div class="hs-screen" slot="hotspot-screen" data-position="0 0.0275 0.0155">
-      <canvas id="scr" width="740" height="198"></canvas>
+  <div id="screen">
+    <div class="lcd" role="button" tabindex="0" aria-label="Toggle queue"><canvas id="scr" width="740" height="198"></canvas></div>
+    <div class="aux-row">
+      <button type="button" class="hs-aux" data-action="thumb_up" aria-label="Like this song" title="Like" aria-pressed="false">
+        <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M4 10.2H2.3V5.5H4zM4 10.2h4.3c.5 0 .9-.3 1-.8l.7-2.6c.2-.7-.3-1.2-.9-1.2H7.2l.4-2.1c.1-.6-.3-1.1-.9-1.1L4 6z"/></svg>
+      </button>
+      <button type="button" class="hs-aux" data-action="thumb_down" aria-label="Dislike this song" title="Dislike" aria-pressed="false">
+        <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M4 1.8H2.3v4.7H4zM4 1.8h4.3c.5 0 .9.3 1 .8l.7 2.6c.2.7-.3 1.2-.9 1.2H7.2l.4 2.1c.1.6-.3 1.1-.9 1.1L4 6z"/></svg>
+      </button>
+      <button type="button" class="hs-aux" data-action="history" aria-label="History" title="History" aria-pressed="false">
+        <svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4"/><path d="M6 3.6V6l1.7 1.1"/></svg>
+      </button>
+      <button type="button" class="hs-aux" data-action="open" aria-label="Open in Music Player" title="Open in Music Player" aria-pressed="false">
+        <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M7 2h3v3M10 2 5.6 6.4M8.5 7.4V10H2V3.5h2.6"/></svg>
+      </button>
+      <button type="button" class="hs-aux" data-action="close" aria-label="Close widget" title="Close widget" aria-pressed="false">
+        <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6"/></svg>
+      </button>
+      <button type="button" class="hs-aux" data-action="mute" aria-label="Mute" title="Mute / Unmute" aria-pressed="false">
+        <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4.7h1.8L6.5 2v8L3.8 7.3H2zM8.6 4.3a2.4 2.4 0 0 1 0 3.4M10 3a4.2 4.2 0 0 1 0 6"/></svg>
+      </button>
     </div>
-    <!-- 5 uniform compact transport key corner anchors (0.048 x 0.019 m at Y = -0.0535) -->
-    <div class="hs-anchor" slot="hotspot-a0t" data-position="-0.132 -0.044 0.0205"></div>
-    <div class="hs-anchor" slot="hotspot-a0b" data-position="-0.084 -0.063 0.0205"></div>
-    <div class="hs-anchor" slot="hotspot-a1t" data-position="-0.078 -0.044 0.0205"></div>
-    <div class="hs-anchor" slot="hotspot-a1b" data-position="-0.030 -0.063 0.0205"></div>
-    <div class="hs-anchor" slot="hotspot-a2t" data-position="-0.024 -0.044 0.0205"></div>
-    <div class="hs-anchor" slot="hotspot-a2b" data-position="0.024 -0.063 0.0205"></div>
-    <div class="hs-anchor" slot="hotspot-a3t" data-position="0.030 -0.044 0.0205"></div>
-    <div class="hs-anchor" slot="hotspot-a3b" data-position="0.078 -0.063 0.0205"></div>
-    <div class="hs-anchor" slot="hotspot-a4t" data-position="0.084 -0.044 0.0205"></div>
-    <div class="hs-anchor" slot="hotspot-a4b" data-position="0.132 -0.063 0.0205"></div>
-    <!-- 3D Volume Slider track anchors (0% left, 100% right, plate top/bottom) -->
-    <div class="hs-anchor" slot="hotspot-v0" data-position="0.038 -0.0302 0.019"></div>
-    <div class="hs-anchor" slot="hotspot-v1" data-position="0.114 -0.0302 0.019"></div>
-    <div class="hs-anchor" slot="hotspot-vt" data-position="0.076 -0.0212 0.015"></div>
-    <div class="hs-anchor" slot="hotspot-vb" data-position="0.076 -0.0358 0.015"></div>
-    <!-- 5 uniform compact transport keys -->
-    <button class="hs-key" slot="hotspot-k0" data-position="-0.108 -0.0535 0.0205" aria-label="Previous"></button>
-    <button class="hs-key" slot="hotspot-k1" data-position="-0.054 -0.0535 0.0205" aria-label="Play"></button>
-    <button class="hs-key" slot="hotspot-k2" data-position="0 -0.0535 0.0205" aria-label="Stop"></button>
-    <button class="hs-key" slot="hotspot-k3" data-position="0.054 -0.0535 0.0205" aria-label="Next"></button>
-    <button class="hs-key" slot="hotspot-k4" data-position="0.108 -0.0535 0.0205" aria-label="Queue"></button>
-    <!-- 6 recessed secondary utility keys: Like, Dislike, History, Open, Close, Mute -->
-    <button class="hs-aux" slot="hotspot-x0" data-position="-0.1215 -0.0285 0.0185" aria-label="Like this song" title="Like"></button>
-    <button class="hs-aux" slot="hotspot-x1" data-position="-0.0965 -0.0285 0.0185" aria-label="Dislike this song" title="Dislike"></button>
-    <button class="hs-aux" slot="hotspot-x2" data-position="-0.0715 -0.0285 0.0185" aria-label="History" title="History"></button>
-    <button class="hs-aux" slot="hotspot-x3" data-position="-0.0465 -0.0285 0.0185" aria-label="Open in Music Player" title="Open in Music Player"></button>
-    <button class="hs-aux" slot="hotspot-x4" data-position="-0.0215 -0.0285 0.0185" aria-label="Close widget" title="Close widget"></button>
-    <button class="hs-aux" slot="hotspot-x5" data-position="0.0035 -0.0285 0.0185" aria-label="Mute" title="Mute / Unmute"></button>
-  </model-viewer>
-  <div id="volTrack" role="slider" tabindex="0" aria-label="Volume"
-       aria-valuemin="0" aria-valuemax="100" aria-valuenow="78" title="Drag or scroll to adjust volume"></div>
-  <div id="cornerGrip" class="corner-grip" role="separator" aria-label="Drag to resize" title="Drag to resize"></div>
-  <div class="lamp" data-k="0"></div>
-  <div class="lamp" data-k="1"></div>
-  <div class="lamp" data-k="2"></div>
-  <div class="lamp" data-k="3"></div>
-  <div class="lamp" data-k="4"></div>
-  <div class="lamp" data-k="5"></div>
-  <div class="lamp" data-k="6"></div>
-  <div class="lamp" data-k="7"></div>
-  <div class="lamp" data-k="8"></div>
-  <div class="lamp" data-k="9"></div>
-  <div class="lamp" data-k="10"></div>
-  <div class="lamp" data-k="11"></div>
-  </div><!-- /stage -->
-  <div id="queue">
+  </div>
+  <div id="queue" inert aria-hidden="true">
     <div class="bar">
       <input id="qsearch" type="search" placeholder="Search queue or type mix…" aria-label="Search queue or request mix">
-      <button class="shuf" id="qmix" title="Start mix from query">MIX</button>
-      <button class="shuf" id="qmore" title="Queue more like current song">MORE</button>
-      <button class="shuf" id="qendless" aria-pressed="false" title="Toggle endless mix auto-refill">ENDLESS</button>
-      <button class="shuf danger" id="qblock" title="Never play current artist">BLOCK</button>
-      <button class="shuf" id="qshuffle" aria-pressed="false" title="Shuffle">SHUF</button>
-      <button class="close" id="qclose" aria-label="Close library" title="Close">×</button>
+      <button type="button" class="shuf" id="qmix" title="Start mix from query">MIX</button>
+      <button type="button" class="shuf" id="qmore" title="Queue more like current song">MORE</button>
+      <button type="button" class="shuf" id="qendless" aria-pressed="false" title="Toggle endless mix auto-refill">ENDLESS</button>
+      <button type="button" class="shuf danger" id="qblock" title="Never play current artist">BLOCK</button>
+      <button type="button" class="shuf" id="qshuffle" aria-pressed="false" title="Shuffle">SHUF</button>
+      <button type="button" class="close" id="qclose" aria-label="Close library" title="Close">×</button>
     </div>
     <div id="qrows"></div>
+  </div>
+  <div id="controls">
+    <button type="button" class="hs-key" data-action="prev" aria-label="Previous" title="Previous" aria-pressed="false">
+      <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 2.5v7M9.5 2.5v7L4.5 6z"/></svg>
+    </button>
+    <button type="button" class="hs-key" data-action="play" aria-label="Play" title="Play / Pause" aria-pressed="false">
+      <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M4 2.5v7L9.5 6z"/></svg>
+    </button>
+    <button type="button" class="hs-key" data-action="stop" aria-label="Stop" title="Stop" aria-pressed="false">
+      <svg viewBox="0 0 12 12" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1"/></svg>
+    </button>
+    <button type="button" class="hs-key" data-action="next" aria-label="Next" title="Next" aria-pressed="false">
+      <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M9 2.5v7M2.5 2.5v7L7.5 6z"/></svg>
+    </button>
+    <button type="button" class="hs-key" data-action="queue" aria-label="Queue" title="Queue" aria-expanded="false">
+      <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 3.5h7M2.5 6h7M2.5 8.5h5"/></svg>
+    </button>
+    <label class="vol-wrap" title="Volume">
+      <span class="vol-label">VOL</span>
+      <input id="volTrack" type="range" min="0" max="100" step="1" value="78" aria-label="Volume">
+    </label>
+    <button type="button" id="resize-grip" aria-label="Resize" aria-describedby="resize-help" title="Drag to resize · double-click to reset"></button>
+    <span id="resize-help" hidden>Use arrow keys to resize. Enter or Space resets the size.</span>
   </div>
 </div>
 
 <script>
 const $ = id => document.getElementById(id);
-const mv = $('mv');
 const CW = 6, CH = 7;
-const GLASS_W = 0.232, GLASS_H = 0.062;
+const MARGIN = 6;   // backing px of padding inside the LCD
+const BG = [241, 240, 234], INK = [17, 17, 17];   // bone LCD, carbon ink
 const BACKING = Math.min(Math.max(Math.ceil(window.devicePixelRatio || 1), 1), 2);
-const MARGIN = 6;   // backing px of padding inside the glass
-const BG = [10, 16, 9], INK = [255, 210, 118];
-
-// 3D Volume Fader track endpoints in glTF metres (matches build_body.py)
-const VOL_X0 = 0.038;
-const VOL_X1 = 0.114;
-const VOL_KNOB_W_M = 0.0148;
-const VOL_KNOB_H_M = 0.0092;
 
 const FONT = {
   ' ':'00000/00000/00000/00000/00000/00000/00000',
@@ -268,6 +482,8 @@ const FONT = {
 const FONT_ROWS = Object.fromEntries(Object.entries(FONT).map(([k, v]) => [k, v.split('/')]));
 const SCRAMBLE_POOL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#%&*+'.split('').map(c => FONT_ROWS[c] || FONT_ROWS['-']);
 const DEFAULTS = {
+  id: '',
+  libraryMode: 'queue',
   title: 'Buckethead — Soothsayer',
   artist: 'Buckethead',
   duration: 242,
@@ -293,6 +509,7 @@ const DEFAULTS = {
 const DRIVEN = new URLSearchParams(location.search).get('driven') === '1';
 let state = { ...DEFAULTS };
 let last = performance.now(), queueOpen = false;
+let released = false;
 
 function glyphs(str){
   const out = [];
@@ -310,19 +527,22 @@ function drawText(ctx, str, x, y, color, s = 1){
         if (rows[r][c] === '1') ctx.fillRect(x + i * CW * s + c * s, y + r * s, s, s);
   }
 }
-function fitScale(W, H, strings){
+const ROW_GAP = 8;
+function fitScale(W, H, strings, sharedRows = []){
   const n = Math.max(1, ...strings.map(t => t.length));
-  const byWidth = Math.floor((W - 2 * MARGIN) / (CW * n));
+  let byWidth = Math.floor((W - 2 * MARGIN) / (CW * n));
+  for (const [a, b] of sharedRows){
+    const needed = textWidth(a, 1) + ROW_GAP + textWidth(b, 1);
+    byWidth = Math.min(byWidth, Math.floor((W - 2 * MARGIN) / Math.max(1, needed)));
+  }
   const byHeight = Math.floor((H - 2 * MARGIN) / 33);
   return Math.max(1, Math.min(6, byWidth, byHeight));
 }
-
 /* ---- title change: the LCD dissolves into the new title ---- */
 const SCRAMBLE_MS = 620;
 let scramble = null;   // { from, to, t0 }
 let lastLabel = null;
 let lastDrawKey = '';
-let cachedWashH = 0, cachedWash = null;
 
 function scrambleHash(i, r, c, frame){
   let h = (i * 73856093) ^ (r * 19349663) ^ (c * 83492791) ^ (frame * 2654435761);
@@ -357,7 +577,10 @@ function drawScramble(ctx, from, to, x, y, color, s, p, frame){
   }
 }
 
+/* Pure canvas work: reads only the backing size, never layout, so a tick can
+   redraw without touching the DOM. */
 function drawScreen(force = false){
+  if (released) return;
   const scr = $('scr');
   const W = scr.width, H = scr.height;
   if (!W || !H) return;
@@ -366,7 +589,7 @@ function drawScreen(force = false){
   const time = `${f(state.position)} / ${f(state.duration)}`;
   const effVol = state.muted ? 0 : Math.round((state.volume ?? 0.78) * 100);
   const st = state.playing ? 'PLAY' : 'PAUSE';
-  let label = state.title.toUpperCase();
+  let label = String(state.title ?? '').toUpperCase();
 
   if (lastLabel !== null && label !== lastLabel) {
     scramble = { from: lastLabel, to: label, t0: performance.now() };
@@ -393,21 +616,16 @@ function drawScreen(force = false){
   const ctx = scr.getContext('2d');
   ctx.fillStyle = `rgb(${BG})`;
   ctx.fillRect(0, 0, W, H);
-  if (cachedWashH !== H || !cachedWash){
-    cachedWashH = H;
-    cachedWash = ctx.createLinearGradient(0, 0, 0, H);
-    cachedWash.addColorStop(0, 'rgba(255,190,90,.09)');
-    cachedWash.addColorStop(1, 'rgba(255,190,90,.02)');
-  }
-  ctx.fillStyle = cachedWash;
-  ctx.fillRect(0, 0, W, H);
 
-  const s = fitScale(W, H, [label, time, st, scramble ? scramble.from : label]);
-  if (textWidth(label, s) > W - 2 * MARGIN){
-    const maxChars = Math.floor((W - 2 * MARGIN + s) / (CW * s));
-    label = label.slice(0, Math.max(0, maxChars - 2)) + '..';
-    if (scramble) scramble.to = label;
-  }
+  const shown = scramble ? scramble.from : label;
+  const s = fitScale(
+    W, H, [shown, label, time, st, 'SIDE A', bottomRight],
+    [[time, st], ['SIDE A', bottomRight]]
+  );
+  const maxChars = Math.floor((W - 2 * MARGIN + s) / (CW * s));
+  const clip = t => t.length > maxChars ? t.slice(0, Math.max(0, maxChars - 2)) + '..' : t;
+  label = clip(label);
+  if (scramble){ scramble.from = clip(scramble.from); scramble.to = label; }
 
   const ink = `rgb(${INK})`;
   const top = Math.floor((H - 33 * s) / 2);
@@ -420,216 +638,50 @@ function drawScreen(force = false){
   drawText(ctx, time, MARGIN, top + 10 * s, ink, s);
   drawText(ctx, st, W - MARGIN - textWidth(st, s), top + 10 * s, ink, s);
 
-  const pitch = Math.floor((W - 2 * MARGIN) / cells);
+  const pitch = Math.max(1, Math.floor((W - 2 * MARGIN) / cells));
   const cw = Math.max(1, pitch - Math.max(1, Math.round(pitch * 0.25)));
   for (let i = 0; i < cells; i++){
-    ctx.fillStyle = i < filled ? ink : 'rgba(255,210,118,.20)';
+    ctx.fillStyle = i < filled ? ink : 'rgba(17,17,17,.16)';
     ctx.fillRect(MARGIN + i * pitch, top + 20 * s, cw, 3 * s);
   }
-  drawText(ctx, 'SIDE A', MARGIN, top + 26 * s, 'rgba(255,210,118,.85)', s);
-  drawText(ctx, bottomRight, W - MARGIN - textWidth(bottomRight, s), top + 26 * s, 'rgba(255,210,118,.85)', s);
+  drawText(ctx, 'SIDE A', MARGIN, top + 26 * s, 'rgba(17,17,17,.72)', s);
+  drawText(ctx, bottomRight, W - MARGIN - textWidth(bottomRight, s), top + 26 * s, 'rgba(17,17,17,.72)', s);
 }
 
-/* ---- Move the real 3D VOL_KNOB mesh inside model-viewer's Three.js scene ---- */
-let cachedKnob = null, cachedScene = null;
-function getThreeKnob(){
-  if (cachedKnob && cachedScene) return { knob: cachedKnob, scene: cachedScene };
-  const syms = Object.getOwnPropertySymbols(mv);
-  const sceneSym = syms.find(s => s.description === 'scene');
-  if (!sceneSym || !mv[sceneSym]) return null;
-  const scene = mv[sceneSym];
-  const knob = scene.getObjectByName ? scene.getObjectByName('VOL_KNOB') : null;
-  if (!knob) return null;
-  cachedScene = scene;
-  cachedKnob = knob;
-  return { knob, scene };
+/* ---- LCD backing store: sized from the bone panel, redrawn on resize ---- */
+function fitCanvas(){
+  const scr = $('scr');
+  if (!scr || released) return;
+  const r = scr.getBoundingClientRect();
+  const w = Math.max(1, Math.round(r.width * BACKING));
+  const h = Math.max(1, Math.round(r.height * BACKING));
+  if (scr.width === w && scr.height === h) return;
+  scr.width = w;
+  scr.height = h;
+  drawScreen(true);
 }
-
-function syncVolume3D(){
-  const eff = state.muted ? 0 : Math.max(0, Math.min(1, state.volume ?? 0.78));
-  const x3d = VOL_X0 + eff * (VOL_X1 - VOL_X0);
-  const found = getThreeKnob();
-  if (found){
-    found.knob.position.x = x3d;
-    if (found.knob.updateMatrix) found.knob.updateMatrix();
-    if (found.knob.updateMatrixWorld) found.knob.updateMatrixWorld(true);
-    if (found.scene.queueRender) found.scene.queueRender();
-  }
-  const vt = $('volTrack');
-  if (vt) vt.setAttribute('aria-valuenow', String(Math.round(eff * 100)));
+let lcdObserver = null;
+if (typeof ResizeObserver !== 'undefined') {
+  lcdObserver = new ResizeObserver(fitCanvas);
+  const lcd = document.querySelector('#screen .lcd');
+  if (lcd) lcdObserver.observe(lcd);
 }
-
-/* hotspots keep a fixed CSS size; the glass is 0.232 x 0.062 m of a 0.216 m key span,
-   so the overlay is sized from the projected keys and supersampled up to 2x.
-   All DOM reads are batched before any style writes to avoid layout thrashing. */
-const KEY_SPAN = 0.216;
-const DOM = {
-  stage: $('stage'),
-  hsScreen: document.querySelector('.hs-screen'),
-  scr: $('scr'),
-  keys: [...document.querySelectorAll('.hs-key')],
-  aux: [...document.querySelectorAll('.hs-aux')],
-  lamps: [...document.querySelectorAll('.lamp')],
-  anchors: Array.from({ length: 5 }, (_, i) => [
-    document.querySelector(`[slot="hotspot-a${i}t"]`),
-    document.querySelector(`[slot="hotspot-a${i}b"]`),
-  ]),
-  v0: document.querySelector('[slot="hotspot-v0"]'),
-  v1: document.querySelector('[slot="hotspot-v1"]'),
-  vt: document.querySelector('[slot="hotspot-vt"]'),
-  vb: document.querySelector('[slot="hotspot-vb"]'),
-  volTrack: $('volTrack'),
-};
-
-function setBoxStyle(el, l, t, w, h, br){
-  const ls = l + 'px', ts = t + 'px', ws = w + 'px', hs = h + 'px';
-  if (el.style.left !== ls) el.style.left = ls;
-  if (el.style.top !== ts) el.style.top = ts;
-  if (el.style.width !== ws) el.style.width = ws;
-  if (el.style.height !== hs) el.style.height = hs;
-  if (br !== undefined){
-    const brs = br + 'px';
-    if (el.style.borderRadius !== brs) el.style.borderRadius = brs;
-  }
-}
-
-function syncScreen(){
-  const { hsScreen: el, scr, keys: ks, aux, lamps: lampEls, anchors, v0, v1, vt, vb, volTrack: trackEl, stage } = DOM;
-  if (!el || !scr || ks.length < 2 || !stage) return;
-
-  // Pass 1: READ all layout rects before any DOM mutation.
-  const card = stage.getBoundingClientRect();
-  const keyRects = ks.map(k => k.getBoundingClientRect());
-  const cx = keyRects.map(r => r.left + r.width / 2);
-  const span = Math.max(...cx) - Math.min(...cx);
-  if (span <= 0) return;
-  const pxPerM = span / KEY_SPAN;
-
-  const anchorRects = anchors.map(([a, b]) => (a && b ? [a.getBoundingClientRect(), b.getBoundingClientRect()] : null));
-  const auxRects = aux.map(x => x.getBoundingClientRect());
-  const r0 = v0 ? v0.getBoundingClientRect() : null;
-  const r1 = v1 ? v1.getBoundingClientRect() : null;
-  const rt = vt ? vt.getBoundingClientRect() : null;
-  const rb = vb ? vb.getBoundingClientRect() : null;
-
-  // Pass 2: WRITE only changed styles.
-  // All 5 bottom transport keys are uniform at 0.048 x 0.019 m
-  const kh = Math.max(8, Math.round(0.019 * pxPerM));
-  const kw = Math.max(12, Math.round(0.048 * pxPerM));
-  const kwPx = kw + 'px', khPx = kh + 'px';
-  for (let i = 0; i < ks.length; i++){
-    const k = ks[i];
-    if (k.style.width !== kwPx || k.style.height !== khPx){
-      k.style.width = kwPx;
-      k.style.height = khPx;
-      k.style.setProperty('--key-h', khPx);
-    }
-  }
-  // Secondary utility caps are 0.021 x 0.0125 m
-  const aw = Math.max(14, Math.round(0.021 * pxPerM));
-  const ah = Math.max(11, Math.round(0.0125 * pxPerM));
-  const awPx = aw + 'px', ahPx = ah + 'px';
-  for (let i = 0; i < aux.length; i++){
-    const a = aux[i];
-    if (a.style.width !== awPx || a.style.height !== ahPx){
-      a.style.width = awPx;
-      a.style.height = ahPx;
-    }
-  }
-
-  for (let i = 0; i < lampEls.length; i++){
-    const lamp = lampEls[i];
-    let l, t, w, h;
-    if (i < 5){
-      const pair = anchorRects[i];
-      if (!pair) continue;
-      const [ra, rbA] = pair;
-      l = Math.round(ra.left - card.left); t = Math.round(ra.top - card.top);
-      w = Math.round(rbA.left - ra.left); h = Math.round(rbA.top - ra.top);
-    } else if (i < 11){
-      const r = auxRects[i - 5];
-      if (!r) continue;
-      l = Math.round(r.left - card.left); t = Math.round(r.top - card.top);
-      w = Math.round(r.width); h = Math.round(r.height);
-    } else {
-      if (!r0 || !r1) continue;
-      const eff = state.muted ? 0 : Math.max(0, Math.min(1, state.volume ?? 0.78));
-      const knobCx = r0.left + eff * (r1.left - r0.left);
-      const knobCy = r0.top + eff * (r1.top - r0.top);
-      w = Math.max(10, Math.round(VOL_KNOB_W_M * pxPerM));
-      h = Math.max(7, Math.round(VOL_KNOB_H_M * pxPerM));
-      l = Math.round(knobCx - card.left - w / 2);
-      t = Math.round(knobCy - card.top - h / 2);
-    }
-    if (w <= 0 || h <= 0) continue;
-    setBoxStyle(lamp, l, t, w, h, Math.max(2, Math.round(h * 0.18)));
-  }
-
-  if (r0 && r1 && rt && rb && trackEl){
-    const padX = Math.round(0.009 * pxPerM);
-    const left = Math.round(Math.min(r0.left, r1.left) - card.left - padX);
-    const right = Math.round(Math.max(r0.left, r1.left) - card.left + padX);
-    const top = Math.round(Math.min(rt.top, rb.top) - card.top - 2);
-    const bottom = Math.round(Math.max(rt.top, rb.top) - card.top + 2);
-    setBoxStyle(trackEl, left, top, Math.max(24, right - left), Math.max(12, bottom - top));
-  }
-
-  const w = Math.max(40, Math.round(GLASS_W * pxPerM));
-  const h = Math.max(20, Math.round(GLASS_H * pxPerM));
-  const wPx = w + 'px', hPx = h + 'px';
-  if (el.style.width !== wPx || el.style.height !== hPx){
-    el.style.width = wPx;
-    el.style.height = hPx;
-  }
-  const bw = w * BACKING, bh = h * BACKING;
-  if (scr.width !== bw || scr.height !== bh){
-    scr.width = bw;
-    scr.height = bh;
-    drawScreen(true);
-  }
-}
-
-let syncRaf = 0;
-function scheduleSyncScreen(){
-  if (syncRaf) return;
-  syncRaf = requestAnimationFrame(() => {
-    syncRaf = 0;
-    syncScreen();
-  });
-}
-mv.addEventListener('camera-change', scheduleSyncScreen);
-mv.addEventListener('load', () => {
-  mv.setAttribute('data-loaded', '1');
-  cachedKnob = null; cachedScene = null;
-  syncVolume3D();
-  syncScreen();
-  requestAnimationFrame(() => {
-    const poster = $('poster');
-    if (poster) poster.classList.add('hidden');
-    syncScreen();
-    drawScreen(true);
-  });
-  setTimeout(() => { syncVolume3D(); syncScreen(); }, 80);
-});
-addEventListener('resize', scheduleSyncScreen);
-if (typeof ResizeObserver !== 'undefined' && DOM.stage) {
-  new ResizeObserver(scheduleSyncScreen).observe(DOM.stage);
-}
-
-/* ---- audio ---- */
-let ac = null;
+addEventListener('resize', fitCanvas);
+/* ---- audio (lazy: the context is created on the first key press) ---- */
+let audioCtx = null;
 function click(soft){
+  if (released) return;
   try {
-    ac = ac || new (window.AudioContext || window.webkitAudioContext)();
-    if (ac.state === 'suspended') ac.resume();
-    const n = 0.03, buf = ac.createBuffer(1, Math.floor(ac.sampleRate * n), ac.sampleRate);
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const n = 0.03, buf = audioCtx.createBuffer(1, Math.floor(audioCtx.sampleRate * n), audioCtx.sampleRate);
     const d = buf.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, 3);
-    const src = ac.createBufferSource(); src.buffer = buf;
-    const bp = ac.createBiquadFilter(); bp.type = 'bandpass';
+    const src = audioCtx.createBufferSource(); src.buffer = buf;
+    const bp = audioCtx.createBiquadFilter(); bp.type = 'bandpass';
     bp.frequency.value = soft ? 1200 : 1900; bp.Q.value = 1.3;
-    const g = ac.createGain(); g.gain.value = soft ? 0.12 : 0.18;
-    src.connect(bp).connect(g).connect(ac.destination);
+    const g = audioCtx.createGain(); g.gain.value = soft ? 0.12 : 0.18;
+    src.connect(bp).connect(g).connect(audioCtx.destination);
     src.start();
   } catch (e) {}
 }
@@ -637,26 +689,24 @@ function click(soft){
 /* ---- controls ---- */
 const ACTIONS = ['prev', 'play', 'stop', 'next', 'queue'];
 const FLASH_MS = 900;      // every key except play lights for this long
-const lamps = () => [...document.querySelectorAll('.lamp')];
 const keys = () => [...document.querySelectorAll('.hs-key')];
 const pulseTimers = [0, 0, 0, 0, 0];
-let volLampTimer = 0;
 function emit(msg){
+  if (released) return;
   try { parent.postMessage({ type: 'walkman', ...msg }, '*'); } catch (e) {}
 }
 
 /* ---- resize from the bottom-right corner grip ----
-   The deck has no frame and the model-viewer body is not a grip: only the
-   small corner grip starts a resize. It captures the pointer (capture keeps
-   delivering moves after the cursor leaves the iframe) and posts the delta to
-   the host widget, which sets a continuous pixel width and derives height.
+   The grip captures the pointer (so moves keep arriving after the cursor
+   leaves the iframe) and posts the delta to the host widget, which sets a
+   continuous pixel width and derives the height.
 
    Deltas use screenX/screenY, not clientX/clientY: a widening widget can wrap
    to another grid row and move this iframe, which would shift every clientX
-   mid-drag and oscillate the size. screenX is the page coordinate (verified:
-   clientX + the iframe's page offset) and does not move with layout. */
+   mid-drag and oscillate the size. screenX is the page coordinate and does
+   not move with layout. */
 if (window.self !== window.top){
-  const grip = $('cornerGrip');
+  const grip = $('resize-grip');
   let gripDrag = null;
   let lastMovedAt = 0;
   const px = e => (typeof e.screenX === 'number' ? e.screenX : e.clientX);
@@ -672,7 +722,7 @@ if (window.self !== window.top){
   };
   if (grip) {
     grip.addEventListener('pointerdown', e => {
-      if (e.button !== 0) return;
+      if (released || e.button !== 0) return;
       gripDrag = { id: e.pointerId, x: px(e), y: py(e), moved: false };
       try { grip.setPointerCapture(e.pointerId); } catch (err) {}
       grip.classList.add('dragging');
@@ -698,21 +748,47 @@ if (window.self !== window.top){
     // Double-click the grip to drop a saved size and go back to width-derived.
     // A drag that ends in two rapid clicks must not read as a reset.
     grip.addEventListener('dblclick', e => {
-      if (performance.now() - lastMovedAt < 400) return;
+      if (released || performance.now() - lastMovedAt < 400) return;
       e.preventDefault();
       emit({ action: 'resize', phase: 'reset' });
+    });
+    const nudge = (dx, dy) => {
+      emit({ action: 'resize', phase: 'start', dx: 0, dy: 0 });
+      emit({ action: 'resize', phase: 'move', dx, dy });
+      emit({ action: 'resize', phase: 'end', dx, dy, moved: true });
+    };
+    grip.addEventListener('keydown', e => {
+      if (released) return;
+      const step = e.shiftKey ? 48 : 24;
+      let dx = 0, dy = 0;
+      if (e.key === 'ArrowLeft') dx = -step;
+      else if (e.key === 'ArrowRight') dx = step;
+      else if (e.key === 'ArrowUp') dy = -step;
+      else if (e.key === 'ArrowDown') dy = step;
+      else if (e.key === 'Enter' || e.key === ' ' || e.key === 'Home') {
+        e.preventDefault();
+        e.stopPropagation();
+        emit({ action: 'resize', phase: 'reset' });
+        return;
+      } else return;
+      e.preventDefault();
+      e.stopPropagation();
+      nudge(dx, dy);
     });
   }
 }
 
+function setLamp(k, on){
+  if (k.dataset && k.dataset.action === 'queue') k.classList.toggle('lamp-on', on);
+  else k.setAttribute('aria-pressed', on ? 'true' : 'false');
+}
 function lampOn(i, ms = Infinity){
-  lamps().forEach((l, n) => { if (n < 5) l.classList.toggle('on', n === i); });
-  keys().forEach((k, n) => k.setAttribute('aria-pressed', n === i ? 'true' : 'false'));
+  keys().forEach((k, n) => setLamp(k, n === i));
   if (i >= 0) clearTimeout(pulseTimers[i]);
   if (i >= 0 && ms !== Infinity){
     pulseTimers[i] = setTimeout(() => {
-      lamps()[i].classList.remove('on');
-      keys()[i].setAttribute('aria-pressed', 'false');
+      const k = keys()[i];
+      if (k) setLamp(k, false);
       if (state.playing) lampOn(1, Infinity);
     }, ms);
   }
@@ -724,8 +800,6 @@ const auxTimers = [0, 0, 0, 0, 0, 0];
 const auxKeys = () => [...document.querySelectorAll('.hs-aux')];
 
 function auxOn(i, on){
-  const l = lamps()[5 + i];
-  if (l) l.classList.toggle('on', on);
   const k = auxKeys()[i];
   if (k) k.setAttribute('aria-pressed', on ? 'true' : 'false');
 }
@@ -742,16 +816,19 @@ function flashAux(i, ms = 450){
   clearTimeout(auxTimers[i]);
   auxTimers[i] = setTimeout(syncAux, ms);
 }
-function flashVolLamp(ms = 650){
-  const l = lamps()[11];
-  if (!l) return;
-  l.classList.add('on');
-  clearTimeout(volLampTimer);
-  volLampTimer = setTimeout(() => l.classList.remove('on'), ms);
+
+function syncVolumeUI(){
+  const track = $('volTrack');
+  if (!track) return;
+  const eff = state.muted ? 0 : Math.max(0, Math.min(1, state.volume ?? 0.78));
+  const v = String(Math.round(eff * 100));
+  if (track.value !== v) track.value = v;
+  track.setAttribute('aria-valuetext', state.muted ? 'Muted' : `${Math.round(eff * 100)}%`);
 }
 
 let lastDetent = Math.round((state.volume ?? 0.78) * 10);
 function setVolume(v, emitChange = true){
+  if (released) return;
   const clamped = Math.max(0, Math.min(1, Number(v) || 0));
   state.volume = clamped;
   if (clamped > 0){
@@ -766,16 +843,15 @@ function setVolume(v, emitChange = true){
     click(true);
   }
   syncAux();
-  syncVolume3D();
-  syncScreen();
+  syncVolumeUI();
   drawScreen();
-  flashVolLamp();
   if (emitChange){
     emit({ action: 'volume', volume: state.volume, muted: state.muted, state: { ...state } });
   }
 }
 
 function pressAux(i){
+  if (released) return;
   click(true);
   const a = AUX_ACTIONS[i];
   flashAux(i);
@@ -790,18 +866,15 @@ function pressAux(i){
       state.muted = true;
     }
     syncAux();
-    syncVolume3D();
-    syncScreen();
+    syncVolumeUI();
     drawScreen();
-    flashVolLamp();
   }
   emit({ action: a, volume: state.volume, muted: state.muted, state: { ...state } });
 }
-
 function step(dir){
-  const lib = state.library;
+  const lib = Array.isArray(state.library) ? state.library : [];
   if (!lib.length) return;
-  const cur = lib.findIndex(t => `${t.artist} — ${t.title}` === state.title);
+  const cur = lib.findIndex(isCurrentTrack);
   let i;
   if (state.shuffle){
     i = Math.floor(Math.random() * lib.length);
@@ -812,11 +885,13 @@ function step(dir){
   load(i);
 }
 function load(i){
+  if (released) return;
   const t = state.library[i];
   if (!t) return;
   state.playing = true;
   lampOn(1, Infinity);
   if (!DRIVEN){
+    state.id = trackId(t);
     state.title = `${t.artist} — ${t.title}`;
     state.artist = t.artist;
     state.duration = t.duration || state.duration;
@@ -825,10 +900,14 @@ function load(i){
     ensureTick();
   }
   if (queueOpen) renderQueue();
-  emit({ action: 'select', index: i, state: { ...state } });
+  emit({
+    action: 'select', index: i, id: trackId(t),
+    libraryMode: state.libraryMode || 'queue', state: { ...state },
+  });
 }
 
 function press(i){
+  if (released) return;
   click(i !== 4);
   const action = ACTIONS[i];
   if (action === 'queue'){
@@ -859,57 +938,35 @@ function press(i){
 document.querySelectorAll('.hs-key').forEach((k, i) => {
   k.addEventListener('click', e => { e.stopPropagation(); press(i); });
 });
-document.querySelector('.hs-screen').addEventListener('click', () => { press(4); });
+document.querySelector('#screen .lcd').addEventListener('click', () => { press(4); });
+document.querySelector('#screen .lcd').addEventListener('keydown', e => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  e.preventDefault();
+  e.stopPropagation();
+  press(4);
+});
 document.querySelectorAll('.hs-aux').forEach((k, i) => {
   k.addEventListener('click', e => { e.stopPropagation(); pressAux(i); });
 });
 
-/* ---- Volume Slider Drag / Click / Wheel / Keyboard ---- */
+/* ---- Volume range: input, wheel; the global shortcuts skip it ---- */
 const volTrack = $('volTrack');
-let draggingVol = false;
-function volFromClientX(clientX){
-  const v0 = document.querySelector('[slot="hotspot-v0"]');
-  const v1 = document.querySelector('[slot="hotspot-v1"]');
-  if (!v0 || !v1) return state.volume ?? 0.78;
-  const x0 = v0.getBoundingClientRect().left;
-  const x1 = v1.getBoundingClientRect().left;
-  if (Math.abs(x1 - x0) < 4) return state.volume ?? 0.78;
-  return Math.max(0, Math.min(1, (clientX - x0) / (x1 - x0)));
-}
-volTrack.addEventListener('pointerdown', e => {
-  e.preventDefault();
-  e.stopPropagation();
-  draggingVol = true;
-  try { volTrack.setPointerCapture(e.pointerId); } catch (_) {}
-  setVolume(volFromClientX(e.clientX), true);
-});
-volTrack.addEventListener('pointermove', e => {
-  if (!draggingVol) return;
-  setVolume(volFromClientX(e.clientX), true);
-});
-volTrack.addEventListener('pointerup', e => {
-  if (!draggingVol) return;
-  draggingVol = false;
-  try { volTrack.releasePointerCapture(e.pointerId); } catch (_) {}
+volTrack.addEventListener('input', () => {
+  setVolume(Number(volTrack.value) / 100, true);
 });
 volTrack.addEventListener('wheel', e => {
+  if (released) return;
   e.preventDefault();
+  const cur = state.muted ? 0 : (state.volume ?? 0.78);
   const delta = (e.deltaY < 0 || e.deltaX > 0) ? 0.05 : -0.05;
-  setVolume((state.muted ? 0 : (state.volume ?? 0.78)) + delta, true);
+  setVolume(cur + delta, true);
 }, { passive: false });
-volTrack.addEventListener('keydown', e => {
-  if (e.key === 'ArrowRight' || e.key === 'ArrowUp'){
-    e.preventDefault();
-    setVolume((state.muted ? 0 : (state.volume ?? 0.78)) + 0.05, true);
-  } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown'){
-    e.preventDefault();
-    setVolume((state.muted ? 0 : (state.volume ?? 0.78)) - 0.05, true);
-  }
-});
 
 addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' || e.target === volTrack) return;
+  if (released) return;
   const k = e.key.toLowerCase();
+  if (k === ' ' && e.target.closest?.('button')) return;
   if (k === ' '){ e.preventDefault(); press(1); }
   else if (k === 'arrowleft') press(0);
   else if (k === 'arrowright') press(3);
@@ -921,30 +978,65 @@ addEventListener('keydown', e => {
 
 /* ---- library panel ---- */
 function esc(x){ return String(x).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function trackLabel(t){ return `${t.artist} — ${t.title}`; }
+function trackId(t){ return t && t.id !== undefined && t.id !== null ? String(t.id) : ''; }
+function trackKey(t){ const id = trackId(t); return id ? `id:${id}` : trackLabel(t); }
+function isCurrentTrack(t){
+  const id = trackId(t);
+  return id && state.id ? id === String(state.id) : trackLabel(t) === state.title;
+}
 function renderQueue(){
+  if (released) return;
   const q = ($('qsearch').value || '').trim().toLowerCase();
-  const hits = state.library
+  const hits = (state.library || [])
     .map((t, i) => ({ t, i }))
     .filter(({ t }) => !q || `${t.artist} ${t.title}`.toLowerCase().includes(q));
-  $('qrows').innerHTML = hits.length
-    ? hits.map(({ t, i }) => {
-        const cur = `${t.artist} — ${t.title}` === state.title;
-        return `<div class="row${cur ? ' cur' : ''}" data-i="${i}"><i>${cur ? '>' : i + 1}</i>`
-             + `<b>${esc(t.title)}</b><span>${esc(t.artist)}</span></div>`;
-      }).join('')
-    : '<div class="empty">No artist matches</div>';
+  const rows = $('qrows');
+  const active = document.activeElement;
+  const focusedRow = active && active.closest ? active.closest('#qrows .row') : null;
+  const focusKey = focusedRow ? focusedRow.dataset.key : null;
+  const sig = hits.map(({ t, i }) => `${i}\u0000${trackKey(t)}\u0000${t.artist}\u0000${t.title}`).join('\u0001');
+  if (rows.dataset.sig !== sig) {
+    rows.innerHTML = hits.length
+      ? hits.map(({ t, i }) => {
+          const key = trackKey(t);
+          const cur = isCurrentTrack(t);
+          return `<div class="row${cur ? ' cur' : ''}" data-i="${i}" data-key="${esc(key)}" role="button" tabindex="0"><i>${cur ? '>' : i + 1}</i>`
+               + `<b>${esc(t.title)}</b><span>${esc(t.artist)}</span></div>`;
+        }).join('')
+      : '<div class="empty">No artist matches</div>';
+    rows.dataset.sig = sig;
+    if (focusKey) {
+      const again = [...rows.querySelectorAll('.row')].find(r => r.dataset.key === focusKey);
+      if (again) again.focus();
+    }
+  }
+  for (const row of rows.querySelectorAll('.row')) {
+    const i = Number(row.dataset.i);
+    const t = state.library && state.library[i];
+    const cur = !!t && isCurrentTrack(t);
+    row.classList.toggle('cur', cur);
+    const mark = row.querySelector('i');
+    if (mark) mark.textContent = cur ? '>' : String(i + 1);
+  }
   $('qshuffle').classList.toggle('on', state.shuffle);
   $('qshuffle').setAttribute('aria-pressed', String(state.shuffle));
   $('qendless').classList.toggle('on', !!state.endless);
   $('qendless').setAttribute('aria-pressed', String(!!state.endless));
 }
 function toggleQueue(open = !queueOpen){
+  if (released) return;
   queueOpen = open;
-  $('queue').classList.toggle('on', queueOpen);
+  const queue = $('queue');
+  const trigger = document.querySelector('#controls .hs-key[data-action="queue"]');
+  const hadFocus = queue.contains(document.activeElement);
+  queue.classList.toggle('on', queueOpen);
+  queue.inert = !queueOpen;
+  queue.setAttribute('aria-hidden', String(!queueOpen));
+  if (trigger) trigger.setAttribute('aria-expanded', String(queueOpen));
+  document.documentElement.classList.toggle('queue-open', queueOpen);
   if (queueOpen) renderQueue();
-  else if (document.activeElement === $('qsearch')) $('qsearch').blur();
-  requestAnimationFrame(syncScreen);
-  setTimeout(syncScreen, 120);
+  else if (hadFocus && trigger) trigger.focus();
   emit({ action: 'toggle', queueOpen });
 }
 function openQueue(){ if (!queueOpen) toggleQueue(); }
@@ -979,23 +1071,31 @@ $('qrows').addEventListener('click', e => {
   click(true);
   load(Number(row.dataset.i));
 });
+$('qrows').addEventListener('keydown', e => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const row = e.target.closest('.row');
+  if (!row || row.dataset.i === undefined) return;
+  e.preventDefault();
+  e.stopPropagation();
+  click(true);
+  load(Number(row.dataset.i));
+});
 $('qshuffle').addEventListener('click', () => {
   state.shuffle = !state.shuffle;
   renderQueue();
   emit({ action: 'shuffle', state: { ...state } });
 });
-
 /* ---- public API ---- */
 window.walkmanPlayer = {
   setTrack(t){
+    if (released || !t) return;
     const wasPlaying = state.playing;
     const thumbBefore = state.thumb, mutedBefore = state.muted, volBefore = state.volume;
     state = { ...state, ...t };
     if (t.volume !== undefined && t.volume > 0) state.prevVolume = t.volume;
     if (state.thumb !== thumbBefore || state.muted !== mutedBefore || state.volume !== volBefore){
       syncAux();
-      syncVolume3D();
-      syncScreen();
+      syncVolumeUI();
     }
     if (t.library || t.endless !== undefined) renderQueue();
     if (state.playing !== wasPlaying) {
@@ -1005,21 +1105,33 @@ window.walkmanPlayer = {
     drawScreen();
     if (queueOpen) renderQueue();
   },
-  setLibrary(lib){ state.library = lib; if (queueOpen) renderQueue(); },
+  setLibrary(lib, mode){
+    if (released) return;
+    state.library = Array.isArray(lib) ? lib : [];
+    if (mode) state.libraryMode = String(mode);
+    if (queueOpen) renderQueue();
+  },
   setVolume(v){ setVolume(v, false); },
-  select(i){ load(i); },
+  select(i){ if (!released) load(i); },
   get state(){ return { ...state }; },
   toggleQueue,
-  openQueue(){ toggleQueue(true); },
-  closeQueue(){ toggleQueue(false); },
-  toggleShuffle(){ state.shuffle = !state.shuffle; renderQueue(); return state.shuffle; },
-  press
+  openQueue(){ if (!released) toggleQueue(true); },
+  closeQueue(){ if (!released) toggleQueue(false); },
+  toggleShuffle(){
+    state.shuffle = !state.shuffle;
+    if (!released) renderQueue();
+    return state.shuffle;
+  },
+  press(i){ if (!released) press(i); },
+  release
 };
 addEventListener('message', e => {
   const d = e.data;
-  if (!d || d.type !== 'walkman') return;
+  if (!d || d.type !== 'walkman' || released) return;
+  if (e.source !== window.parent) return;
+  if (d.action === 'release'){ release(); return; }
   if (d.setTrack) window.walkmanPlayer.setTrack(d.setTrack);
-  if (d.setLibrary) window.walkmanPlayer.setLibrary(d.setLibrary);
+  if (d.setLibrary) window.walkmanPlayer.setLibrary(d.setLibrary, d.libraryMode);
   if (d.setVolume !== undefined) window.walkmanPlayer.setVolume(d.setVolume);
   if (d.select !== undefined) window.walkmanPlayer.select(d.select);
   if (d.press !== undefined) press(d.press);
@@ -1029,19 +1141,20 @@ addEventListener('message', e => {
 /* ---- clock (demand-driven: 0 rAF/sec when DRIVEN and idle) ---- */
 let tickRaf = 0;
 function needsTick(){
-  if (document.hidden) return false;
+  if (released || document.hidden) return false;
   return !!(scramble || (!DRIVEN && state.playing));
 }
 function stopTick(){
   if (tickRaf){ cancelAnimationFrame(tickRaf); tickRaf = 0; }
 }
 function ensureTick(){
-  if (tickRaf || !needsTick()) return;
+  if (released || tickRaf || !needsTick()) return;
   last = performance.now();
   tickRaf = requestAnimationFrame(tick);
 }
 function tick(now){
   tickRaf = 0;
+  if (released) return;
   const dt = Math.min(0.25, Math.max(0, (now - last) / 1000));
   last = now;
   if (state.playing && !DRIVEN){
@@ -1061,59 +1174,38 @@ document.addEventListener('visibilitychange', () => {
   else { drawScreen(); ensureTick(); }
 });
 
-/* ---- coordinated 3D boot (poster paints immediately; model-viewer boots in turn) ---- */
-function boot3d(){
-  let q = null;
-  try {
-    if (window.self !== window.top && window.parent && window.parent.HN) {
-      q = window.parent.HN.media3dQueue || null;
-    }
-  } catch (e) {}
-  let abandoned = false;
-  window.addEventListener('pagehide', () => { abandoned = true; }, { once: true });
-  const assignSrc = (release) => {
-    if (abandoned || !mv.isConnected) { if (release) release(); return; }
-    let doneOnce = false;
-    const end = () => {
-      if (doneOnce) return;
-      doneOnce = true;
-      clearTimeout(t);
-      if (release) release();
-    };
-    const t = release ? setTimeout(end, 8000) : 0;
-    mv.addEventListener('load', end, { once: true });
-    mv.addEventListener('error', end, { once: true });
-    mv.setAttribute('loading', 'eager');
-    if (mv.dataset && mv.dataset.src && !mv.getAttribute('src')) {
-      mv.setAttribute('src', mv.dataset.src);
-    }
-  };
-  const start = (done) => {
-    let settled = false, slotExpired = false;
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(guard);
-      window.removeEventListener('pagehide', onHide);
-      if (done) done();
-    };
-    const onHide = () => { abandoned = true; finish(); };
-    const guard = done ? setTimeout(() => { slotExpired = true; finish(); }, 8000) : 0;
-    window.addEventListener('pagehide', onHide, { once: true });
-    import('/static/vendor/model-viewer.min.js')
-      .then(() => {
-        if (abandoned || !mv.isConnected) return;
-        if (slotExpired && q && typeof q.enqueue === 'function') q.enqueue('walkman-src', assignSrc);
-        else assignSrc(finish);
-      })
-      .catch((err) => {
-        console.error('[walkman] model-viewer import failed:', err);
-        finish();
-      });
-  };
-  if (q && typeof q.enqueue === 'function') q.enqueue('walkman', start);
-  else start();
+/* ---- release: stop the clock, timers and audio for iframe teardown ---- */
+function release(){
+  if (released) return;
+  released = true;
+  stopTick();
+  for (const t of pulseTimers) clearTimeout(t);
+  for (const t of auxTimers) clearTimeout(t);
+  if (lcdObserver){ try { lcdObserver.disconnect(); } catch (e) {} lcdObserver = null; }
+  scramble = null;
+  if (audioCtx){
+    try {
+      const closing = audioCtx.close();
+      if (closing && closing.catch) closing.catch(() => {});
+    } catch (e) {}
+    audioCtx = null;
+  }
 }
+function suspend(){
+  stopTick();
+  if (audioCtx && audioCtx.state === 'running'){
+    try { audioCtx.suspend(); } catch (e) {}
+  }
+}
+addEventListener('pageshow', e => {
+  if (!e.persisted || released) return;
+  if (audioCtx && audioCtx.state === 'suspended'){
+    try { audioCtx.resume(); } catch (e) {}
+  }
+  drawScreen(true);
+  ensureTick();
+});
+addEventListener('pagehide', e => { if (e.persisted) suspend(); else release(); });
 
 /* ---- boot ---- */
 if (window.self === window.top) document.documentElement.classList.add('standalone');
@@ -1126,10 +1218,10 @@ if (q.get('paused') === '1') state.playing = false;
 if (q.get('playing') !== '0' && q.get('paused') !== '1') lampOn(1, Infinity);
 if (q.get('queue') === '1'){ toggleQueue(); lampOn(4, FLASH_MS); }
 syncAux();
-syncVolume3D();
+syncVolumeUI();
+fitCanvas();
 drawScreen(true);
 ensureTick();
-boot3d();
 </script>
 </body>
 </html>

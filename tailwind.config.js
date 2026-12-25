@@ -15,7 +15,6 @@ module.exports = {
     "./app/**/*.py",
     "./app/static/**/*.{js,html}",
     "!./app/static/lib/**",
-    "!./app/static/walkman/model-viewer.min.js",
     "!./app/static/tailwind.css",
   ],
   safelist,

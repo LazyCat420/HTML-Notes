@@ -1,24 +1,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { test, mock } from "node:test";
+import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { loadFactory, mount, streams } from "./_music_widget_harness.mjs";
+import { loadFactory, mount, streams, withTimers } from "./_music_widget_harness.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const rootDir = join(here, "..");
 const walkmanHtml = readFileSync(join(rootDir, "app", "static", "walkman", "player.html"), "utf8");
-
-function withTimers(fn) {
-  return async () => {
-    mock.timers.enable({ apis: ["setTimeout"] });
-    try {
-      await fn();
-    } finally {
-      mock.timers.reset();
-    }
-  };
-}
 
 async function seedTwoArtists(env, opts = {}) {
   const w = env.factory({
@@ -40,19 +29,16 @@ async function seedTwoArtists(env, opts = {}) {
   return w;
 }
 
-test("Walkman card drawer includes MIX, MORE, ENDLESS, BLOCK inside #queue without altering deck geometry", () => {
-  const queueStart = walkmanHtml.indexOf('<div id="queue">');
-  const queueEnd = walkmanHtml.indexOf('<div id="qrows">', queueStart);
+test("2D music card drawer includes MIX, MORE, ENDLESS, BLOCK inside #queue and keeps queue actions", () => {
+  const queueStart = walkmanHtml.indexOf('id="queue"');
+  const queueEnd = walkmanHtml.indexOf('id="qrows"', queueStart);
   assert.ok(queueStart !== -1 && queueEnd > queueStart, "#queue bar missing");
   const drawerBar = walkmanHtml.slice(queueStart, queueEnd);
   for (const id of ['id="qsearch"', 'id="qmix"', 'id="qmore"', 'id="qendless"', 'id="qblock"']) {
     assert.ok(drawerBar.includes(id), `drawer missing ${id}`);
   }
-  const keyPositions = [...walkmanHtml.matchAll(/slot="hotspot-k\d"\s+data-position="([^"]+)"/g)].map(m => m[1]);
-  assert.equal(keyPositions.length, 5);
-  for (const pos of keyPositions) {
-    assert.ok(pos.endsWith(" -0.0535 0.0205"), `unexpected deck key position ${pos}`);
-  }
+  assert.ok(!walkmanHtml.includes("data-position="), "3D hotspot positions must be gone");
+  assert.ok(!walkmanHtml.includes("<model-viewer"), "parity card must be the 2D card, not model-viewer");
   assert.match(walkmanHtml, /if\s*\(first\)\s*\{\s*click\(true\);\s*load\(Number\(first\.dataset\.i\)\);\s*return;\s*\}/);
   assert.match(walkmanHtml, /emit\(\{\s*action:\s*'request_mix'/);
   assert.match(walkmanHtml, /emit\(\{\s*action:\s*'more_like'/);

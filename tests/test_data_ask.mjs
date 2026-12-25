@@ -165,7 +165,7 @@ test("history and server-restored canvases normalize legacy titles through sanit
 
   const wmAt = indexJs.indexOf("window.WidgetManager = {");
   const wmSrc = indexJs.slice(wmAt, indexJs.indexOf("// ─── LEGO: WIDGET LAYOUT", wmAt));
-  assert.match(wmSrc, /window\.HN\.paintCanvas\(data\.content, data\.version\)/);
+  assert.match(wmSrc, /window\.HN\.paintCanvas\(data\.content, data\.version(?:\s*,|\s*\))/);
   assert.match(wmSrc, /normalizeLegacyCardTitles\(entry\.html\)/);
 });
 
