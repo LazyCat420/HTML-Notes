@@ -429,13 +429,13 @@ def render_data_card(widget_id: str, config: dict) -> str:
             f'<p class="text-xs text-slate-300 leading-relaxed mt-0.5 line-clamp-6">{esc(i_desc)}</p>'
             if i_desc else ""
         )
-        # The title stays plain text and the link is demoted to a small "source"
-        # affordance below it. When an item arrives with no description, a linked
-        # title collapses the whole card into a row of naked hyperlinks, which is
-        # exactly the thing the user has to click to get the information back.
-        # data-ask: one click = "tell me more about <headline>"; data-ask-focus
+        # Titles link straight to the source when the item carries a URL; only
+        # unlinked items fall back to a data-ask click target, whose data-ask-focus
         # keeps this card as the follow-up target so the answer lands IN it.
-        title_html = (f'<span class="text-sm font-semibold text-white leading-snug" '
+        title_html = (f'<a href="{esc(i_url)}" target="_blank" rel="noopener" '
+                      f'class="text-sm font-semibold text-white leading-snug hover:text-purple-200 hover:underline">'
+                      f'{esc(i_title)}</a>') if i_url else (
+                      f'<span class="text-sm font-semibold text-white leading-snug" '
                       f'data-ask="tell me more about {esc(i_title)}" data-ask-focus="1" '
                       f'tabindex="0" role="button" title="Ask about this">{esc(i_title)}</span>')
         source_html = (

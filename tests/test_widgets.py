@@ -61,6 +61,11 @@ def test_data_card_renders_items_with_images_and_links():
     assert "Something &amp; happened" in html_output
     assert 'src="https://example.com/a.jpg"' in html_output
     assert 'href="https://example.com/story"' in html_output
+    assert ('<a href="https://example.com/story" target="_blank" rel="noopener" '
+            'class="text-sm font-semibold text-white leading-snug hover:text-purple-200 hover:underline">'
+            'Big &lt;Story&gt;</a>') in html_output
+    assert 'data-ask="tell me more about Big &lt;Story&gt;"' not in html_output
+    assert 'data-ask="tell me more about No image item"' in html_output
     assert "Reuters" in html_output
     # Item without image falls back to a monogram tile
     assert "item-thumb" in html_output
