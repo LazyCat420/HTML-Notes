@@ -74,61 +74,7 @@ window.HN = (function () {
     };
 })();
 
-// ─── MUSIC SELF-HEAL HELPERS ──────────────────────────────────────
-// The server is the source of truth for a widget's config: it stamps
-// data-hn-config (strict JSON) next to x-data. The self-heal below used to
-// decide "broken" by sniffing for a play-button icon the walkman card no longer
-// has, so it rebuilt EVERY music widget with a hardcoded genre ('jazz') and
-// threw the real ask away (2026-11-03, "buckethead instrumentals" → jazz).
-// Rules now: rebuild only when the Alpine wiring is actually missing or in the
-// pre-options positional format, and never invent a genre.
-function musicWidgetNeedsRebuild(el) {
-    const xdata = (el && el.getAttribute && el.getAttribute('x-data')) || '';
-    if (!xdata.includes('musicPlayerWidget')) return true;
-    if (!xdata.includes('musicPlayerWidget({')) return true;       // positional = stale
-    if (!el.children || el.children.length === 0) return true;
-    if (!el.querySelector(':scope > .widget-header.music-drag-bar')) return true; // pre-Paper-Negative template
-    return !el.querySelector('iframe');                             // walkman card gone
-}
-
-function recoverMusicWidgetConfig(el) {
-    const getAttr = (attrName) => (el && el.getAttribute && el.getAttribute(attrName)) || '';
-    const raw = getAttr('data-hn-config');
-    if (raw) {
-        try {
-            const cfg = JSON.parse(raw);
-            if (cfg && typeof cfg === 'object') return cfg;
-        } catch (e) { /* fall through to the x-data forms */ }
-    }
-    const xdata = getAttr('x-data');
-    const callAt = xdata.indexOf('musicPlayerWidget(');
-    if (callAt >= 0) {
-        const open = xdata.indexOf('{', callAt);
-        const close = xdata.lastIndexOf('}');
-        if (open >= 0 && close > open) {
-            try {
-                const cfg = JSON.parse(xdata.slice(open, close + 1));
-                if (cfg && typeof cfg === 'object') return cfg;
-            } catch (e) { /* fall through to legacy literal forms */ }
-        }
-    }
-    let configMatch = xdata.match(/musicPlayerWidget\(\s*\{[^}]*?\bgenre\s*:\s*("(?:[^"\\]|\\.)*")/);
-    if (configMatch) {
-        try {
-            const kind = xdata.match(/\bkind\s*:\s*("(?:[^"\\]|\\.)*")/);
-            return { genre: JSON.parse(configMatch[1]), kind: kind ? JSON.parse(kind[1]) : '', autoplay: true };
-        } catch (e) { /* malformed literal */ }
-    }
-    configMatch = xdata.match(/musicPlayerWidget\(\s*(['"])((?:(?!\1).)*)\1/);
-    if (configMatch) return { genre: configMatch[2], kind: '', autoplay: true };
-    // Pre-walkman markup kept the genre in a label span.
-    const span = el && el.querySelector ? el.querySelector('.text-purple-200') : null;
-    const label = span && span.textContent ? span.textContent.trim() : '';
-    if (label && label !== 'Radio') return { genre: label.toLowerCase(), kind: '', autoplay: true };
-    // Nothing recoverable: empty genre = the music service's own default mix.
-    return { genre: '', kind: '', autoplay: true };
-}
-// ─── END MUSIC SELF-HEAL HELPERS ──────────────────────────────────
+// Music self-heal helpers live in js/music-self-heal.js.
 
 function scheduleMasonry() {
     if (window.__scheduleMasonryLayout) window.__scheduleMasonryLayout();
@@ -384,6 +330,34 @@ window.WidgetManager = {
         widgetElement.addEventListener('animationend', onAnimEnd);
         fallbackTimer = setTimeout(detach, mediaCard ? 320 : 560);
     },
+    _dropClosing(targetId) {
+        const stale = document.getElementById(targetId);
+        if (!stale || !stale.classList.contains('crt-off')) return;
+        if (typeof stale.__hnCancelClose === 'function') stale.__hnCancelClose();
+        stale.remove();
+    },
+    _restoreClosed(closed) {
+        const restored = this._restoredIds || new Set();
+        const local = this.closedStack;
+        const htmlMap = new Map(local.map(x => [x.id, x.html]));
+        const serverClosed = closed.filter(item => !restored.has(item.id));
+        const serverIds = new Set(serverClosed.map(item => item.id));
+        const merged = serverClosed.map(item => ({ ...item, html: htmlMap.get(item.id) || item.html || '' }));
+        for (const item of local) if (!serverIds.has(item.id) && !restored.has(item.id)) merged.push(item);
+        this.closedStack = merged.slice(0, this.MAX_CLOSED_STACK);
+    },
+    _restorePaint(data, targetId) {
+        let staleInfo = null;
+        const painted = window.HN.paintCanvas(data.content, data.version, {
+            force: !document.getElementById(targetId),
+            onStale: (info) => { staleInfo = info || {}; },
+        });
+        if (staleInfo && staleInfo.versionOnly
+            && !(typeof staleInfo.paintedVersion === 'number' && data.version < staleInfo.paintedVersion)) {
+            return window.HN?.reconcileCanvasHtml ? window.HN.reconcileCanvasHtml(data.content) !== false : false;
+        }
+        return Boolean(staleInfo) || painted !== false;
+    },
     async restore(widgetId) {
         const entry = widgetId
             ? this.closedStack.find(x => x.id === widgetId)
@@ -392,14 +366,8 @@ window.WidgetManager = {
         if (!targetId) return false;
         (this._restoredIds ||= new Set()).add(targetId);
 
-        // A close animation may still be holding a node with this id; cancel
-        // its detach timer and drop it before the restored copy repaints.
-        const stale = document.getElementById(targetId);
-        if (stale && stale.classList.contains('crt-off')) {
-            if (typeof stale.__hnCancelClose === 'function') stale.__hnCancelClose();
-            stale.remove();
-        }
-
+        // A close animation may still be holding a node with this id.
+        this._dropClosing(targetId);
         this._saveDismissed(this.getDismissed().filter(x => x !== targetId));
         this.closedStack = this.closedStack.filter(x => x.id !== targetId);
         const toast = document.getElementById('undo-dismiss-toast');
@@ -421,44 +389,8 @@ window.WidgetManager = {
                 });
                 if (res.ok) {
                     const data = await res.json();
-                    if (Array.isArray(data.closed)) {
-                        // Preserve local entries from a newer dismissal whose
-                        // response raced this older restore response, but drop
-                        // entries already restored or pending restoration.
-                        const restored = this._restoredIds || new Set();
-                        const local = this.closedStack;
-                        const htmlMap = new Map(local.map(x => [x.id, x.html]));
-                        const serverClosed = data.closed.filter(item => !restored.has(item.id));
-                        const serverIds = new Set(serverClosed.map(item => item.id));
-                        const merged = serverClosed.map(item => ({
-                            ...item,
-                            html: htmlMap.get(item.id) || item.html || '',
-                        }));
-                        for (const item of local) {
-                            if (!serverIds.has(item.id) && !restored.has(item.id)) merged.push(item);
-                        }
-                        this.closedStack = merged.slice(0, this.MAX_CLOSED_STACK);
-                    }
-                    if (data.content && window.HN?.paintCanvas) {
-                        let staleInfo = null;
-                        const painted = window.HN.paintCanvas(data.content, data.version, {
-                            force: !document.getElementById(targetId),
-                            onStale: (info) => { staleInfo = info || {}; },
-                        });
-                        if (staleInfo && staleInfo.versionOnly
-                            && !(typeof staleInfo.paintedVersion === 'number'
-                                && data.version < staleInfo.paintedVersion)) {
-                            // A dismissal advanced the version without painting;
-                            // reconcile this restore under the dismissed filter,
-                            // unless a newer canvas was painted after it.
-                            restoredViaServer = window.HN?.reconcileCanvasHtml
-                                ? window.HN.reconcileCanvasHtml(data.content) !== false
-                                : false;
-                        } else {
-                            // A newer painted canvas won; local fallback must not resurrect old HTML.
-                            restoredViaServer = Boolean(staleInfo) || painted !== false;
-                        }
-                    }
+                    if (Array.isArray(data.closed)) this._restoreClosed(data.closed);
+                    if (data.content && window.HN?.paintCanvas) restoredViaServer = this._restorePaint(data, targetId);
                 }
             } catch {}
         }

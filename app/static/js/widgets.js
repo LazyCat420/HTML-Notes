@@ -1891,14 +1891,11 @@ document.addEventListener('alpine:init', () => {
         async settleOnPlayable(i, maxProbes = 25) {
             let probes = 0;
             while (i < this.queue.length && probes < maxProbes) {
-                if (this.destroyed) return -1;
-                const t = this.queue[i];
+                if (this.destroyed) return -1; const t = this.queue[i];
                 if (!t || !t.isYoutube || t.probed) return i;
-                t.probed = true;
-                probes++;
+                t.probed = true; probes++;
                 const playable = await this.probePlayable(t.id);
-                if (this.destroyed) return -1;
-                if (playable) return i;
+                if (this.destroyed) return -1; if (playable) return i;
                 if (this.queue[i] === t) {
                     this.queue.splice(i, 1);   // dead: the next slides into i
                     this.walkmanLibDirty = true;
@@ -1924,18 +1921,14 @@ document.addEventListener('alpine:init', () => {
             this.pruneInFlight = true;
             try {
                 for (let n = 1; n <= lookahead; n++) {
-                    if (this.destroyed) break;
-                    const i = this.currentIndex + n;
+                    if (this.destroyed) break; const i = this.currentIndex + n;
                     if (i >= this.queue.length) break;
                     const t = this.queue[i];
                     if (!t || !t.isYoutube || t.probed) continue;
                     t.probed = true;
-                    if (this.destroyed) break;
-                    const playable = await this.probePlayable(t.id);
-                    if (this.destroyed) break;
-                    if (!playable && this.queue[i] === t) {
-                        this.queue.splice(i, 1);
-                        this.walkmanLibDirty = true;
+                    if (this.destroyed) break; const playable = await this.probePlayable(t.id);
+                    if (this.destroyed) break; if (!playable && this.queue[i] === t) {
+                        this.queue.splice(i, 1); this.walkmanLibDirty = true;
                         n--;  // the next track slid into this slot
                     }
                 }
@@ -1945,27 +1938,18 @@ document.addEventListener('alpine:init', () => {
         },
 
         async probePlayable(id) {
-            if (!id) return true;
-            if (this.destroyed) return false;
-            const ctrl = new AbortController();
-            probeControllers.add(ctrl);
+            if (!id) return true; if (this.destroyed) return false;
+            const ctrl = new AbortController(); probeControllers.add(ctrl);
             const timer = setTimeout(() => ctrl.abort(), 20000);
             try {
-                if (this.destroyed) return false;
-                const res = await fetch(`${this.base}/api/youtube/stream-info/${encodeURIComponent(id)}`,
-                                        { signal: ctrl.signal });
-                if (this.destroyed) return false;
-                if (!res.ok) return true;
-                const d = await res.json();
-                if (this.destroyed) return false;
-                return d.found !== false;
+                if (this.destroyed) return false; const res = await fetch(`${this.base}/api/youtube/stream-info/${encodeURIComponent(id)}`, { signal: ctrl.signal });
+                if (this.destroyed || !res.ok) return !this.destroyed;
+                const d = await res.json(); return this.destroyed ? false : d.found !== false;
             } catch (e) {
-                if (this.destroyed) return false;
                 // Unknown, not dead — a blip must never discard a good track.
-                return true;
+                return !this.destroyed;
             } finally {
-                clearTimeout(timer);
-                probeControllers.delete(ctrl);
+                clearTimeout(timer); probeControllers.delete(ctrl);
             }
         },
 
@@ -2157,8 +2141,7 @@ document.addEventListener('alpine:init', () => {
         async fetchHistory() {
             if (this.destroyed) return;
             try {
-                const res = await this.fetchJson(`${this.base}/api/music/history/recent?limit=20`, 8000);
-                if (this.destroyed) return;
+                const res = await this.fetchJson(`${this.base}/api/music/history/recent?limit=20`, 8000); if (this.destroyed) return;
                 const serverTracks = this.mapServerHistory(res);
                 if (serverTracks.length) {
                     const existingIds = new Set(serverTracks.map(t => t.id));
@@ -2784,11 +2767,9 @@ document.addEventListener('alpine:init', () => {
         // The drawer lists the queue by default; this swaps it to the recent
         // history (same drawer, same search) and opens it.
         async toggleWalkmanHistory() {
-            if (this.destroyed) return;
-            this.walkmanLibraryMode = this.walkmanLibraryMode === 'history' ? 'queue' : 'history';
+            if (this.destroyed) return; this.walkmanLibraryMode = this.walkmanLibraryMode === 'history' ? 'queue' : 'history';
             this.walkmanLibDirty = true;
-            if (this.walkmanLibraryMode === 'history') await this.fetchHistory();
-            if (this.destroyed) return;
+            if (this.walkmanLibraryMode === 'history') await this.fetchHistory(); if (this.destroyed) return;
             this.pushWalkmanLibrary(true);
             this.walkmanOpen = true;
             this.walkmanPost({ openQueue: true });
@@ -2807,8 +2788,7 @@ document.addEventListener('alpine:init', () => {
             // load-bearing: an orphaned EventSource keeps auto-reconnecting
             // and re-running the discovery pipeline against the rate limit.
             this.destroyed = true; this.mixGeneration = (this.mixGeneration || 0) + 1; this.pendingAutoAdvance = null; this.clearPrefetchTimers();
-            probeControllers.forEach(c => c.abort()); probeControllers.clear();
-            clearTimeout(this.thumbStatusTimer); this.thumbStatusTimer = null;
+            probeControllers.forEach(c => c.abort()); probeControllers.clear(); clearTimeout(this.thumbStatusTimer); this.thumbStatusTimer = null;
             this.closeStream(); this.cancelHandoff();
             if (this.walkmanListener) {
                 window.removeEventListener('message', this.walkmanListener);

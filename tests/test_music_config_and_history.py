@@ -30,6 +30,7 @@ from app.widgets.factory import render_mini_music_player
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 INDEX_JS = ROOT / "app" / "static" / "index.js"
+SELF_HEAL_JS = ROOT / "app" / "static" / "js" / "music-self-heal.js"
 
 
 def _node() -> str:
@@ -83,13 +84,13 @@ class _RootAttrs(HTMLParser):
 
 def _selfheal(attrs: dict, children: int, has_iframe: bool, has_header: bool = False,
               has_nested_header: bool = False) -> dict:
-    """Run musicWidgetNeedsRebuild + recoverMusicWidgetConfig from index.js."""
+    """Run musicWidgetNeedsRebuild + recoverMusicWidgetConfig from music-self-heal.js."""
     script = f"""
 import {{ readFileSync }} from "node:fs";
-const src = readFileSync({json.dumps(str(INDEX_JS))}, "utf8");
+const src = readFileSync({json.dumps(str(SELF_HEAL_JS))}, "utf8");
 const a = src.indexOf("function musicWidgetNeedsRebuild");
 const b = src.indexOf("// ─── END MUSIC SELF-HEAL HELPERS");
-if (a < 0 || b < 0) throw new Error("self-heal helpers not found in index.js");
+if (a < 0 || b < 0) throw new Error("self-heal helpers not found in music-self-heal.js");
 const helpers = new Function(src.slice(a, b) + "; return {{ musicWidgetNeedsRebuild, recoverMusicWidgetConfig }};")();
 const attrs = {json.dumps(attrs)};
 const queried = [];
