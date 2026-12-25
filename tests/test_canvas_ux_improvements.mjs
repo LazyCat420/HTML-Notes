@@ -144,14 +144,16 @@ test("self-heal matches server mini_music_player widgets and ignores id substrin
     setAttribute(k, v) { this._attrs.set(k, String(v)); },
   };
   const runSelfHeal = new Function(
-    "origWidget", "document", "musicWidgetNeedsRebuild", "recoverMusicWidgetConfig",
+    "origWidget", "document", "MusicSelfHeal",
     loopBody,
   );
   runSelfHeal(
     brokenMusicNode,
     { createElement: () => created },
-    () => true,
-    () => ({ term: "jazz", kind: "genre" }),
+    {
+      needsRebuild: () => true,
+      recoverConfig: () => ({ term: "jazz", kind: "genre" }),
+    },
   );
   assert.ok(replacedWith !== null, "broken mini_music_player node must be rebuilt");
   assert.equal(replacedWith.getAttribute("data-widget-type"), "mini_music_player");

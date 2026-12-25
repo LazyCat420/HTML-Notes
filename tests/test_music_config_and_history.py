@@ -226,7 +226,7 @@ def test_self_heal_twin_mounts_the_same_walkman_iframe_as_the_server():
     server_iframe = re.search(r"<iframe[^>]*></iframe>", html).group(0)
     server_header = re.search(r'<div class="widget-header[^"]*"[^>]*title="Drag to move"', html).group(0)
     src = INDEX_JS.read_text()
-    block = src[src.index("if (musicWidgetNeedsRebuild(widget))"):]
+    block = src[src.index("if (MusicSelfHeal.needsRebuild(widget))"):]
     twin_iframe = re.search(r"<iframe[^>]*></iframe>", block).group(0)
     twin_header = re.search(r'<div class="widget-header[^"]*"[^>]*title="Drag to move"', block).group(0)
     assert twin_iframe == server_iframe

@@ -4123,8 +4123,8 @@ document.addEventListener("DOMContentLoaded", () => {
             if (resolvedType === 'mini_music_player' || resolvedType === 'music_player' || resolvedType === 'music') {
                 // See MUSIC SELF-HEAL HELPERS: a healthy server-rendered node
                 // is left alone; a rebuild keeps the server's config.
-                if (musicWidgetNeedsRebuild(widget)) {
-                    const cfg = recoverMusicWidgetConfig(widget);
+                if (MusicSelfHeal.needsRebuild(widget)) {
+                    const cfg = MusicSelfHeal.recoverConfig(widget);
 
                     const newWidget = document.createElement('div');
                     newWidget.id = widget.id;

@@ -53,3 +53,8 @@ function recoverMusicWidgetConfig(el) {
     return { genre: '', kind: '', autoplay: true };
 }
 // ─── END MUSIC SELF-HEAL HELPERS ──────────────────────────────────
+
+const MusicSelfHeal = {
+    needsRebuild: musicWidgetNeedsRebuild,
+    recoverConfig: recoverMusicWidgetConfig,
+};
