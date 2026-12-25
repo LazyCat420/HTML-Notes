@@ -2629,7 +2629,7 @@ document.addEventListener('alpine:init', () => {
             const src = this.walkmanLibraryMode === 'history' ? (this.recentHistory || []) : (this.queue || []);
             return src.map(t => {
                 const c = this.cleanTrack(t);
-                return { artist: c.artist, title: c.title, duration: Math.round(t.duration || 0) };
+                return { id: String(t.id || t.path || ''), artist: c.artist, title: c.title, duration: Math.round(t.duration || 0) };
             });
         },
 
@@ -2638,7 +2638,7 @@ document.addEventListener('alpine:init', () => {
             if (!force && !this.walkmanLibDirty) return;
             this.walkmanLibDirty = false;
             const lib = this.walkmanLibrary();
-            const sig = this.walkmanLibraryMode + '|' + lib.map(t => `${t.artist}:${t.title}`).join('|');
+            const sig = this.walkmanLibraryMode + '|' + lib.map(t => `${t.id}:${t.artist}:${t.title}`).join('|');
             if (!force && sig === this.walkmanLibLast) return;
             this.walkmanLibLast = sig;
             this.walkmanPost({ setLibrary: lib });

@@ -973,6 +973,10 @@ addEventListener('keydown', e => {
 /* ---- library panel ---- */
 function esc(x){ return String(x).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 function trackLabel(t){ return `${t.artist} — ${t.title}`; }
+function trackKey(t){
+  const id = t && t.id !== undefined && t.id !== null ? String(t.id) : '';
+  return id ? `id:${id}` : trackLabel(t);
+}
 function renderQueue(){
   if (released) return;
   const q = ($('qsearch').value || '').trim().toLowerCase();
@@ -983,12 +987,12 @@ function renderQueue(){
   const active = document.activeElement;
   const focusedRow = active && active.closest ? active.closest('#qrows .row') : null;
   const focusKey = focusedRow ? focusedRow.dataset.key : null;
-  const sig = hits.map(({ t, i }) => `${i}\u0000${t.artist}\u0000${t.title}`).join('\u0001');
+  const sig = hits.map(({ t, i }) => `${i}\u0000${trackKey(t)}\u0000${t.artist}\u0000${t.title}`).join('\u0001');
   if (rows.dataset.sig !== sig) {
     rows.innerHTML = hits.length
       ? hits.map(({ t, i }) => {
-          const key = trackLabel(t);
-          const cur = key === state.title;
+          const key = trackKey(t);
+          const cur = trackLabel(t) === state.title;
           return `<div class="row${cur ? ' cur' : ''}" data-i="${i}" data-key="${esc(key)}" role="button" tabindex="0"><i>${cur ? '>' : i + 1}</i>`
                + `<b>${esc(t.title)}</b><span>${esc(t.artist)}</span></div>`;
         }).join('')

@@ -36,7 +36,7 @@ function makeRowNode(html, doc) {
   return node;
 }
 
-test("playback updates keep queue row focus and keyboard activation", () => {
+function makeQueueHarness(library, title) {
   const doc = { activeElement: null };
   const handlers = {};
   let rendered = "";
@@ -64,11 +64,8 @@ test("playback updates keep queue row focus and keyboard activation", () => {
     released: false,
     document: doc,
     state: {
-      library: [
-        { artist: "Artist A", title: "Track 1" },
-        { artist: "Artist B", title: "Track 2" },
-      ],
-      title: "Artist A — Track 1",
+      library,
+      title,
       shuffle: false,
       endless: false,
     },
@@ -80,37 +77,78 @@ test("playback updates keep queue row focus and keyboard activation", () => {
     `${walkmanHtml.slice(queueStart, queueEnd)}\n${walkmanHtml.slice(keyStart, keyEnd)}\nthis.renderQueue = renderQueue;`,
     context,
   );
-  context.renderQueue();
-  assert.equal(writes, 1, "initial render writes the row list");
-  assert.equal(nodes.length, 2);
-  const focused = nodes[1];
-  focused.focus();
-  assert.equal(doc.activeElement, focused);
+  return {
+    context, doc, handlers, loaded,
+    get nodes() { return nodes; },
+    get writes() { return writes; },
+  };
+}
 
-  context.state.title = "Artist B — Track 2";
-  context.renderQueue();
-  assert.equal(writes, 1, "a playback-only update must reuse row nodes");
-  assert.equal(doc.activeElement, focused, "the focused row must survive the update");
+test("playback updates keep queue row focus and keyboard activation", () => {
+  const h = makeQueueHarness([
+    { artist: "Artist A", title: "Track 1" },
+    { artist: "Artist B", title: "Track 2" },
+  ], "Artist A — Track 1");
+  h.context.renderQueue();
+  assert.equal(h.writes, 1, "initial render writes the row list");
+  assert.equal(h.nodes.length, 2);
+  const focused = h.nodes[1];
+  focused.focus();
+  assert.equal(h.doc.activeElement, focused);
+
+  h.context.state.title = "Artist B — Track 2";
+  h.context.renderQueue();
+  assert.equal(h.writes, 1, "a playback-only update must reuse row nodes");
+  assert.equal(h.doc.activeElement, focused, "the focused row must survive the update");
   assert.equal(focused.classList.contains("cur"), true);
   assert.equal(focused.mark.textContent, ">");
-  assert.equal(nodes[0].classList.contains("cur"), false);
+  assert.equal(h.nodes[0].classList.contains("cur"), false);
 
   const ev = {
     key: "Enter", target: focused,
     preventDefault() {}, stopPropagation() {},
   };
-  assert.equal(handlers.keydown.length, 1);
-  handlers.keydown[0](ev);
-  assert.deepEqual(loaded, [1], "keyboard activation selects the still-focused row");
+  assert.equal(h.handlers.keydown.length, 1);
+  h.handlers.keydown[0](ev);
+  assert.deepEqual(h.loaded, [1], "keyboard activation selects the still-focused row");
 
-  context.state.library = [
+  h.context.state.library = [
     { artist: "Artist N", title: "New" },
     { artist: "Artist A", title: "Track 1" },
     { artist: "Artist B", title: "Track 2" },
   ];
-  context.renderQueue();
-  assert.equal(writes, 2, "a library change rebuilds the row list");
-  assert.ok(doc.activeElement && doc.activeElement !== focused, "focus moved to the rebuilt node");
-  assert.equal(doc.activeElement.dataset.key, "Artist B — Track 2",
+  h.context.renderQueue();
+  assert.equal(h.writes, 2, "a library change rebuilds the row list");
+  assert.ok(h.doc.activeElement && h.doc.activeElement !== focused, "focus moved to the rebuilt node");
+  assert.equal(h.doc.activeElement.dataset.key, "Artist B — Track 2",
     "library rebuild keeps focus on the corresponding track");
+});
+
+test("library rebuild keeps focus on the same track id when labels match", () => {
+  const sameLabel = { artist: "Same Artist", title: "Same Song" };
+  const h = makeQueueHarness([
+    { id: "a", ...sameLabel },
+    { id: "b", ...sameLabel },
+  ], "Same Artist — Same Song");
+  h.context.renderQueue();
+  assert.equal(h.nodes[0].dataset.key, "id:a");
+  assert.equal(h.nodes[1].dataset.key, "id:b");
+  const focused = h.nodes[1];
+  focused.focus();
+
+  h.context.state.library = [
+    { id: "z", ...sameLabel },
+    { id: "a", ...sameLabel },
+    { id: "b", ...sameLabel },
+  ];
+  h.context.renderQueue();
+  assert.equal(h.doc.activeElement.dataset.key, "id:b",
+    "focus stays on the second recording after the rebuild");
+
+  const ev = {
+    key: "Enter", target: h.doc.activeElement,
+    preventDefault() {}, stopPropagation() {},
+  };
+  h.handlers.keydown[0](ev);
+  assert.deepEqual(h.loaded, [2], "Enter plays the originally focused recording");
 });
