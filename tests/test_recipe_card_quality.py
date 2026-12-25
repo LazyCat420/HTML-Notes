@@ -9,7 +9,11 @@ actionable feedback for the model when synthesis cannot produce one.
 """
 import pytest
 
-from app.harness.hydration import commit_widget_to_canvas
+from app.harness.hydration import (
+    _is_recipe_request,
+    _recipe_answer_is_substantive,
+    commit_widget_to_canvas,
+)
 
 _SNIPPET_ONLY_CARD = {
     "title": "Chicken Soup with Beans",
@@ -99,3 +103,98 @@ async def test_snippet_only_recipe_card_is_rejected_with_actionable_feedback(pat
     assert "ingredients" in message.lower()
     assert "steps" in message.lower()
     assert "answer" in message.lower(), "feedback must tell the model what to fix"
+
+
+@pytest.mark.parametrize("answer", [
+    "## Ingredients\n\n## Steps\n1. Brown the chicken.\n2. Simmer it.",
+    "## Ingredients\n- 1 lb chicken thighs\n- 2 cans beans\n\n## Steps\n"
+    "1. Follow the link.\n2. See source.",
+    "## Ingredients\n- See source\n- Follow the link\n\n## Steps\n"
+    "1. See recipe below.\n2. Follow the link.",
+    "## Ingredients\n- 1 lb chicken thighs\n\n## Steps\nSee source: https://recipes.example/one",
+    "Ingredients: see source\n\nSteps: follow the link",
+])
+def test_recipe_answer_substantive_rejects_empty_or_placeholder_sections(answer):
+    assert _recipe_answer_is_substantive(answer) is False
+
+
+def test_recipe_answer_substantive_accepts_entries_and_actionable_steps():
+    assert _recipe_answer_is_substantive(_RECIPE_ANSWER) is True
+    assert _recipe_answer_is_substantive(
+        "Ingredients:\n- 1 lb chicken\n- 2 cans white beans\n\n"
+        "Method:\n- Brown the chicken in a large pot.\n"
+        "- Add the beans and broth, then simmer 25 minutes."
+    ) is True
+
+
+@pytest.mark.parametrize("query,title,items,expected", [
+    ("browser cookies and privacy", "", [], False),
+    ("egg prices and inflation", "", [], False),
+    ("how many calories in chicken soup", "", [], False),
+    ("how to make a pie chart", "", [], False),
+    ("history of bread", "", [], False),
+    ("egg recall 2026", "", [], False),
+    ("top business news", "Top Business News", [
+        {"title": "recipe for disaster"},
+        {"title": "Sunscreen ingredients"},
+    ], False),
+    ("", "Sunscreen ingredients", [], False),
+    ("", "Daily Digest", [
+        {"title": "Chicken Soup with Beans Recipe"},
+    ], False),
+    ("chicken soup with beans recipe", "", [], True),
+    ("how do I make thai green curry", "", [], True),
+    ("chicken soup with beans", "Chicken Soup with Beans", [
+        {"title": "Chicken Soup with Beans Recipe", "url": "https://recipes.example/one"},
+    ], True),
+    ("", "Latest", [
+        {"title": "Chicken Soup with Beans Recipe", "url": "https://recipes.example/one"},
+        {"title": "Easy Bean Chicken Soup", "url": "https://recipes.example/two"},
+    ], True),
+])
+def test_recipe_request_detection_uses_cooking_intent(query, title, items, expected):
+    cfg = {"title": title, "items": items}
+    if title == "Daily Digest":
+        cfg["answer"] = "Top stories from business and technology today."
+    assert _is_recipe_request(query, cfg) is expected
+
+
+def test_quality_gap_recognizes_summary_and_overview_prose():
+    from app.utils import _data_card_quality_gap
+
+    items = [{"title": "Source", "url": "https://recipes.example/one"}]
+    for key in ("summary", "overview"):
+        assert _data_card_quality_gap({key: "Substantive prose.", "items": items}) == ""
+
+
+@pytest.mark.asyncio
+async def test_complete_recipe_in_overview_survives_failed_bare_link_enrichment(patch_server):
+    async def no_enrich(items, timeout=6.0):
+        return items
+
+    async def fake_llm(*args, **kwargs):
+        return {"answer": "Short generated overview."}
+
+    patch_server("_enrich_news", no_enrich)
+    patch_server("fast_llm_json", fake_llm)
+
+    card = {
+        "title": "Chicken Soup with Beans",
+        "overview": _RECIPE_ANSWER,
+        "items": [{
+            "title": "Chicken Soup with Beans Recipe",
+            "url": "https://recipes.example/one",
+        }],
+    }
+    wid, evt, wtype, cfg = await commit_widget_to_canvas(
+        "test-recipe-overview-preserve",
+        "data_card",
+        card,
+        user_message="chicken soup with beans recipe",
+    )
+
+    assert wid and evt and wtype == "data_card"
+    assert cfg["answer"].strip() == _RECIPE_ANSWER.strip()
+    assert "Short generated overview." not in cfg["answer"]
+    assert "Short generated overview." not in (evt or "")
+    assert "1 lb chicken thighs" in (evt or "")

@@ -94,6 +94,17 @@ def _graceful_fallback_config(config: dict) -> dict:
     }
 
 
+def _data_card_prose(config: dict) -> str:
+    """The card's top-level prose, whichever accepted alias carries it."""
+    if not isinstance(config, dict):
+        return ""
+    for key in ("answer", "content", "summary", "overview"):
+        value = config.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return ""
+
+
 def _data_card_quality_gap(config: dict) -> str:
     """SYNC classifier for the two quality symptoms. Returns 'bare_links' (a
     list-mode card whose linked items mostly have no summary), 'no_sources' (an
@@ -101,12 +112,12 @@ def _data_card_quality_gap(config: dict) -> str:
     the async enrichment pass below is worth running."""
     if not isinstance(config, dict):
         return ""
-    # `content` counts as an answer here for the same reason render_data_card
-    # treats it as one: the MCP tool schema documents `content` as the prose key
-    # while the SYSTEM_PROMPT says `answer`, so the model uses either. Reading
-    # only `answer` made a content-bearing card look prose-less, so the floor
-    # would try to "repair" a card that was already fine.
-    answer = ((config.get("answer") or "") or (config.get("content") or "")).strip()
+    # `content`/`summary`/`overview` count as an answer here for the same reason
+    # render_data_card treats them as one: the MCP tool schema documents
+    # `content` while the SYSTEM_PROMPT says `answer`, and recipe validation
+    # accepts all aliases. Reading only `answer` made a prose-bearing card look
+    # prose-less, so the floor "repaired" it by overwriting with a short summary.
+    answer = _data_card_prose(config)
     items = config.get("items") or config.get("sources") or []
     if isinstance(items, dict):
         items = [items]
@@ -293,7 +304,7 @@ async def _ensure_data_card_quality(config: dict, query_hint: str = "") -> dict:
             # Backstop: if any row is STILL bare (enrichment + editor both failed),
             # synthesize a top-level answer so the card is prose-over-sources, never
             # a naked link list. Only when there's no answer already.
-            if _bare_items(_linky_items(config)) and not (config.get("answer") or "").strip():
+            if _bare_items(_linky_items(config)) and not _data_card_prose(config):
                 ans = await _synthesize_answer_from_items(config, query_hint)
                 if ans:
                     config["answer"] = ans
@@ -353,7 +364,7 @@ async def _ensure_data_card_quality(config: dict, query_hint: str = "") -> dict:
     # a top-level answer nor any per-item description must not go out naked. Give the
     # bare rows a minimal honest description derived from their own title.
     try:
-        if not (config.get("answer") or "").strip():
+        if not _data_card_prose(config):
             for it in _bare_items(_linky_items(config)):
                 t = (it.get("title") or "").strip()
                 if t:
