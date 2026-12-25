@@ -1,6 +1,7 @@
 """General web research, news, weather, sports, and image tools."""
 from __future__ import annotations
 
+import logging
 from typing import Any, Dict, Literal
 
 from pydantic import BaseModel, Field
@@ -8,6 +9,13 @@ from pydantic import BaseModel, Field
 from app.harness.hooks import HarnessTurnContext
 from app.harness.registry import ToolRegistry, ToolSpec, tool_registry
 from app.harness.safety import filter_and_rank_news_items
+from app.services.page_fetch import fetch_top_result_page_texts
+
+logger = logging.getLogger("html_notes.harness.research_tools")
+
+_PAGE_EXCERPT_LIMIT = 2
+_PAGE_EXCERPT_MAX_CHARS = 1800
+_PAGE_EXCERPT_TIMEOUT_S = 20.0
 
 
 class WebSearchArgs(BaseModel):
@@ -59,7 +67,24 @@ async def _web_search(args: WebSearchArgs, ctx: HarnessTurnContext) -> Dict[str,
             "count": 0,
             "message": "No web results found for that query; you may try rewording one more time.",
         }
-    return {"query": args.query, "results": hits[: args.limit], "count": len(hits[: args.limit])}
+    results = list(hits[: args.limit])
+    try:
+        page_texts = await fetch_top_result_page_texts(
+            results,
+            limit=_PAGE_EXCERPT_LIMIT,
+            max_chars=_PAGE_EXCERPT_MAX_CHARS,
+            timeout_s=_PAGE_EXCERPT_TIMEOUT_S,
+            context_label=f"web_search({args.query!r})",
+        )
+    except Exception:
+        logger.warning("page excerpt fetch failed for web_search(%r)", args.query, exc_info=True)
+        page_texts = []
+    for idx, text in enumerate(list(page_texts or [])[:_PAGE_EXCERPT_LIMIT]):
+        if idx >= len(results):
+            break
+        if isinstance(text, str) and text.strip():
+            results[idx] = {**results[idx], "content": text.strip()}
+    return {"query": args.query, "results": results, "count": len(results)}
 
 
 async def _read_web_page(args: ReadWebPageArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
@@ -98,7 +123,16 @@ async def _get_images(args: GetImagesArgs, ctx: HarnessTurnContext) -> Dict[str,
 
 
 _RESEARCH_SPECS = (
-    ToolSpec("web_search", "Search the web for factual information, movies, books, docs, events, or general research.", WebSearchArgs, _web_search, "research", "read"),
+    ToolSpec(
+        "web_search",
+        "Search the web for factual information, movies, books, docs, recipes, how-tos, events, or general research. "
+        "The top results include readable page `content` excerpts — use them to write the full answer (ingredients, "
+        "steps, explanation), not just a link list; call `read_web_page` if details are still missing or truncated.",
+        WebSearchArgs,
+        _web_search,
+        "research",
+        "read",
+    ),
     ToolSpec("read_web_page", "Fetch and extract clean readable text from a public URL (SSRF-guarded).", ReadWebPageArgs, _read_web_page, "research", "read"),
     ToolSpec(
         "get_news",
