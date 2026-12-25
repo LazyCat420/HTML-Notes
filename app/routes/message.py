@@ -2,7 +2,8 @@
 
 Replaces the legacy 3,571-line regex/Tier-2-router/remote-LAS proxy with:
 1. Unambiguous local UI controls (`app.harness.ui_controls.try_handle_ui_control`)
-2. Repo-owned Agentic Harness (`app.harness.AgentHarness`) backed by
+2. High-confidence deterministic JARVIS skills (`app.harness.jarvis_skills.try_handle_jarvis_skill`)
+3. Repo-owned Agentic Harness (`app.harness.AgentHarness`) backed by
    lazy-agent-service's stateless `/vllm-shim` LLM gateway.
 """
 from __future__ import annotations
@@ -18,6 +19,7 @@ import app.main as main
 from app import database
 from app.canvas_manager import _run_turn, _session_canvas_version
 from app.harness import AgentHarness, HarnessTurnContext, get_llm_gateway
+from app.harness.jarvis_skills import try_handle_jarvis_skill
 from app.harness.tools import register_all_tools
 from app.harness.ui_controls import try_handle_ui_control
 from app.main import MessageRequest, TranscribeRequest
@@ -58,7 +60,12 @@ async def send_message(req: MessageRequest):
         if ui_resp is not None:
             return ui_resp
 
-        # 2. Repo-owned Agentic Harness for all content, stocks, news, lists, video, and music
+        # 2. High-confidence JARVIS skills bypass the LLM tool-calling loop
+        skill_resp = await try_handle_jarvis_skill(req, req_seq)
+        if skill_resp is not None:
+            return skill_resp
+
+        # 3. Repo-owned Agentic Harness for all remaining content, stocks, news, lists, video, and music
         registry = register_all_tools()
         harness = AgentHarness(registry=registry, gateway=get_llm_gateway())
         history = database.get_session_messages(req.session_id, limit=20)
