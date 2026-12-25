@@ -366,7 +366,7 @@ window.WidgetManager = {
             widgetElement.remove();
             if (window.CanvasDensity) window.CanvasDensity.update(grid || document.querySelector('#dashboard-grid'));
             if (window.CanvasToolbar?.refresh) window.CanvasToolbar.refresh();
-            scheduleMasonry();
+            if (typeof scheduleMasonry === 'function') scheduleMasonry();
         };
         const onAnimEnd = (e) => {
             if (e.target !== widgetElement) return;
@@ -446,7 +446,7 @@ window.WidgetManager = {
         const gridNow = document.querySelector('#dashboard-grid');
         if (window.CanvasDensity) window.CanvasDensity.update(gridNow);
         if (window.CanvasToolbar?.refresh) window.CanvasToolbar.refresh();
-        scheduleMasonry();
+        if (typeof scheduleMasonry === 'function') scheduleMasonry();
         return true;
     },
     isDismissed(id) {
@@ -1031,7 +1031,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 if (aged && this.ensureExpandButton(w)) changed = true;
             });
 
-            if (changed) scheduleMasonry();
+            if (changed) if (typeof scheduleMasonry === 'function') scheduleMasonry();
         },
 
         ensureExpandButton(el) {
@@ -1052,7 +1052,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 el.classList.toggle('is-expanded');
                 const isExp = el.classList.contains('is-expanded');
                 btn.innerHTML = `<span class="material-symbols-outlined" style="font-size: 14px;">${isExp ? 'unfold_less' : 'unfold_more'}</span>`;
-                scheduleMasonry();
+                if (typeof scheduleMasonry === 'function') scheduleMasonry();
             });
 
             // Put next to close button if possible, else append
@@ -1798,7 +1798,7 @@ document.addEventListener("DOMContentLoaded", () => {
             }
             const { clear } = els();
             if (clear) clear.hidden = !q && activeType === "all";
-            scheduleMasonry();
+            if (typeof scheduleMasonry === 'function') scheduleMasonry();
         }
 
         function renderClosedPopover(closedBtn, popover, closedItems) {
@@ -2274,7 +2274,7 @@ document.addEventListener("DOMContentLoaded", () => {
         node.querySelectorAll('img, iframe').forEach(function (el) {
             if (el.__masonryLoadHooked) return;
             el.__masonryLoadHooked = true;
-            var relayout = function () { scheduleMasonry(); };
+            var relayout = function () { if (typeof scheduleMasonry === 'function') scheduleMasonry(); };
             el.addEventListener('load', relayout);
             el.addEventListener('error', relayout);
         });
@@ -2528,7 +2528,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!el || !el.classList.contains('is-pending-reveal')) return;
         el.classList.remove('is-pending-reveal');
         flagCanvasChange(el, 'is-entering');
-        scheduleMasonry();
+        if (typeof scheduleMasonry === 'function') scheduleMasonry();
     }
 
     // Called when a sentence begins playing: bring in the next widget in step.
@@ -2721,7 +2721,7 @@ document.addEventListener("DOMContentLoaded", () => {
         // MutationObserver's timing — a replaced node lost its observer
         // registration, and a too-short span left standing for even one frame is a
         // visible overlap. The observer/second-pass still run as backups.
-        if (changed) scheduleMasonry();
+        if (changed) if (typeof scheduleMasonry === 'function') scheduleMasonry();
         if (changed && window.CanvasToolbar && window.CanvasToolbar.refresh) {
             window.CanvasToolbar.refresh();
         }
@@ -3268,7 +3268,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 node.classList.remove("is-arriving");
                 node.removeEventListener("animationend", once);
             }, { once: true });
-            scheduleMasonry();
+            if (typeof scheduleMasonry === 'function') scheduleMasonry();
             return true;
         }
 
@@ -3353,7 +3353,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 if (queuedTimer) clearTimeout(queuedTimer);
                 node.classList.add("is-delivered");
                 const drop = () => { if (node && node.parentElement) node.remove();
-                                     scheduleMasonry(); };
+                                     if (typeof scheduleMasonry === 'function') scheduleMasonry(); };
                 node.addEventListener("animationend", drop, { once: true });
                 // Never leave a card on the canvas because an animation did not
                 // fire (reduced-motion, a backgrounded tab).
@@ -3377,7 +3377,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 // Failures carry information — leave them up a beat longer, the
                 // same bargain the status bar already makes.
                 setTimeout(() => { if (node && node.parentElement) node.remove();
-                                   scheduleMasonry(); }, 4000);
+                                   if (typeof scheduleMasonry === 'function') scheduleMasonry(); }, 4000);
             }
         };
     }

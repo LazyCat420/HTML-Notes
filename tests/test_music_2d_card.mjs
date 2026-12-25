@@ -273,7 +273,7 @@ test("long-to-short title scramble stays inside the LCD", () => {
   const row = ["11111", "10001", "11111", "10001", "11111", "10001", "11111"];
   const glyphPool = new Proxy({}, { get: () => row });
   const scramblePool = [row];
-  const W = 568, H = 400;
+  const W = 320, H = 400;
   const fills = [];
   const ctx = {
     fillStyle: "",
@@ -283,9 +283,9 @@ test("long-to-short title scramble stays inside the LCD", () => {
   const context = {
     CW: 6, CH: 7, MARGIN: 6, ROW_GAP: 8, SCRAMBLE_MS: 620, BG: "0,0,0", INK: "0,0,0",
     FONT_ROWS: glyphPool, SCRAMBLE_POOL: scramblePool,
-    released: false, lastDrawKey: "", lastLabel: "X".repeat(30), scramble: null,
+    released: false, lastDrawKey: "", lastLabel: "X".repeat(90), scramble: null,
     state: { title: "A", position: 0, duration: 1, playing: false, muted: false, volume: 0.78 },
-    performance: { now: () => 0 }, $: id => (id === "scr" ? scr : null),
+    performance: { now: () => 558 }, $: id => (id === "scr" ? scr : null),
     ensureTick() {},
     Math, String, Array, Number,
   };
@@ -293,6 +293,7 @@ test("long-to-short title scramble stays inside the LCD", () => {
   assert.ok(context.scramble, "title change must start a scramble transition");
   const inkFills = fills.filter(f => !(f.w === W && f.h === H));
   const maxRight = Math.max(...inkFills.map(f => f.x + f.w));
+  assert.ok(maxRight > W / 2, "the outgoing long title must actually draw during scramble");
   assert.ok(maxRight <= W - 6 + 0.01,
     `outgoing title must stay within the LCD (max right ${maxRight}, W ${W})`);
 });
