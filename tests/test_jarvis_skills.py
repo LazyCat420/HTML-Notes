@@ -6,6 +6,9 @@ from types import SimpleNamespace
 
 import pytest
 
+# Import app.main before any sibling test module imports config_builders first
+# (the legacy wildcard imports are order-sensitive).
+import app.main  # noqa: F401
 import app.harness.jarvis_skills as js
 from app.harness.hooks import CommittedWidget
 
@@ -218,14 +221,25 @@ async def test_try_handle_news_builds_commits_and_streams(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_try_handle_chart_returns_none_when_builder_empty(monkeypatch):
+async def test_try_handle_chart_falls_back_to_harness_when_builder_empty(monkeypatch):
     import app.main as main
 
     async def fake_router(spec, session_id, message):
         assert spec == {"type": "crypto", "query": "show me a chart of bitcoin price"}
         return None
 
+    async def fake_fallback(req, req_seq):
+        assert req_seq == 2
+        yield 'data: {"type": "chunk", "content": "agent fallback"}\n\n'
+        yield 'data: {"type": "done"}\n\n'
+
     monkeypatch.setattr(main, "build_router_widget", fake_router)
-    assert await js.try_handle_jarvis_skill(
+    monkeypatch.setattr(js, "_fallback_to_harness", fake_fallback)
+    resp = await js.try_handle_jarvis_skill(
         _req("show me a chart of bitcoin price"), req_seq=2
-    ) is None
+    )
+    assert resp is not None
+    frames = _frames(await _read_response(resp))
+    assert frames[0]["type"] == "debug"
+    assert any(f.get("type") == "chunk" and f.get("content") == "agent fallback" for f in frames)
+    assert frames[-1]["type"] == "done"

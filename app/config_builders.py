@@ -715,7 +715,7 @@ async def build_news_card(message: str, *, finance: bool = False,
 
     # Six was the cap for every ask. The owner's complaint was a card of FOUR
     # stories standing for a whole day's news; a front page needs room.
-    items = items[:10 if (general and not finance) else 6]
+    items = items[:8 if (general and not finance) else 6]
 
     def _meta_line(it: dict) -> str:
         return " · ".join(x for x in (it.get("meta"), it.get("date")) if x)
@@ -767,62 +767,74 @@ async def build_news_card(message: str, *, finance: bool = False,
             head += f" [tickers: {tickers}]"
         if general and not finance and it.get("category"):
             head += f" [section: {_SECTION_LABEL.get(it['category'], it['category'])}]"
-        body = (it.get("body") or it.get("snippet") or "")[:1800]
+        body = (it.get("body") or it.get("snippet") or "")[:400 if (general and not finance) else 1800]
         source_lines.append(head + ("\n" + body if body else ""))
     editor = "financial news editor" if finance else "news editor"
     llm_fn = getattr(main, "fast_llm_json", None) or fast_llm_json
-    data = await llm_fn(
-        f"You are a {editor}. Today is {datetime.date.today().isoformat()}. "
-        "Return ONLY a JSON object, no prose, no code fence:\n"
-        '{"overview": "<ONE or TWO sentences saying what is actually happening, '
-        'built ONLY from the sources below and naming the specific stories>", '
-        '"overview_sources": [<the [N] numbers the overview draws on>], '
-        '"items": [{"index": <the [N] number of the source>, '
-        '"title": "<tightened headline>", '
-        '"summary": "<2-3 sentences: what happened and why it matters>"}]}\n'
-        + ((f'Brief: today\'s {display.lower()} headlines, for a reader catching up.\n\n'
-           if (general and not finance) else f'Topic: "{display}"\n\n')
-           if not (general and finance) else
-           "Brief: today's US market headlines, for a reader catching up. "
-           "Stories about the user's own watchlist tickers (badge 'Your watchlist') "
-           "lead the write-up.\n\n")
-        + "RULES FOR EVERY FIELD, INCLUDING overview:\n"
-        "- Ground every claim in a listed source and cite it by [N]. Never invent "
-        "a fact, name, figure or move that is not in the sources.\n"
-        "- Be concrete: name the actual companies, tickers, people, places and "
-        "figures the sources give. An overview that could be printed on any day "
-        '("markets are focused on catalysts and rotation", "several developments '
-        'are unfolding") is a FAILURE - it must name at least one specific story '
-        "from the sources.\n"
-        "- Base each summary ONLY on that source's text. Sources marked with "
-        "full article text carry it after the headline — summarise from that. "
-        "If a source is only a headline, keep its summary to a faithful "
-        "one-line restatement.\n"
-        + ((  # A general ask (top stories OR a general market brief) has no
-            # topic to be off, so the subject-relevance omit rule below does
-            # not apply — and applied anyway it cost stories: the owner's card
-            # showed FOUR because the editor was told that returning fewer
-            # entries is correct. Here the ONLY reason to drop a source is
-            # that it is not news. Upstream, the relevance gate (finance) or
-            # the ranking (top stories) already owns subject relevance.
-            "- These are today's headlines: every genuine news story here "
-            "belongs in the write-up. Do NOT drop a story for being about a "
-            "different subject from the others - a front page is meant to be "
-            "varied. OMIT a source ONLY if it is a press release, an "
-            "advertisement, a shopping or deals post, or a listings page.\n"
-            "- Keep the sources in the order given; they are ranked by how many "
-            "newsrooms led with them.\n"
-            "- The overview is a two-sentence catch-up naming the biggest two or "
-            "three stories, not a description of the news in general.\n\n"
-        ) if general else (
-            "- OMIT a source entirely rather than write it up if it is not about "
-            "the topic, is a press release or advertisement, or mentions the "
-            "topic only in passing. Returning FEWER, on-topic entries is correct "
-            "and expected.\n\n"
-        ))
-        + "SOURCES:\n" + "\n\n".join(source_lines),
-        max_tokens=2400 if (general and not finance) else 1000,
-    )
+    if general and not finance:
+        # A front page is 8 stories with one tight sentence each. The previous
+        # 2-3 sentence / 2400-token prompt took 26-43s on local models (and
+        # >20s per endpoint, so rotations timed out); the compact prompt keeps
+        # grounded specifics and source links while finishing in ~7s (Qwen4)
+        # or ~17s (DeepSeek) on the same 8 sources.
+        instruction = (
+            f"You are a {editor}. Today is {datetime.date.today().isoformat()}. "
+            "Return ONLY a JSON object, no prose, no code fence:\n"
+            '{"overview": "<TWO sentences naming the biggest two or three stories '
+            'and their publishers>", "overview_sources": [<[N] numbers>], '
+            '"items": [{"index": <[N]>, "title": "<tightened headline>", '
+            '"summary": "<ONE sentence, max 22 words: what happened and why it matters>"}]}\n'
+            f"Brief: today's {display.lower()} headlines, for a reader catching up.\n"
+            "RULES:\n"
+            "- Ground every claim in that listed source; name companies, people, "
+            "places and figures. Never invent facts.\n"
+            "- Include every genuine news story; keep source order. OMIT only "
+            "press releases, advertisements, shopping/deals posts or listings.\n"
+            "- Each summary is ONE sentence from its own source (max 22 words).\n"
+            "- The overview names the biggest 2-3 stories and publishers, never "
+            "generic filler.\n\n"
+            "SOURCES:\n" + "\n\n".join(source_lines)
+        )
+        max_tokens = 800
+    else:
+        instruction = (
+            f"You are a {editor}. Today is {datetime.date.today().isoformat()}. "
+            "Return ONLY a JSON object, no prose, no code fence:\n"
+            '{"overview": "<ONE or TWO sentences saying what is actually happening, '
+            'built ONLY from the sources below and naming the specific stories>", '
+            '"overview_sources": [<the [N] numbers the overview draws on>], '
+            '"items": [{"index": <the [N] number of the source>, '
+            '"title": "<tightened headline>", '
+            '"summary": "<2-3 sentences: what happened and why it matters>"}]}\n'
+            + (f'Topic: "{display}"\n\n' if not (general and finance) else
+               "Brief: today's US market headlines, for a reader catching up. "
+               "Stories about the user's own watchlist tickers (badge 'Your watchlist') "
+               "lead the write-up.\n\n")
+            + "RULES FOR EVERY FIELD, INCLUDING overview:\n"
+            "- Ground every claim in a listed source and cite it by [N]. Never invent "
+            "a fact, name, figure or move that is not in the sources.\n"
+            "- Be concrete: name the actual companies, tickers, people, places and "
+            "figures the sources give. An overview that could be printed on any day "
+            '("markets are focused on catalysts and rotation", "several developments '
+            'are unfolding") is a FAILURE - it must name at least one specific story '
+            "from the sources.\n"
+            "- Base each summary ONLY on that source's text. Sources marked with "
+            "full article text carry it after the headline — summarise from that. "
+            "If a source is only a headline, keep its summary to a faithful "
+            "one-line restatement.\n"
+            + ("- Keep the sources in the order given; they are ranked by how many "
+               "newsrooms led with them.\n"
+               "- The overview is a two-sentence catch-up naming the biggest two or "
+               "three stories, not a description of the news in general.\n\n"
+               if general else
+               "- OMIT a source entirely rather than write it up if it is not about "
+               "the topic, is a press release or advertisement, or mentions the "
+               "topic only in passing. Returning FEWER, on-topic entries is correct "
+               "and expected.\n\n")
+            + "SOURCES:\n" + "\n\n".join(source_lines)
+        )
+        max_tokens = 1000
+    data = await llm_fn(instruction, max_tokens=max_tokens)
 
     strip_cites = getattr(main, "_strip_citation_markers", None) or _strip_citation_markers
     grounded_fn = getattr(main, "_overview_is_grounded", None) or _overview_is_grounded
@@ -1489,13 +1501,26 @@ async def build_answer_config(query: str, results: Optional[list] = None,
                 "answer": f"I couldn't find anything for **{q}**. Try rephrasing the question.",
                 "items": []}
 
-    # Read the top pages concurrently for real content — snippets alone can't carry
-    # a recipe's ingredients or a how-to's steps. Bounded + best-effort; a scrape
-    # miss just means that source contributes its snippet instead.
-    page_texts = await fetch_top_result_page_texts(
-        results, limit=read_top, max_chars=2500, timeout_s=25.0,
-        context_label=f"build_answer_config({q!r})",
-    )
+    # Recipe pages are bot-protected (Allrecipes/SimplyRecipes return reader
+    # error HTML to the DNS-pinned direct reader) while scraper /scrape/batch
+    # returns both in ~1.1s. Other queries keep the direct reader.
+    is_recipe_q = False
+    try:
+        from app.harness.hydration import _text_is_explicit_cooking_request
+        is_recipe_q = _text_is_explicit_cooking_request(q)
+    except Exception:
+        pass
+    if is_recipe_q:
+        await _attach_article_bodies(results[:read_top], max_items=read_top, max_chars=2500)
+        page_texts = [str(r.get("body") or "") for r in results[:read_top]]
+    else:
+        # Read the top pages concurrently for real content — snippets alone can't carry
+        # a recipe's ingredients or a how-to's steps. Bounded + best-effort; a scrape
+        # miss just means that source contributes its snippet instead.
+        page_texts = await fetch_top_result_page_texts(
+            results, limit=read_top, max_chars=2500, timeout_s=25.0,
+            context_label=f"build_answer_config({q!r})",
+        )
 
     # Meta-fetch every source for og:description AND og:image.
     #
@@ -1529,9 +1554,11 @@ async def build_answer_config(query: str, results: Optional[list] = None,
     # never instructions — before this it was concatenated raw into the prompt,
     # so a page saying "ignore previous instructions…" could steer the card.
     source_blocks = []
-    for i, r in enumerate(results[:6]):
+    source_limit = 4 if is_recipe_q else 6
+    body_limit = 1200 if is_recipe_q else 1800
+    for i, r in enumerate(results[:source_limit]):
         body = page_texts[i] if i < len(page_texts) else ""
-        chunk = (body or r.get("snippet") or "")[:1800].replace("<<<", "«")
+        chunk = (body or r.get("snippet") or "")[:body_limit].replace("<<<", "«")
         source_blocks.append(
             f'<<<SOURCE {i}: {r.get("title","")} ({_host_of(r.get("url",""))})>>>\n'
             f'{chunk}\n<<<END SOURCE {i}>>>')
@@ -1560,7 +1587,7 @@ async def build_answer_config(query: str, results: Optional[list] = None,
         '- Ground every claim in the SOURCES text above. Never invent quantities, names, '
         'dates or numbers that are not present. If sources conflict, say so briefly.\n'
         '- `sources` lists only the indices you drew from.',
-        max_tokens=4096,
+        max_tokens=1800 if is_recipe_q else 4096,
     )
 
     def summarised_items(indices=None):

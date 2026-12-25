@@ -295,9 +295,9 @@ def test_build_news_card_forwards_the_section_and_keeps_more_stories(monkeypatch
     assert seen["topic"] == "", "a general ask must not send a query string"
     assert seen["category"] == "world"
     assert seen["country"] == "us"
-    # The cap was 6 for every ask. A front page that shows six stories cannot
-    # span the day, and the owner's complaint was a card of FOUR.
-    assert len(cfg["items"]) == 10
+    # A front page keeps 8 stories (was 10) so the compact summariser prompt
+    # stays within a local model's latency budget while still spanning the day.
+    assert len(cfg["items"]) == 8
     assert "World" in cfg["title"]
 
 
@@ -330,7 +330,7 @@ def test_the_empty_card_does_not_say_specifically_about_top_stories(monkeypatch)
 
 
 def test_the_editor_writes_but_does_not_select_on_a_general_ask(monkeypatch):
-    """Ten sources in, ten stories out — whatever the model chose to write up.
+    """Eight sources in, eight stories out — whatever the model chose to write up.
 
     Measured live: the same request produced 10 items, then 6, then 4, because
     the editor silently omitted sources. A card of four standing for a whole
@@ -352,10 +352,10 @@ def test_the_editor_writes_but_does_not_select_on_a_general_ask(monkeypatch):
     monkeypatch.setattr(m, "fast_llm_json", lazy_editor, raising=False)
 
     cfg = run(cb.build_news_card("top stories", finance=False, general=True))
-    assert len(cfg["items"]) == 10, "the editor's omissions silently shrank the card"
+    assert len(cfg["items"]) == 8, "the editor's omissions silently shrank the card"
     # The three it wrote keep their prose; the rest fall back to the provider's.
     assert cfg["items"][0]["description"] == "written"
-    assert cfg["items"][9]["description"] == "Provider snippet 9"
+    assert cfg["items"][7]["description"] == "Provider snippet 7"
 
 
 # test_a_subject_ask_still_lets_the_editor_drop_off_topic_sources was retired

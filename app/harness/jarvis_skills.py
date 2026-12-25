@@ -6,6 +6,7 @@ empty result returns None so `send_message` falls back to the agent harness.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from typing import Any, Dict, Optional, Tuple
@@ -295,22 +296,40 @@ async def _stream_canvas_skill(
     yield _DONE
 
 
+async def _fallback_to_harness(req: Any, req_seq: int):
+    """Run the repo AgentHarness inside the already-open SSE stream."""
+    from app import database
+    from app.harness import AgentHarness, HarnessTurnContext, get_llm_gateway
+    from app.harness.tools import register_all_tools
+
+    registry = register_all_tools()
+    harness = AgentHarness(registry=registry, gateway=get_llm_gateway())
+    history = database.get_session_messages(req.session_id, limit=20)
+    ctx = HarnessTurnContext(
+        session_id=req.session_id,
+        user_message=req.message,
+        current_canvas=req.current_canvas or "",
+        focus_widget_id=getattr(req, "focus_widget_id", None),
+        canvas_version=req.canvas_version,
+        provider=getattr(req, "provider", None),
+        model=getattr(req, "model", None),
+        req_seq=req_seq,
+    )
+    async for line in harness.run_turn(ctx, history=history):
+        yield line
+
+
 async def try_handle_jarvis_skill(req: Any, req_seq: int) -> Optional[StreamingResponse]:
     """Return a fast deterministic StreamingResponse, or None for agent fallback."""
     skill = classify(getattr(req, "message", ""))
     if skill is None:
         return None
-    prepared: Optional[Tuple[str, Dict[str, Any]]] = None
+    prepare_task: Optional[asyncio.Task] = None
     if skill["skill"] != "music":
-        try:
-            prepared = await _prepare_canvas_skill(skill, req)
-        except Exception as exc:
-            logger.info("jarvis-skill %s builder failed, falling back: %s",
-                        skill["skill"], exc)
-            return None
-        if prepared is None:
-            return None
-        skill["widget_type"] = prepared[0]
+        # Start the deterministic builder immediately, but stream the debug
+        # frame before awaiting it: the browser gets headers/feedback at once,
+        # and a builder miss still falls back to the harness in this stream.
+        prepare_task = asyncio.create_task(_prepare_canvas_skill(skill, req))
 
     async def _stream():
         yield _sse({"type": "debug", "path": "jarvis-skill", "skill": skill["skill"],
@@ -320,12 +339,23 @@ async def try_handle_jarvis_skill(req: Any, req_seq: int) -> Optional[StreamingR
         if skill["skill"] == "music":
             async for line in _stream_music(skill, req, req_seq):
                 yield line
-        else:
-            assert prepared is not None
-            async for line in _stream_canvas_skill(
-                skill, req, req_seq, prepared[0], prepared[1]
-            ):
+            return
+        assert prepare_task is not None
+        try:
+            prepared = await prepare_task
+        except Exception as exc:
+            logger.info("jarvis-skill %s builder failed, falling back: %s",
+                        skill["skill"], exc)
+            prepared = None
+        if prepared is None:
+            async for line in _fallback_to_harness(req, req_seq):
                 yield line
+            return
+        skill["widget_type"] = prepared[0]
+        async for line in _stream_canvas_skill(
+            skill, req, req_seq, prepared[0], prepared[1]
+        ):
+            yield line
 
     return StreamingResponse(
         _run_turn(
