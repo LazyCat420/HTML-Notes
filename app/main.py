@@ -698,23 +698,10 @@ _last_active_session: str = ""
 # reuse decision ("there's already a map") maps straight to an id the caller can
 # pass back. Without this, maps/weather/products/stock were all reported as
 # "custom", so the router couldn't tell one was already open and spawned a second.
-_CANVAS_CLASS_TYPE = {
-    "map-widget": "map", "weather-widget": "weather", "data-card": "data_card",
-    "image-widget": "image", "products-widget": "products", "chart-widget": "chart",
-    "scoreboard": "scoreboard",
-    "crypto-card": "crypto_card", "wallet-graph-widget": "wallet_graph",
-    "app-grid-widget": "app_grid",
-    "action-confirm-widget": "action_confirm",
-}
-_CANVAS_XDATA_TYPE = {
-    "checklistWidget": "checklist", "clockWidget": "clock", "notesWidget": "notes",
-    "musicPlayerWidget": "mini_music_player", "youtubePlayerWidget": "youtube_player",
-    "stockCardWidget": "stock_card", "converterWidget": "converter",
-    "cryptoCardWidget": "crypto_card",
-    "reminderWidget": "reminder", "settingsWidget": "settings",
-    "appGridWidget": "app_grid",
-    "actionConfirmWidget": "action_confirm",
-}
+from app.canvas_classify import (
+    CANVAS_CLASS_TYPE as _CANVAS_CLASS_TYPE,
+    CANVAS_XDATA_TYPE as _CANVAS_XDATA_TYPE,
+)
 
 
 

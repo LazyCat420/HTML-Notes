@@ -1,12 +1,23 @@
 """Pure (network-free) helpers for the JARVIS sweet test: SSE parsing, timing
-breakdown, component HTML parsing and quality scoring. Stdlib only."""
+breakdown, component HTML parsing and quality scoring. Shared stdlib-only app helpers are imported."""
 from __future__ import annotations
 
 import html
 import json
 import re
+import sys
 from html.parser import HTMLParser
+from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
+# Direct script execution (`python bench/jarvis/run.py`) starts with bench/jarvis
+# on sys.path, not the repo root, so make the shared app helpers importable.
+_REPO_ROOT = str(Path(__file__).resolve().parents[2])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+from app.canvas_classify import classify_canvas_widget, normalize_canvas_classes  # noqa: E402 — repo root added for direct execution
+from app.presentation.sse.parse import parse_sse_data_line  # noqa: E402 — repo root added for direct execution
+from app.recipe_text import (  # noqa: E402 — repo root added for direct execution
+    _STEP_HEADING_RE, _recipe_sections, _substantive_ingredients, _substantive_steps, _text_is_explicit_cooking_request)
 
 STANDARD_PROMPTS = [
     "give me a pizza recipe",
@@ -15,116 +26,178 @@ STANDARD_PROMPTS = [
     "show me a chart of bitcoin price",
     "play some jazz",
 ]
-RECIPE_RE = re.compile(r"\b(?:recipe|recipes)\b", re.I)
-NEWS_RE = re.compile(r"\b(?:news|headlines?)\b", re.I)
-CHART_RE = re.compile(r"\b(?:chart|charts|graph|graphs|plot|plots)\b", re.I)
-MUSIC_RE = re.compile(r"\b(?:play|music|song|songs|jazz|radio)\b", re.I)
+_NEWS_WORD_RE = re.compile(r"\b(?:news|headlines?)\b", re.I)
+_NEWS_EXCLUDE_RE = re.compile(r"\b(?:video|youtube|live|weather|wikipedia|score|scores)\b", re.I)
+_FINANCE_NEWS_RE = re.compile(
+    r"\b(?:stock|stocks|share|shares|ticker|equity|equities|nasdaq|nyse|dow|s&p|"
+    r"market|markets|finance|financial|invest|investing|earnings|price|prices|"
+    r"crypto|bitcoin|ethereum)\b", re.I)
+_RECIPE_FOLLOWUP_RE = re.compile(
+    r"\b(?:this|that|these|those|it|same|previous|earlier|above|again)\b"
+    r"|\b(?:make|turn|change|adjust|modify|edit|update|fix|remove|add|reduce|cut|"
+    r"swap|replace|substitute|double|halve|use)\b[^.?!]{0,30}\b(?:recipe|dish|meal|it|that|this)\b", re.I)
+_MUSIC_VERB_RE = re.compile(r"^\s*(?:please\s+)?(?:play|put\s+on|listen\s+to|start)\b", re.I)
+_MUSIC_EXCLUDE_RE = re.compile(r"\b(?:videos?|youtube(?!\s+likes)|watch|movies?|trailers?|clips?)\b", re.I)
+_MUSIC_FAVORITES_RE = re.compile(r"\b(?:favorites?|favourites?|liked\s+songs?|my\s+likes)\b", re.I)
+_MUSIC_FILLER_RE = re.compile(
+    r"\b(?:some|any|my|the|a|an|please|now|all|from|of|on|in|songs?|tracks?|music|radio|"
+    r"stations?|playlists?|named|called|smart\s*mix|smartmix|mix|local(?:ly)?|library)\b", re.I)
+_CHART_WORD_RE = re.compile(r"\b(?:chart|charts|graph|graphs|plot|plots)\b", re.I)
+_PRICE_WORD_RE = re.compile(r"\b(?:price|prices)\b", re.I)
+_CRYPTO_RE = re.compile(
+    r"\b(?:crypto\w*|bitcoin|btc|ethereum|eth|solana|dogecoin|doge|xrp|cardano|chainlink|ripple|"
+    r"litecoin|polkadot|avalanche|avax|uniswap|tether|usdt|usdc|polygon|matic|tron|trx|monero|xmr|"
+    r"shiba|pepe|bonk)\b", re.I)
+_STOCK_WORD_RE = re.compile(
+    r"\b(?:stock|stocks|share|shares|share\s+price|ticker|equity|equities|nasdaq|nyse|dow|s&p|"
+    r"wall\s+street)\b", re.I)
+_CASHTAG_RE = re.compile(r"\$[A-Za-z]{1,5}\b")
+_TICKER_TOKEN_RE = re.compile(r"\b[A-Z]{3,5}\b")
+_TICKER_WORDS_RE = re.compile(
+    r"\b(?:nvda|tsla|aapl|msft|googl|goog|amzn|meta|amd|intc|nflx|spy|qqq|btc|eth)\b", re.I)
+_TICKER_FILLER = frozenset(
+    "AND ARE CAN CHART FOR GET GIVE HOW LATEST MARKET ME MUSIC NEWS NOT PLEASE "
+    "PLAY PRICE SHOW SPORTS STOCK THE TODAY TOP WHAT WEATHER WHO WHY YOU".split())
+_CHART_EDIT_RE = re.compile(
+    r"\b(?:edit|restyle|recolor|recolour|resize|redesign|styl(?:e|ing)|colou?rs?|fonts?|themes?|"
+    r"legends?|axis|axes|labels?|titles?|tooltips?|gridlines?|smooth(?:ing)?|save|export|download|"
+    r"delete|remove|hide|rename|sort|zoom)\b|\b(?:update|change|fix|modify)\b[^.?!]{0,25}\b"
+    r"(?:chart|graph|plot|it|this|that|colou?r|style|title|axis|legend|label|range)\b"
+    r"|\badd\b[^.?!]{0,25}\b(?:legend|label|title|axis|colou?r|line|series|data|chart|graph|plot)\b", re.I)
+_CHART_COMPOUND_RE = re.compile(
+    r"\b(?:also|plus|as\s+well\s+as)\b|\b(?:and|then)\b[^.?!]{0,30}\b"
+    r"(?:play|news|weather|notes?|lists?|videos?|songs?|music|recipes?|remind\w*|"
+    r"email|scores?|calendar|search|maps?)\b", re.I)
+_NONFIN_CHART_RE = re.compile(
+    r"\b(?:expenses?|budget|spending|sales|revenue|profits?|population|temperatures?|weather|"
+    r"climate|emissions?|gdp|cpu|ram|memory|disk|bandwidth|latency|battery|calories|weight|"
+    r"fitness|workouts?|sleep|study|students?|grades?|scores?|views?|followers?|subscribers?|"
+    r"traffic|website|seo|growth|timeline|plan|schedule|process|workflow|hierarchy|family|tree|"
+    r"network|mind\s*map|org(?:anization)?|function|equation|math|sine|cosine|sin|cos|tan|salary|"
+    r"rent|debt|savings|income|pollution|rainfall|market\s+share)\b", re.I)
 
+def _is_news_prompt(text: str) -> bool:
+    return bool(_NEWS_WORD_RE.search(text) and not _NEWS_EXCLUDE_RE.search(text)
+                and not _FINANCE_NEWS_RE.search(text))
+
+def _is_recipe_prompt(text: str) -> bool:
+    return bool(_text_is_explicit_cooking_request(text) and not _RECIPE_FOLLOWUP_RE.search(text or ""))
+
+def _is_music_prompt(text: str) -> bool:
+    verb = _MUSIC_VERB_RE.match(text)
+    if not verb or _MUSIC_EXCLUDE_RE.search(text):
+        return False
+    rest = text[verb.end():].strip()
+    if not rest:
+        return False
+    if _MUSIC_FAVORITES_RE.search(rest):
+        return True
+    return bool(re.search(r"[a-z0-9]", _MUSIC_FILLER_RE.sub(" ", rest), re.I))
+
+def _has_ticker_token(text: str) -> bool:
+    if _CASHTAG_RE.search(text) or _TICKER_WORDS_RE.search(text):
+        return True
+    if not text or text.isupper():
+        return False
+    return any(tok not in _TICKER_FILLER for tok in _TICKER_TOKEN_RE.findall(text))
+
+def _is_chart_prompt(text: str) -> bool:
+    if not (_CHART_WORD_RE.search(text) or _PRICE_WORD_RE.search(text)):
+        return False
+    if _CHART_EDIT_RE.search(text) or _CHART_COMPOUND_RE.search(text) or _NONFIN_CHART_RE.search(text):
+        return False
+    return bool(_STOCK_WORD_RE.search(text) or _CRYPTO_RE.search(text) or _has_ticker_token(text))
 
 def classify_prompt(prompt: str) -> str:
-    """Map an utterance to one of the standard quality buckets."""
+    """Map an utterance to one of the supported skill buckets, or ``other``."""
     text = prompt or ""
-    if RECIPE_RE.search(text):
-        return "recipe"
-    if CHART_RE.search(text):
-        return "chart"
-    if NEWS_RE.search(text):
+    if _is_news_prompt(text):
         return "news"
-    if MUSIC_RE.search(text):
+    if _is_recipe_prompt(text):
+        return "recipe"
+    if _is_music_prompt(text):
         return "music"
+    if _is_chart_prompt(text):
+        return "chart"
     return "other"
 
-
 def parse_sse_stream(timed_lines: Iterable[Tuple[float, str]]) -> List[Dict[str, Any]]:
-    """Parse ``(monotonic_ts, line)`` pairs into SSE JSON events with ``t`` stamps.
-
-    Non-data lines, keep-alives, comments and malformed JSON are ignored.
-    """
+    """Parse ``(monotonic_ts, line)`` pairs into SSE events; ignore noise/non-dicts/[DONE]."""
     events: List[Dict[str, Any]] = []
     for t, line in timed_lines:
-        if not isinstance(line, str):
-            continue
-        stripped = line.strip()
-        if not stripped.startswith("data:"):
-            continue
-        payload = stripped[5:].strip()
-        if not payload:
-            continue
-        try:
-            parsed = json.loads(payload)
-        except (TypeError, ValueError):
-            continue
-        if not isinstance(parsed, dict):
+        parsed = parse_sse_data_line(line) if isinstance(line, str) else None
+        if parsed is None:
             continue
         ev = dict(parsed)
         ev["t"] = t
         events.append(ev)
     return events
 
-
 def _delta_ms(end: Optional[float], start_ts: Optional[float]) -> Optional[float]:
     if end is None or start_ts is None:
         return None
     return round(max(0.0, end - start_ts) * 1000.0, 1)
-
 
 def summarize_timings(
     events: List[Dict[str, Any]],
     t0: float,
     t_end: Optional[float] = None,
 ) -> Dict[str, Optional[float]]:
-    """Latency markers + phase breakdown in ms relative to ``t0``.
+    """Latency markers + observable phase intervals in ms relative to ``t0``.
 
-    planning: t0 -> first tool_call (or first widget/chunk/done if no tools).
+    planning: t0 -> first tool_call/component/chunk/done/error.
     tool_exec: first tool_call/status(tool) -> first post-tool frame.
-    hydration_render: first component -> next status/chunk/done stamp.
-    compose: composing status (else component/tool start) -> first chunk after.
+    hydration_render: only an explicit status 'rendering'/'hydrating' -> component;
+    otherwise unavailable (None). A component->next-event gap is not hydration.
+    compose: explicit 'composing' status (else component/tool start) -> next chunk.
     stream: first chunk after compose start -> done.
     """
+    keys = (
+        "first_event_ms", "first_tool_call_ms", "first_component_ms", "first_chunk_ms",
+        "done_ms", "total_ms", "planning_ms", "tool_exec_ms", "hydration_render_ms",
+        "compose_ms", "stream_ms",
+    )
+    if not events:
+        out = {key: None for key in keys}
+        out["total_ms"] = _delta_ms(t_end, t0) if t_end is not None else None
+        return out
     def idx(pred) -> Optional[int]:
         return next((i for i, e in enumerate(events) if pred(e)), None)
-
     def ts(i: Optional[int]) -> Optional[float]:
-        return events[i]["t"] if i is not None else None
-
+        return events[i].get("t") if i is not None else None
+    def phase(e: Dict[str, Any]) -> str:
+        return str(e.get("phase") or "").lower()
     i_tc = idx(lambda e: e.get("type") == "tool_call")
-    i_ts = idx(lambda e: e.get("type") == "status" and e.get("phase") == "tool")
+    i_ts = idx(lambda e: e.get("type") == "status" and phase(e) == "tool")
     i_comp = idx(lambda e: e.get("type") in ("component", "canvas_diff"))
-    i_comp_ph = idx(lambda e: e.get("type") == "status" and e.get("phase") == "composing")
+    i_comp_ph = idx(lambda e: e.get("type") == "status" and phase(e) == "composing")
+    i_render = idx(lambda e: e.get("type") == "status" and phase(e) in ("rendering", "hydrating", "hydration"))
     i_chunk = idx(lambda e: e.get("type") == "chunk")
     i_done = idx(lambda e: e.get("type") == "done")
     i_err = idx(lambda e: e.get("type") == "error")
-
-    last_t = events[-1]["t"] if events else None
+    last_t = events[-1].get("t")
     done_t = ts(i_done)
     total_t = t_end if t_end is not None else (done_t if done_t is not None else last_t)
-
-    first_marker = next(
-        (ts(i) for i in (i_tc, i_comp, i_chunk, i_done, i_err) if i is not None),
-        None,
-    )
+    first_marker = next((ts(i) for i in (i_tc, i_comp, i_chunk, i_done, i_err) if i is not None), None)
     planning_ms = _delta_ms(first_marker, t0)
-
     i_tool_start = i_tc if i_tc is not None else i_ts
     tool_exec_ms: Optional[float] = None
     if i_tool_start is not None:
         end_ts = None
         for ev in events[i_tool_start + 1:]:
             if ev.get("type") in ("component", "canvas_diff", "chunk", "done", "error"):
-                end_ts = ev["t"]
+                end_ts = ev.get("t")
                 break
-            if ev.get("type") == "status" and ev.get("phase") == "composing":
-                end_ts = ev["t"]
+            if ev.get("type") == "status" and phase(ev) == "composing":
+                end_ts = ev.get("t")
                 break
         tool_exec_ms = _delta_ms(end_ts, ts(i_tool_start))
-
     hydration_render_ms: Optional[float] = None
-    if i_comp is not None:
-        for ev in events[i_comp + 1:]:
-            if ev.get("type") == "status" or ev.get("type") in ("chunk", "done", "error"):
-                hydration_render_ms = _delta_ms(ev["t"], ts(i_comp))
-                break
-
+    if i_render is not None:
+        i_comp_after = next(
+            (i for i in range(i_render + 1, len(events))
+             if events[i].get("type") in ("component", "canvas_diff")), None)
+        hydration_render_ms = _delta_ms(ts(i_comp_after), ts(i_render))
     if i_comp_ph is not None:
         compose_start_ts, compose_start_idx = ts(i_comp_ph), i_comp_ph
     elif i_comp is not None:
@@ -132,25 +205,20 @@ def summarize_timings(
     elif i_tool_start is not None:
         compose_start_ts, compose_start_idx = ts(i_tool_start), i_tool_start
     else:
-        compose_start_ts = first_marker if first_marker is not None else t0
-        compose_start_idx = -1
-
-    i_chunk_after = next(
-        (i for i in range(compose_start_idx + 1, len(events)) if events[i].get("type") == "chunk"),
-        None,
-    )
-    compose_end_ts = (
-        ts(i_chunk_after)
-        if i_chunk_after is not None
-        else (done_t if done_t is not None else total_t)
-    )
-    compose_ms = _delta_ms(compose_end_ts, compose_start_ts)
-    stream_ms = (
-        _delta_ms(done_t if done_t is not None else total_t, ts(i_chunk_after))
-        if i_chunk_after is not None
-        else None
-    )
-
+        compose_start_ts, compose_start_idx = None, None
+    compose_ms: Optional[float] = None
+    stream_ms: Optional[float] = None
+    if compose_start_ts is not None:
+        i_chunk_after = next(
+            (i for i in range(compose_start_idx + 1, len(events))
+             if events[i].get("type") == "chunk"), None)
+        if i_chunk_after is not None:
+            compose_end_ts = ts(i_chunk_after)
+            stream_end = done_t if done_t is not None else total_t
+            stream_ms = _delta_ms(stream_end, compose_end_ts)
+        else:
+            compose_end_ts = done_t if done_t is not None else total_t
+        compose_ms = _delta_ms(compose_end_ts, compose_start_ts)
     return {
         "first_event_ms": _delta_ms(ts(0), t0),
         "first_tool_call_ms": _delta_ms(ts(i_tc), t0),
@@ -165,46 +233,18 @@ def summarize_timings(
         "stream_ms": stream_ms,
     }
 
-
-_VOID_TAGS = {
-    "area", "base", "br", "col", "embed", "hr", "img", "input", "link",
-    "meta", "param", "source", "track", "wbr",
-}
+_VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
 _BLOCK_TAGS = {
-    "p", "div", "li", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6", "br",
-    "tr", "table", "section", "article", "header", "footer", "blockquote",
-    "pre", "hr",
-}
+    "p", "div", "li", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6", "br", "tr", "table",
+    "section", "article", "header", "footer", "blockquote", "pre", "hr"}
 _SKIP_TAGS = {"script", "style", "template", "svg", "noscript"}
 _WIDGET_CLASSES = {"widget-container", "glass-card", "canvas-widget"}
-
 
 def _clean_inline(text: str) -> str:
     return re.sub(r"\s+", " ", text or "").strip()
 
-
 def _squash_text(raw: str) -> str:
-    return "\n".join(
-        line for line in (_clean_inline(x) for x in (raw or "").splitlines()) if line
-    )
-
-
-def _infer_widget_type(attrs: Dict[str, str], classes: set) -> str:
-    for cls, wtype in (
-        ("data-card", "data_card"), ("chart-widget", "chart"),
-        ("stock-card", "stock_card"), ("crypto-card", "crypto_card"),
-        ("youtube-player", "youtube_player"), ("music-player", "mini_music_player"),
-        ("music-card", "mini_music_player"),
-    ):
-        if cls in classes:
-            return wtype
-    xdata = (attrs.get("x-data") or "").lower()
-    if "music" in xdata or "walkman" in xdata:
-        return "mini_music_player"
-    if "chart" in xdata:
-        return "chart"
-    return "widget"
-
+    return "\n".join(line for line in (_clean_inline(x) for x in (raw or "").splitlines()) if line)
 
 class _ComponentParser(HTMLParser):
     """Stdlib-only parser extracting widgets, links, prose, lists and text."""
@@ -227,14 +267,20 @@ class _ComponentParser(HTMLParser):
         self.text_parts: List[str] = []
         self.prose_parts: List[str] = []
 
-    def _maybe_widget(self, attrs: Dict[str, str], classes: set) -> None:
-        wid = (attrs.get("id") or "").strip()
-        wt_attr = (attrs.get("data-widget-type") or "").strip()
-        is_widget = bool(wt_attr) or bool(classes & _WIDGET_CLASSES) or wid.startswith("widget-")
+    def _maybe_widget(self, attrs_d: Dict[str, str], classes: set) -> None:
+        wid = (attrs_d.get("id") or "").strip()
+        wt_attr = (attrs_d.get("data-widget-type") or "").strip()
+        classified = classify_canvas_widget(
+            wt_attr, attrs_d.get("class") or classes, attrs_d.get("x-data") or ""
+        )
+        is_widget = (
+            bool(wt_attr) or bool(classes & _WIDGET_CLASSES)
+            or wid.startswith("widget-") or classified != "custom"
+        )
         if not is_widget:
             return
-        wtype = wt_attr or _infer_widget_type(attrs, classes)
-        title = (attrs.get("data-widget-title") or attrs.get("data-title") or "").strip()
+        wtype = classified if classified != "custom" else "widget"
+        title = (attrs_d.get("data-widget-title") or attrs_d.get("data-title") or "").strip()
         key = wid or f"__anon_{len(self._widget_order)}"
         if key in self.widgets:
             if wtype:
@@ -248,7 +294,7 @@ class _ComponentParser(HTMLParser):
     def handle_starttag(self, tag: str, attrs: List[Tuple[str, Optional[str]]]) -> None:
         tag = tag.lower()
         attrs_d = {k.lower(): (v or "") for k, v in attrs}
-        classes = set((attrs_d.get("class") or "").lower().split())
+        classes = set(normalize_canvas_classes(attrs_d.get("class") or ""))
         style_hidden = "display:none" in (attrs_d.get("style") or "").replace(" ", "").lower()
         self._maybe_widget(attrs_d, classes)
         if tag == "a":
@@ -328,7 +374,6 @@ class _ComponentParser(HTMLParser):
         if self._li_entries:
             self._li_entries[-1][1].append(data)
 
-
 def parse_component_html(html: str) -> Dict[str, Any]:
     """Parse one component frame's HTML into widgets, links, prose and text."""
     parser = _ComponentParser()
@@ -347,58 +392,6 @@ def parse_component_html(html: str) -> Dict[str, Any]:
         "ordered_items": parser.ordered_items,
         "unordered_items": parser.unordered_items,
     }
-
-
-_ING_RE = re.compile(r"^\s*(?:#+\s*)?(?:ingredients?)\s*:?\s*(.*)$", re.I)
-_STEP_RE = re.compile(
-    r"^\s*(?:#+\s*)?(?:steps?|method|instructions?|directions?|preparation)\s*:?\s*(.*)$", re.I
-)
-_OTHER_RE = re.compile(
-    r"^\s*(?:#+\s*)?(?:notes?|tips?|nutrition|serves?|servings?|yield|source|sources|"
-    r"links?|more|equipment|references?)\b.*$", re.I
-)
-_BULLET_RE = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+")
-
-
-def _extract_recipe_sections(text: str) -> Tuple[List[str], List[str]]:
-    lines = [line.strip() for line in (text or "").splitlines() if line.strip()]
-    ingredients: List[str] = []
-    steps: List[str] = []
-    state: Optional[str] = None
-    for line in lines:
-        m_ing, m_stp = _ING_RE.match(line), _STEP_RE.match(line)
-        if m_ing or m_stp:
-            state = "ingredients" if m_ing else "steps"
-            inline = (m_ing or m_stp).group(1).strip()
-            if inline:
-                parts = [p.strip() for p in re.split(r"[,;]", inline)] if state == "ingredients" else [inline]
-                (ingredients if state == "ingredients" else steps).extend(parts)
-            continue
-        if _OTHER_RE.match(line):
-            state = None
-            continue
-        if state is not None:
-            entry = _BULLET_RE.sub("", line).strip("*_ ").strip()
-            (ingredients if state == "ingredients" else steps).append(entry)
-    return ingredients, steps
-
-
-def _substantive_ingredients(entries: List[str]) -> List[str]:
-    return [e for e in entries if len(e) >= 3 and re.search(r"[A-Za-z]", e) and not e.lower().startswith("see ")]
-
-
-def _substantive_steps(entries: List[str]) -> List[str]:
-    return [e for e in entries if len(e) >= 8 and len(re.findall(r"[A-Za-z]{2,}", e)) >= 2]
-
-
-def _strip_sources_text(text: str) -> str:
-    out: List[str] = []
-    for line in (text or "").splitlines():
-        if _OTHER_RE.match(line):
-            break
-        out.append(line)
-    return "\n".join(out)
-
 
 def _chart_config_has_data(raw: str) -> bool:
     try:
@@ -425,6 +418,19 @@ def _chart_config_has_data(raw: str) -> bool:
             return True
     return False
 
+def _recipe_material(parsed: Dict[str, Any], text: str) -> Tuple[List[str], List[str]]:
+    """Recipe sections/substance using the shared validator, with HTML-list fallback."""
+    ingredients, steps = _recipe_sections(text)
+    has_step_heading = any(_STEP_HEADING_RE.match(line) for line in text.splitlines())
+    ordered = [f"{i}. {item}" for i, item in enumerate(parsed["ordered_items"], 1)]
+    unordered = [f"• {item}" for item in parsed["unordered_items"]]
+    if ordered and not _substantive_steps(steps):
+        steps = ordered
+    if unordered and not (
+        has_step_heading and _substantive_ingredients(ingredients)
+    ):
+        ingredients = unordered
+    return ingredients, steps
 
 def score_quality(prompt: str, component_html: str = "", chat_text: str = "") -> Dict[str, Any]:
     """Pure quality verdict for one prompt from component HTML + chat text."""
@@ -438,18 +444,12 @@ def score_quality(prompt: str, component_html: str = "", chat_text: str = "") ->
     def add(name: str, ok: bool, detail: str) -> None:
         checks.append({"name": name, "passed": bool(ok), "detail": detail})
 
+    add("known_prompt", kind != "other", f"classified as {kind}")
     recipe_counts = {"ingredients": 0, "steps": 0}
     summary_chars, chart_data = 0, False
 
     if kind == "recipe":
-        ingredients, steps = _extract_recipe_sections(text)
-        has_step_heading = bool(re.search(
-            r"(?im)^\s*(?:#+\s*)?(?:steps?|method|instructions?|directions?|preparation)\b", text
-        ))
-        if not has_step_heading and len(parsed["ordered_items"]) >= 3:
-            steps = parsed["ordered_items"]
-            if re.search(r"\bingredients?\b", text, re.I):
-                ingredients = parsed["unordered_items"] or ingredients
+        ingredients, steps = _recipe_material(parsed, text)
         ing, stp = _substantive_ingredients(ingredients), _substantive_steps(steps)
         recipe_counts = {"ingredients": len(ing), "steps": len(stp)}
         add("ingredients", len(ing) >= 2, f"{len(ing)} substantive ingredient entries")
@@ -460,8 +460,6 @@ def score_quality(prompt: str, component_html: str = "", chat_text: str = "") ->
         chat = _clean_inline(chat_text)
         if chat and len(chat) > len(summary):
             summary = chat
-        if not summary:
-            summary = _strip_sources_text(text)
         summary_chars = len(_clean_inline(summary))
         is_news_card = any(t in ("data_card", "news", "news_card", "data_feed") or "news" in t for t in wtypes)
         add("summary_120", summary_chars >= 120, f"summary {summary_chars} chars (need >=120)")
@@ -469,13 +467,14 @@ def score_quality(prompt: str, component_html: str = "", chat_text: str = "") ->
         add("data_card_widget", is_news_card, f"widget types: {wtypes or ['none']}")
     elif kind == "chart":
         chart_widgets = [t for t in wtypes if t in ("chart", "multi_chart", "stock_card", "crypto_card")]
-        chart_data = any(_chart_config_has_data(raw) for raw in parsed["chart_configs"])
+        configured = any(_chart_config_has_data(raw) for raw in parsed["chart_configs"])
         unescaped_html = html.unescape(component_html or "")
         embedded = bool(
             re.search(r'"values"\s*:\s*\[[^\]]*\d', unescaped_html)
             and re.search(r'"labels"\s*:\s*\[\s*[^\]\s]', unescaped_html)
         )
-        has_data = chart_data or (any(t in ("stock_card", "crypto_card") for t in chart_widgets) and embedded)
+        has_data = configured or (any(t in ("stock_card", "crypto_card") for t in chart_widgets) and embedded)
+        chart_data = has_data
         add("chart_widget", bool(chart_widgets), f"widget types: {wtypes or ['none']}")
         add("chart_has_data", has_data, f"chart data detected: {'yes' if has_data else 'no'}")
     elif kind == "music":

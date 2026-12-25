@@ -3,6 +3,7 @@ import app.main as main
 sys.modules[__name__].__dict__.update(main.__dict__)
 from app.utils import _fetch_secret
 from app.config import execute_post_kwargs, scraper_headers
+from app.fast_prompts import resolve_google_news_links as _resolve_news_links
 from app.services.page_fetch import fetch_top_result_page_texts as fetch_top_result_page_texts
 
 async def _scrape(url: str, engine: str = "crawl4ai", timeout: float = 90.0) -> str:
@@ -255,26 +256,9 @@ async def _decode_google_news_link(client, url: str) -> str:
 
 
 async def _resolve_google_news_links(items: list, timeout: float = 8.0) -> None:
-    """Swap each item's Google redirect for the publisher URL, in place.
-
-    Concurrent and fail-open: an item that can't be decoded in time keeps its
-    Google link. Live 2026-10-11, 3 of 5 "news about ai regulation" stories had
-    no summary because their Google links were unscrapable.
-    """
-    todo = [it for it in items if "news.google.com/" in (it.get("url") or "")]
-    if not todo:
-        return
-    try:
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
-            urls = await asyncio.wait_for(asyncio.gather(
-                *(_decode_google_news_link(client, it["url"]) for it in todo)), timeout)
-    except Exception as e:
-        logger.info(f"google news link decode gave up: {e}")
-        return
-    for it, real in zip(todo, urls):
-        if real:
-            it["url"] = real
-    logger.info(f"google news links decoded {sum(1 for u in urls if u)}/{len(todo)}")
+    """Swap each item's Google redirect for the publisher URL, in place."""
+    await _resolve_news_links(items, _decode_google_news_link,
+                              host_of=_host_of, logger=logger, timeout=timeout)
 
 
 async def _google_news_rss(topic: str, limit: int, category: str = "",
@@ -507,6 +491,10 @@ async def _shared_news_search(topic: str, limit: int, category: str = "",
             "date": str(r.get("date") or ""),
         })
     if items:
+        # The top-headlines rows can be Google redirect stubs. Decode them here,
+        # before enrichment/scraping, so the publisher URL is what gets fetched
+        # and what the final card links to.
+        await _resolve_google_news_links(items)
         with_img = sum(1 for i in items if i["image"])
         logger.info(f"[news] shared news_search -> {len(items)} items "
                     f"({with_img} with real photos) for {topic!r}")
@@ -561,6 +549,7 @@ async def news_search(topic: str, limit: int = 6, category: str = "",
     # GDELT items keep their socialimage (enrich only fills what's missing);
     # Google News items get a real photo in place of the favicon placeholder.
     if items:
+        await _resolve_google_news_links(items)
         await _enrich_news(items)
         # Any Google News item enrichment couldn't reach falls back to its favicon
         # so it isn't left imageless.

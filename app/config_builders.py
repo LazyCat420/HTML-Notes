@@ -562,10 +562,9 @@ async def build_news_card(message: str, *, finance: bool = False,
     #    stories. Yahoo's headline-only search is a FALLBACK, never a parallel
     #    tier (its rows have no snippets and one source).
     news_fn = getattr(main, "news_search", None) or news_search
-    # Over-fetch on a general ask. The card keeps ten rather than six (a front
-    # page that shows six stories cannot span a day), the editor is allowed to
-    # drop press releases, and duplicates still collapse — so the request has
-    # to start wider than the card.
+    # Over-fetch on a general ask: the card keeps eight rather than six (a
+    # front page needs room), the editor may drop press releases, and duplicates
+    # still collapse — so the request must start wider than the card.
     personal_tickers: list = []
     personal_lists: list = []
     if finance:
@@ -636,6 +635,9 @@ async def build_news_card(message: str, *, finance: bool = False,
     norm_fn = getattr(main, "_normalise_news_item", None) or _normalise_news_item
     items = [norm_fn(n) for n in raw]
     items = [it for it in items if it["title"] and it["url"]]
+    # Resolve any surviving Google News stubs before enrichment, gating or scraping.
+    if any("news.google.com/" in (it.get("url") or "") for it in items):
+        await _resolve_google_news_links(items)
 
     # 5. AD FILTER — once, here, for whichever tier served the stories. The old
     #    stock-news builder had this inside its Yahoo `else`, so the primary
@@ -735,7 +737,7 @@ async def build_news_card(message: str, *, finance: bool = False,
                 "meta": _meta_line(it),
                 # The badge carries the SECTION on a general card, so a
                 # mixed front page reads as a front page — World next to
-                # Business next to Technology — instead of ten rows all
+                # Business next to Technology — instead of eight rows all
                 # labelled "News".
                 "badge": (it.get("badge")
                           or ((tickers[:24] or "Markets") if finance
@@ -748,10 +750,9 @@ async def build_news_card(message: str, *, finance: bool = False,
         return out
 
 
-    # 7. ARTICLE BODIES — finance cards scrape the top sources (step 6c) so the
-    #    editor writes from real article text, matching trading-client's chat.
-    #    General top-story cards stay snippet-only: ten sources, and the
-    #    snippets the providers already supply are what the summariser needs.
+    # 7. ARTICLE BODIES — finance cards scrape top sources (step 6c); general
+    #    top-story cards stay snippet-only: eight sources, and provider snippets
+    #    are what the summariser needs.
 
     # 8. ONE summariser call. The grounding and concreteness rules bind EVERY
     #    field — the previous prompt scoped all of them to `summary` and left
@@ -792,11 +793,10 @@ async def build_news_card(message: str, *, finance: bool = False,
         out_items = raw_items(summaries, titles)
         # THE EDITOR WRITES; IT DOES NOT SELECT — for a general ask.
         #
-        # Ten sources went in and it returned ten, then six, then four, for the
-        # same request on the same minute: "top stories" rendered 10 stories and
-        # "top news" rendered 4. Which is exactly the shape of the original
-        # complaint — a card of four items standing for a whole day of news —
-        # arriving now from the summariser rather than from the provider.
+        # Eight sources went in and it returned eight, then six, then four, for
+        # the same request on the same minute: "top stories" rendered 8 stories
+        # and "top news" rendered 4 — a card of four standing for a whole day's
+        # news, arriving now from the summariser rather than from the provider.
         #
         # For a front page there is nothing for the model to select ON: the
         # stories are already ranked by how many newsrooms led with them, ads
@@ -822,17 +822,16 @@ async def build_news_card(message: str, *, finance: bool = False,
     # Weak models drop entries from one long JSON list but summarise ONE
     # article reliably: every story the batch pass skipped gets its own
     # small call, from its article text when we have it.
-    if not general:
-        missing = [i for i in range(len(out_items)) if not summaries.get(i)]
-        if missing:
-            filled = await _summarize_sources_individually(
-                [items[i] for i in missing], display)
-            for i, text in zip(missing, filled):
-                if text:
-                    out_items[i]["description"] = text[:500]
-            logger.info(f"[NEWS] filled {sum(1 for t in filled if t)}/"
-                        f"{len(missing)} summaries the editor skipped "
-                        f"for {topic!r}")
+    missing = [i for i in range(len(out_items)) if not summaries.get(i)]
+    if missing:
+        filled = await _summarize_sources_individually(
+            [items[i] for i in missing], display)
+        for i, text in zip(missing, filled):
+            if text:
+                out_items[i]["description"] = text[:500]
+        logger.info(f"[NEWS] filled {sum(1 for t in filled if t)}/"
+                    f"{len(missing)} summaries the editor skipped "
+                    f"for {topic!r}")
 
     overview = strip_cites((data or {}).get("overview") or "").strip() if data else ""
     if not overview or not grounded_fn(overview, out_items):

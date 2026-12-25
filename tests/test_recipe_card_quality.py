@@ -45,6 +45,49 @@ _RECIPE_ANSWER = (
 
 
 @pytest.mark.asyncio
+async def test_recipe_answer_uses_1800_char_bodies_and_falls_back_to_page_fetch(monkeypatch):
+    from app import fast_prompts
+    from app.fast_prompts import answer_request
+
+    monkeypatch.setattr(fast_prompts, "is_recipe_query", lambda q: True)
+    calls = {}
+
+    async def attach_bodies(items, max_items=8, max_chars=2500):
+        calls["attach"] = (max_items, max_chars)
+        for it in items:
+            it["body"] = ""
+        return items
+
+    async def fetch_pages(results, limit=2, max_chars=2500, timeout_s=14.0,
+                          context_label=""):
+        calls["fetch"] = (limit, max_chars)
+        return ["x" * 2000, "y" * 2000]
+
+    async def enrich(items, timeout=5.0):
+        return None
+
+    results = [
+        {"title": "Chicken soup", "url": "https://recipes.example/soup",
+         "snippet": "Short snippet.", "image": "https://img.example/soup.jpg",
+         "body": ""},
+        {"title": "Chicken stew", "url": "https://recipes.example/stew",
+         "snippet": "Short snippet.", "image": "https://img.example/stew.jpg",
+         "body": ""},
+    ]
+    hooks = {"attach_bodies": attach_bodies, "fetch_pages": fetch_pages,
+             "enrich_news": enrich, "host_of": lambda u: "recipes.example"}
+    instruction, tokens = await answer_request("chicken soup recipe", results, 2, hooks)
+
+    assert calls["attach"] == (2, 1800)
+    assert calls["fetch"] == (2, 1800)
+    assert "x" * 1800 in instruction
+    assert "x" * 1801 not in instruction
+    assert "y" * 1800 in instruction
+    assert "y" * 1801 not in instruction
+    assert tokens == 1800
+
+
+@pytest.mark.asyncio
 async def test_snippet_only_recipe_card_gets_substantive_answer_before_commit(patch_server):
     calls = {}
 

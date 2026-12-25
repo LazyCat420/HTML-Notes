@@ -69,6 +69,40 @@ def _event_brief(ev: Dict[str, Any], t0: float) -> Dict[str, Any]:
     return brief
 
 
+def _collect_stream_events(events: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Extract tool calls, rendered HTML, chat chunks, errors and done state."""
+    tool_calls: List[Dict[str, Any]] = []
+    component_html = ""
+    chat_parts: List[str] = []
+    sse_errors: List[str] = []
+    has_done = False
+    for ev in events:
+        etype = ev.get("type")
+        if etype == "done":
+            has_done = True
+        elif etype == "error":
+            code = str(ev.get("code") or "ERROR")
+            message = str(ev.get("message") or "").strip()
+            sse_errors.append(f"{code}: {message}" if message else code)
+        elif etype == "tool_call":
+            args = ev.get("args")
+            tool_calls.append({"tool": str(ev.get("tool") or ev.get("name") or ""),
+                               "args": args if isinstance(args, dict) else {}})
+        elif etype in ("component", "canvas_diff"):
+            html = ev.get("content") or ev.get("html") or ""
+            if isinstance(html, str) and html:
+                component_html = html
+        elif etype == "chunk" and isinstance(ev.get("content"), str):
+            chat_parts.append(ev["content"])
+    return {
+        "tool_calls": tool_calls,
+        "component_html": component_html,
+        "chat_text": "".join(chat_parts),
+        "sse_errors": sse_errors,
+        "has_done": has_done,
+    }
+
+
 def run_prompt(
     base_url: str,
     prompt: str,
@@ -114,27 +148,18 @@ def run_prompt(
         body = " ".join(line for _, line in timed_lines)[:300]
         error = f"HTTP {status_code}: {body}"
 
-    tool_calls: List[Dict[str, Any]] = []
-    component_html = ""
-    chat_parts: List[str] = []
-    for ev in events:
-        etype = ev.get("type")
-        if etype == "tool_call":
-            args = ev.get("args")
-            tool_calls.append({
-                "tool": str(ev.get("tool") or ev.get("name") or ""),
-                "args": args if isinstance(args, dict) else {},
-            })
-        elif etype in ("component", "canvas_diff"):
-            html = ev.get("content") or ev.get("html") or ""
-            if isinstance(html, str) and html:
-                component_html = html
-        elif etype == "chunk" and isinstance(ev.get("content"), str):
-            chat_parts.append(ev["content"])
-
-    chat_text = "".join(chat_parts)
+    collected = _collect_stream_events(events)
+    tool_calls = collected["tool_calls"]
+    component_html = collected["component_html"]
+    chat_text = collected["chat_text"]
+    if collected["sse_errors"] and not error:
+        error = "; ".join(collected["sse_errors"])
+    if not collected["has_done"] and not error:
+        error = "stream ended without done event"
     parsed = parse_component_html(component_html)
     quality = score_quality(prompt, component_html, chat_text)
+    if error:
+        quality["passed"] = False
     timings = summarize_timings(events, t0, t_end=t_end)
     return {
         "prompt": prompt,

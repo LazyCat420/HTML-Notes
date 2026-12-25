@@ -67,7 +67,13 @@ def _configured_vllm_urls() -> list[str]:
 
 
 def _ordered_fast_llm_urls() -> list[str]:
-    """Candidates for fast_llm_json: Qwen4 first by default, custom override leads."""
+    """Candidates for fast_llm_json: Qwen4 first when configured, custom override leads.
+
+    Reorders only hosts that are actually configured: Qwen4 is promoted to the
+    front only when it appears in `_configured_vllm_urls()`, and every
+    configured fallback (shim, default primary, direct endpoints) stays in the
+    rotation.
+    """
     from app import config as _cfg
 
     urls = _configured_vllm_urls()
@@ -79,28 +85,25 @@ def _ordered_fast_llm_urls() -> list[str]:
     qwen = "http://10.0.0.30:8000"
     ordered: list[str] = []
     if not custom:
-        rest = [u for u in urls if u not in (shim, default_url, qwen)]
+        qwen_configured = qwen in urls
+        rest = [u for u in urls if u not in (shim, qwen)]
         prefer = str(os.getenv("FAST_LLM_PREFER") or "").strip().lower()
-        if prefer == "shim":
-            base = [shim, qwen]
-        elif prefer == "deepseek":
-            base = [*rest, shim, qwen]
-            rest = []
+        if prefer == "deepseek":
+            base = [u for u in rest if u != default_url]
+            rest = [u for u in rest if u == default_url]
+            base.append(shim)
+            if qwen_configured:
+                base.append(qwen)
+        elif prefer == "shim":
+            base = [shim, qwen] if qwen_configured else [shim]
         else:
-            base = [qwen, shim]
+            base = [qwen, shim] if qwen_configured else [shim]
         for u in [*base, *rest]:
             _append_unique(ordered, u)
     else:
         rest = list(urls)
         if env_url and env_url != default_url and env_url != primary:
             rest = [env_url] + [u for u in rest if u != env_url]
-        if default_url and shim and default_url in rest:
-            didx = rest.index(default_url)
-            if shim not in rest or rest.index(shim) > didx:
-                if shim in rest:
-                    rest.remove(shim)
-                    didx = rest.index(default_url)
-                rest.insert(max(1, didx), shim)
         for u in rest:
             _append_unique(ordered, u)
     now = time.time()

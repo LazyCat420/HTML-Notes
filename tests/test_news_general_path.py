@@ -412,3 +412,58 @@ def test_a_subject_card_still_badges_plainly(monkeypatch):
     cfg = run(cb.build_news_card("news about the apple vision pro",
                                  finance=False, general=False))
     assert cfg["items"][0]["badge"] == "News"
+
+
+def test_general_finance_prompt_keeps_genuine_stories_and_omits_ads():
+    from app.fast_prompts import news_instruction
+
+    instruction, _ = news_instruction(
+        "financial news editor", "the market", general=True, finance=True,
+        source_lines=["[0] A real market story"])
+    assert "Include every genuine news story" in instruction
+    assert "press releases" in instruction
+    assert "advertisements" in instruction
+    assert "shopping/deals posts or listings" in instruction
+
+
+def test_general_card_resolves_stub_and_fills_partial_editor_summaries(monkeypatch):
+    async def resolver(items):
+        for it in items:
+            if "news.google.com/" in (it.get("url") or ""):
+                it["url"] = "https://www.reuters.com/story-0"
+                it["stub"] = False
+                it["meta"] = "reuters.com"
+
+    async def fake_news(topic, limit=6, category="", country=""):
+        rows = []
+        for i in range(10):
+            snippet = (f"Provider snippet {i}" if i != 1 else
+                       "A detailed provider snippet with enough words to summarize "
+                       "from the article page properly.")
+            rows.append({
+                "title": f"Story {i}",
+                "url": ("https://news.google.com/rss/articles/CBMi0" if i == 0
+                        else f"https://ex.com/{i}"),
+                "image": "", "meta": ("news.google.com" if i == 0 else "Example"),
+                "snippet": snippet, "date": "", "category": "us", "consensus": 3,
+            })
+        return rows
+
+    async def fake_llm(prompt, **kw):
+        if "HEADLINE:" in prompt:
+            return {"summary": "Filled summary from the article text."}
+        return {"overview": "Story 0 happened today.",
+                "items": [{"index": 0, "title": "Story 0", "summary": "written"}]}
+
+    monkeypatch.setattr(cb, "_resolve_google_news_links", resolver, raising=False)
+    monkeypatch.setattr(m, "_resolve_google_news_links", resolver, raising=False)
+    monkeypatch.setattr(m, "news_search", fake_news, raising=False)
+    monkeypatch.setattr(m, "fast_llm_json", fake_llm, raising=False)
+
+    cfg = run(cb.build_news_card("top stories", finance=False, general=True))
+    assert len(cfg["items"]) == 8, "the general card must keep its eight-item cap"
+    assert cfg["items"][0]["url"] == "https://www.reuters.com/story-0"
+    assert "google" not in cfg["items"][0]["meta"].lower()
+    assert cfg["items"][0]["description"] == "written"
+    assert cfg["items"][1]["description"] == "Filled summary from the article text."
+    assert cfg["items"][7]["description"] == "Provider snippet 7"

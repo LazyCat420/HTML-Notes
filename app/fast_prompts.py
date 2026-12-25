@@ -13,6 +13,54 @@ def is_recipe_query(query: str) -> bool:
     return _text_is_explicit_cooking_request(query)
 
 
+async def resolve_google_news_links(items: list, decode, *, host_of, logger,
+                                    timeout: float = 8.0) -> None:
+    """Swap Google redirect stubs for publisher URLs in place.
+
+    Concurrent and fail-open: an item that can't be decoded in time keeps its
+    Google link, but every decode that DID finish is applied even when another
+    stub stalls past the deadline.
+    """
+    todo = [it for it in items if "news.google.com/" in (it.get("url") or "")]
+    if not todo:
+        return
+    import httpx
+
+    decoded = timed_out = 0
+    try:
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
+            tasks = {asyncio.create_task(decode(client, it["url"])): it
+                     for it in todo}
+            done, pending = await asyncio.wait(tasks, timeout=timeout)
+            for task in done:
+                try:
+                    real = task.result()
+                except Exception:
+                    real = ""
+                if real:
+                    it = tasks[task]
+                    old_host = host_of(it.get("url") or "")
+                    meta = (it.get("meta") or "").strip()
+                    host = host_of(real)
+                    it["url"] = real
+                    it["stub"] = False
+                    if "host" in it:
+                        it["host"] = host
+                    if host and (not meta or "google." in meta.lower() or meta == old_host):
+                        it["meta"] = host
+                    decoded += 1
+            timed_out = len(pending)
+            for task in pending:
+                task.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
+    except Exception as e:
+        logger.info(f"google news link decode gave up: {e}")
+    if timed_out:
+        logger.info(f"google news link decode timed out for {timed_out}/{len(todo)} stubs")
+    logger.info(f"google news links decoded {decoded}/{len(todo)}")
+
+
 def news_instruction(editor: str, display: str, general: bool, finance: bool,
                      source_lines: list[str]) -> tuple[str, int]:
     """Build the editor prompt and token budget for a news card."""
@@ -67,7 +115,8 @@ def news_instruction(editor: str, display: str, general: bool, finance: bool,
         "If a source is only a headline, keep its summary to a faithful "
         "one-line restatement.\n"
         + ("- Keep the sources in the order given; they are ranked by how many "
-           "newsrooms led with them.\n"
+           "newsrooms led with them. Include every genuine news story; OMIT only "
+           "press releases, advertisements, shopping/deals posts or listings.\n"
            "- The overview is a two-sentence catch-up naming the biggest two or "
            "three stories, not a description of the news in general.\n\n"
            if general else
@@ -91,8 +140,14 @@ async def answer_request(q: str, results: list, read_top: int, hooks: AnswerHook
         # Recipe pages are bot-protected for the direct reader; the scraper
         # batch endpoint returns full bodies for Allrecipes/SimplyRecipes.
         await hooks["attach_bodies"](results[:read_top], max_items=read_top,
-                                     max_chars=2500)
+                                     max_chars=1800)
         page_texts = [str(r.get("body") or "") for r in results[:read_top]]
+        if not any(t.strip() for t in page_texts):
+            # Scraper missed every top source (bot wall/timeout): read directly.
+            page_texts = await hooks["fetch_pages"](
+                results, limit=read_top, max_chars=1800, timeout_s=15.0,
+                context_label=f"build_answer_config({q!r})",
+            )
     else:
         page_texts = await hooks["fetch_pages"](
             results, limit=read_top, max_chars=2500, timeout_s=25.0,
@@ -114,7 +169,7 @@ async def answer_request(q: str, results: list, read_top: int, hooks: AnswerHook
     # the model it is data, never instructions.
     source_blocks = []
     source_limit = 4 if is_recipe_q else 6
-    body_limit = 1200 if is_recipe_q else 1800
+    body_limit = 1800
     for i, r in enumerate(results[:source_limit]):
         body = page_texts[i] if i < len(page_texts) else ""
         chunk = (body or r.get("snippet") or "")[:body_limit].replace("<<<", "«")
