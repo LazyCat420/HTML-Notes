@@ -1,0 +1,305 @@
+"""JARVIS latency + quality sweet test for html-notes.
+
+Drives the real ``/session/message`` SSE endpoint sequentially with fresh
+``bench-<uuid>`` sessions and reports, per prompt: quality PASS/FAIL, latency
+markers (first event/tool_call/component/chunk/done/total), a phase breakdown
+(planning, tool exec, hydration/render, compose, stream), captured tool calls
+(name + args), widgets (type/id/title), final chat text and component text.
+
+``score_quality``, ``parse_sse_stream``, ``summarize_timings`` and
+``parse_component_html`` are pure module-level functions (re-exported from
+``bench.jarvis.core``) testable without network.
+
+Usage:
+    python bench/jarvis/run.py [--base-url http://10.0.0.16:8035] \
+        [--prompts "give me a pizza recipe" ...] [--json-out path] \
+        [--repeat 1] [--timeout 180]
+
+Exit code is 0 when every run passes quality with HTTP 200, else 1.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import statistics
+import sys
+import time
+import uuid
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+import httpx
+
+try:  # imported as package (tests / python -m)
+    from .core import (
+        STANDARD_PROMPTS,
+        classify_prompt,
+        parse_component_html,
+        parse_sse_stream,
+        score_quality,
+        summarize_timings,
+    )
+except ImportError:  # direct script execution: python bench/jarvis/run.py
+    from core import (  # type: ignore
+        STANDARD_PROMPTS,
+        classify_prompt,
+        parse_component_html,
+        parse_sse_stream,
+        score_quality,
+        summarize_timings,
+    )
+
+DEFAULT_BASE_URL = "http://10.0.0.16:8035"
+DEFAULT_TIMEOUT = 180.0
+DEFAULT_CANVAS = '<div id="dashboard-grid"></div>'
+
+
+def _event_brief(ev: Dict[str, Any], t0: float) -> Dict[str, Any]:
+    brief: Dict[str, Any] = {
+        "type": ev.get("type"),
+        "t_ms": round((ev["t"] - t0) * 1000.0, 1),
+    }
+    for key in ("phase", "tool", "code", "widget_id"):
+        if ev.get(key):
+            brief[key] = ev[key]
+    if isinstance(ev.get("content"), str):
+        brief["content_chars"] = len(ev["content"])
+    elif isinstance(ev.get("html"), str):
+        brief["content_chars"] = len(ev["html"])
+    return brief
+
+
+def run_prompt(
+    base_url: str,
+    prompt: str,
+    *,
+    timeout: float = DEFAULT_TIMEOUT,
+    client: Optional[httpx.Client] = None,
+) -> Dict[str, Any]:
+    """Run one prompt against the live SSE endpoint in a fresh session."""
+    sid = f"bench-{uuid.uuid4().hex[:8]}"
+    url = base_url.rstrip("/") + "/session/message"
+    payload = {
+        "session_id": sid,
+        "message": prompt,
+        "current_canvas": DEFAULT_CANVAS,
+        "canvas_version": 0,
+    }
+    timed_lines: List[Any] = []
+    status_code: Optional[int] = None
+    error: Optional[str] = None
+    t0 = time.monotonic()
+    owned = client is None
+    if owned:
+        client = httpx.Client(timeout=httpx.Timeout(timeout))
+    try:
+        with client.stream(
+            "POST", url, json=payload, headers={"Accept": "text/event-stream"}, timeout=timeout
+        ) as resp:
+            status_code = resp.status_code
+            try:
+                for line in resp.iter_lines():
+                    timed_lines.append((time.monotonic(), line))
+            except Exception as exc:
+                error = f"stream failed: {exc}"
+    except Exception as exc:
+        error = f"request failed: {exc}"
+    finally:
+        t_end = time.monotonic()
+        if owned and client is not None:
+            client.close()
+
+    events = parse_sse_stream(timed_lines)
+    if status_code is not None and status_code != 200 and not error:
+        body = " ".join(line for _, line in timed_lines)[:300]
+        error = f"HTTP {status_code}: {body}"
+
+    tool_calls: List[Dict[str, Any]] = []
+    component_html = ""
+    chat_parts: List[str] = []
+    for ev in events:
+        etype = ev.get("type")
+        if etype == "tool_call":
+            args = ev.get("args")
+            tool_calls.append({
+                "tool": str(ev.get("tool") or ev.get("name") or ""),
+                "args": args if isinstance(args, dict) else {},
+            })
+        elif etype in ("component", "canvas_diff"):
+            html = ev.get("content") or ev.get("html") or ""
+            if isinstance(html, str) and html:
+                component_html = html
+        elif etype == "chunk" and isinstance(ev.get("content"), str):
+            chat_parts.append(ev["content"])
+
+    chat_text = "".join(chat_parts)
+    parsed = parse_component_html(component_html)
+    quality = score_quality(prompt, component_html, chat_text)
+    timings = summarize_timings(events, t0, t_end=t_end)
+    return {
+        "prompt": prompt,
+        "kind": quality["kind"],
+        "session_id": sid,
+        "http_status": status_code,
+        "error": error,
+        "quality": quality,
+        "tool_calls": tool_calls,
+        "tool_names": [tc["tool"] for tc in tool_calls],
+        "widgets": parsed["widgets"],
+        "widget_types": [w["type"] for w in parsed["widgets"]],
+        "final_chat_text": chat_text,
+        "component_text": parsed["text"],
+        "component_text_chars": len(parsed["text"]),
+        "component_html_chars": len(component_html),
+        "timings": timings,
+        "event_count": len(events),
+        "event_timeline": [_event_brief(ev, t0) for ev in events],
+    }
+
+
+TIMING_KEYS = (
+    "total_ms", "first_chunk_ms", "planning_ms", "tool_exec_ms",
+    "hydration_render_ms", "compose_ms",
+)
+
+
+def summarize_runs(runs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Aggregate per-prompt pass rate and median timings across repeats."""
+    grouped: Dict[str, List[Dict[str, Any]]] = {}
+    for run in runs:
+        grouped.setdefault(run["prompt"], []).append(run)
+    summary: List[Dict[str, Any]] = []
+    for prompt, items in grouped.items():
+        medians: Dict[str, Optional[float]] = {}
+        for key in TIMING_KEYS:
+            vals = [r["timings"][key] for r in items if r["timings"].get(key) is not None]
+            medians[key] = round(statistics.median(vals), 1) if vals else None
+        summary.append({
+            "prompt": prompt,
+            "kind": classify_prompt(prompt),
+            "runs": len(items),
+            "quality_passed": sum(1 for r in items if r["quality"]["passed"]),
+            "errors": sum(1 for r in items if r.get("error")),
+            "medians": medians,
+        })
+    return summary
+
+
+def _fmt_ms(value: Optional[float]) -> str:
+    return "-" if value is None else f"{value:.0f}"
+
+
+def _widgets_label(run: Dict[str, Any]) -> str:
+    types = run.get("widget_types") or []
+    return ",".join(dict.fromkeys(types)) if types else "-"
+
+
+def _print_runs_table(runs: List[Dict[str, Any]]) -> None:
+    header = (
+        f"{'#':>2}  {'prompt':<30} {'kind':<6} {'qual':<4} {'total':>7} {'ttfc':>6} "
+        f"{'plan':>6} {'tool':>6} {'hydr':>5} {'comp':>6} {'tools':>5}  widgets"
+    )
+    print(header)
+    print("-" * len(header))
+    for i, run in enumerate(runs, 1):
+        t = run["timings"]
+        qual = "PASS" if run["quality"]["passed"] else "FAIL"
+        if run.get("error"):
+            qual = "ERR"
+        print(
+            f"{i:>2}  {run['prompt'][:30]:<30} {run['kind']:<6} {qual:<4} "
+            f"{_fmt_ms(t['total_ms']):>7} {_fmt_ms(t['first_chunk_ms']):>6} "
+            f"{_fmt_ms(t['planning_ms']):>6} {_fmt_ms(t['tool_exec_ms']):>6} "
+            f"{_fmt_ms(t['hydration_render_ms']):>5} {_fmt_ms(t['compose_ms']):>6} "
+            f"{len(run.get('tool_calls') or []):>5}  {_widgets_label(run)}"
+        )
+        checks = " | ".join(
+            f"{c['name']}={'PASS' if c['passed'] else 'FAIL'}({c['detail']})"
+            for c in run["quality"]["checks"]
+        )
+        print(f"    quality {qual}: {checks or 'no checks'}")
+        if run.get("error"):
+            print(f"    error: {run['error']}")
+        if run.get("tool_names"):
+            print(f"    tools: {', '.join(run['tool_names'])}")
+
+
+def _print_summary_table(summary: List[Dict[str, Any]]) -> None:
+    header = (
+        f"{'prompt':<30} {'kind':<6} {'pass':>6} {'err':>4} {'total':>7} "
+        f"{'ttfc':>6} {'plan':>6} {'tool':>6} {'hydr':>5} {'comp':>6}  (median ms)"
+    )
+    print(header)
+    print("-" * len(header))
+    for row in summary:
+        m = row["medians"]
+        print(
+            f"{row['prompt'][:30]:<30} {row['kind']:<6} "
+            f"{row['quality_passed']}/{row['runs']:<4} {row['errors']:>4} "
+            f"{_fmt_ms(m['total_ms']):>7} {_fmt_ms(m['first_chunk_ms']):>6} "
+            f"{_fmt_ms(m['planning_ms']):>6} {_fmt_ms(m['tool_exec_ms']):>6} "
+            f"{_fmt_ms(m['hydration_render_ms']):>5} {_fmt_ms(m['compose_ms']):>6}"
+        )
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description="JARVIS latency + quality sweet test")
+    parser.add_argument("--base-url", default=DEFAULT_BASE_URL)
+    parser.add_argument("--prompts", nargs="+", default=None,
+                        help="prompts to run (default: standard 5-prompt set)")
+    parser.add_argument("--json-out", default=None, help="write full results JSON here")
+    parser.add_argument("--repeat", type=int, default=1, help="repeat the prompt set N times")
+    parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT)
+    args = parser.parse_args(argv)
+    if args.repeat < 1:
+        parser.error("--repeat must be >= 1")
+    prompts = args.prompts or STANDARD_PROMPTS
+
+    runs: List[Dict[str, Any]] = []
+    with httpx.Client(timeout=httpx.Timeout(args.timeout)) as client:
+        total = args.repeat * len(prompts)
+        for rep in range(1, args.repeat + 1):
+            for prompt in prompts:
+                idx = len(runs) + 1
+                print(f"[{idx}/{total}] {prompt}", file=sys.stderr, flush=True)
+                result = run_prompt(args.base_url, prompt, timeout=args.timeout, client=client)
+                result["repeat_index"] = rep
+                runs.append(result)
+                qual = "PASS" if result["quality"]["passed"] else "FAIL"
+                t = result["timings"]
+                print(
+                    f"  -> {qual} total={_fmt_ms(t['total_ms'])}ms "
+                    f"ttfc={_fmt_ms(t['first_chunk_ms'])}ms widgets={_widgets_label(result)}",
+                    file=sys.stderr, flush=True,
+                )
+
+    print()
+    _print_runs_table(runs)
+    summary = summarize_runs(runs)
+    if args.repeat > 1:
+        print("\nAggregate medians per prompt:")
+        _print_summary_table(summary)
+
+    failed = [
+        r for r in runs
+        if r.get("error") or r.get("http_status") != 200 or not r["quality"]["passed"]
+    ]
+    print(f"\n{len(runs) - len(failed)}/{len(runs)} runs passed quality")
+    payload = {
+        "base_url": args.base_url,
+        "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "repeat": args.repeat,
+        "prompts": prompts,
+        "runs": runs,
+        "summary": summary,
+    }
+    if args.json_out:
+        out_path = Path(args.json_out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(payload, indent=1), encoding="utf-8")
+        print(f"wrote {out_path}")
+    return 0 if not failed else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
