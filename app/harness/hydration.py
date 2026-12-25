@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import uuid
 from typing import Any, Dict, Optional, Tuple
 
@@ -195,10 +196,114 @@ async def _hydrate_youtube_player(cfg: Dict[str, Any], main: Any) -> Dict[str, A
     return cfg
 
 
+_RECIPE_WORD_RE = re.compile(r"\b(?:recipe|recipes|ingredients?)\b", re.I)
+_COOK_VERB_RE = re.compile(
+    r"\b(?:cook|cooking|bake|baking|make|making|prepare|preparing|roast|grill|fry|boil|simmer)\b",
+    re.I)
+_FOOD_WORD_RE = re.compile(
+    r"\b(?:chicken|beef|pork|lamb|fish|salmon|shrimp|tofu|eggs?|soup|stew|chili|"
+    r"curry|pasta|noodles?|rice|bread|cake|cookies?|pie|salad|sauce|marinade|"
+    r"dough|batter|beans?|lentils?|potatoes?|tomatoes?|vegetables?|dinner|lunch|"
+    r"breakfast|meal|dish)\b", re.I)
+_DISH_QUERY_RE = re.compile(
+    r"\b(?:chicken|beef|pork|lamb|fish|salmon|shrimp|tofu|eggs?|soup|stew|chili|"
+    r"curry|pasta|noodles?|rice|bread|cake|cookies?|pie|salad|sauce|marinade|"
+    r"beans?|lentils?|potatoes?|tomatoes?|vegetables?)\b.*\b(?:with|and|style)\b",
+    re.I)
+_DISH_PAIR_RE = re.compile(
+    r"\b(?:chicken|beef|pork|lamb|fish|salmon|shrimp|tofu|eggs?|beans?|lentils?|"
+    r"potatoes?|tomatoes?|vegetables?)\s+(?:soup|stew|chili|curry|pasta|salad|"
+    r"rice|bread|cake|cookies?|pie|sauce|recipe)\b", re.I)
+_INGREDIENTS_RE = re.compile(
+    r"(?im)^\s*(?:#{1,6}\s*)?[*_>\-\s]*ingredients?\b|\bingredients?\s*:", re.I)
+_STEPS_RE = re.compile(
+    r"(?im)^\s*(?:#{1,6}\s*)?[*_>\-\s]*(?:steps?|method|instructions?|directions?|"
+    r"preparation)\b|\b(?:steps?|method|instructions?|directions?)\s*:", re.I)
+_NUMBERED_STEP_RE = re.compile(r"(?m)^\s*\d+[.)]\s+\S")
+
+
+def _card_answer_text(cfg: Dict[str, Any]) -> str:
+    return str(cfg.get("answer") or cfg.get("content") or cfg.get("summary")
+               or cfg.get("overview") or "").strip()
+
+
+def _card_items(cfg: Dict[str, Any]) -> list:
+    items = cfg.get("items") or cfg.get("sources") or []
+    if isinstance(items, dict):
+        items = [items]
+    return items if isinstance(items, list) else []
+
+
+def _is_recipe_request(query_hint: str, cfg: Dict[str, Any]) -> bool:
+    parts = [str(query_hint or "").strip(), str(cfg.get("title") or "").strip()]
+    parts.extend(str(it.get("title") or "").strip()
+                 for it in _card_items(cfg) if isinstance(it, dict))
+    for text in filter(None, parts):
+        if _RECIPE_WORD_RE.search(text):
+            return True
+        if _DISH_QUERY_RE.search(text) or _DISH_PAIR_RE.search(text):
+            return True
+        if _COOK_VERB_RE.search(text) and _FOOD_WORD_RE.search(text):
+            return True
+    return False
+
+
+def _recipe_answer_is_substantive(answer: str) -> bool:
+    text = (answer or "").strip()
+    if not text:
+        return False
+    has_ingredients = bool(_INGREDIENTS_RE.search(text))
+    has_steps = bool(_STEPS_RE.search(text)
+                     or len(_NUMBERED_STEP_RE.findall(text)) >= 2)
+    return has_ingredients and has_steps
+
+
+async def _synthesize_recipe_card(cfg: Dict[str, Any], query_hint: str,
+                                  main: Any) -> Optional[Dict[str, Any]]:
+    q = (query_hint or cfg.get("title") or "").strip()
+    builder = getattr(main, "build_answer_config", None)
+    if not q or not callable(builder):
+        return None
+    try:
+        built = await builder(q)
+    except Exception as e:
+        logger.warning("recipe answer synthesis failed for %r: %s", q, e)
+        return None
+    if not isinstance(built, dict):
+        return None
+    answer = _card_answer_text(built)
+    if not _recipe_answer_is_substantive(answer):
+        return None
+    merged = dict(cfg)
+    merged["answer"] = answer
+    if "content" in merged:
+        merged["content"] = answer
+    sources = built.get("items") or built.get("sources")
+    if sources:
+        merged["items"] = sources
+        merged.pop("sources", None)
+    for key in ("title", "subtitle", "icon", "image"):
+        if built.get(key) and not merged.get(key):
+            merged[key] = built[key]
+    logger.info("[QUALITY] synthesized a substantive recipe answer for %r", q)
+    return merged
+
+
 async def _hydrate_data_card(cfg: Dict[str, Any], query_hint: str, main: Any) -> Dict[str, Any]:
+    hint = query_hint or cfg.get("title", "")
+    if _is_recipe_request(hint, cfg) and not _recipe_answer_is_substantive(_card_answer_text(cfg)):
+        synthesized = await _synthesize_recipe_card(cfg, hint, main)
+        if synthesized is None:
+            raise ValueError(
+                "Incomplete recipe data_card rejected: a recipe request must commit a "
+                "substantive `answer` containing ingredients and step-by-step "
+                "instructions. `items`/`sources` are supporting links only — write "
+                "the full recipe into `answer` and retry."
+            )
+        return synthesized
     try:
         if main._data_card_quality_gap(cfg):
-            return await main._ensure_data_card_quality(cfg, query_hint=query_hint or cfg.get("title", ""))
+            return await main._ensure_data_card_quality(cfg, query_hint=hint)
     except Exception as e:
         logger.debug("data_card quality floor check skipped: %s", e)
     return cfg
