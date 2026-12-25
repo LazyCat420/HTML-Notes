@@ -142,6 +142,16 @@ function teardownWidget(el) {
 }
 window.teardownWidget = teardownWidget;
 
+// Promote legacy linked data-card title spans to anchors using the row's .item-source href.
+function normalizeLegacyCardTitles(html) {
+    const s = String(html || ""); if (!s.includes("data-card-item") || !s.includes("item-source")) return s;
+    return s.replace(/<li\b[^>]*\sclass="[^"]*\bdata-card-item\b[^"]*"[^>]*>[\s\S]*?<\/li>/gi, (item) => {
+        const src = item.match(/<a\b(?=[^>]*\sclass="[^"]*\bitem-source\b)(?=[^>]*\shref="([^"]+)")[^>]*>/i);
+        const title = src && item.match(/<span\b(?=[^>]*\bdata-ask\s*=)(?=[^>]*\bdata-ask-focus\b)(?=[^>]*\bfont-semibold\b)[^>]*>[\s\S]*?<\/span>/i);
+        return title ? item.replace(title[0], () => `<a href="${src[1]}" target="_blank" rel="noopener" class="text-sm font-semibold text-white leading-snug hover:text-purple-200 hover:underline">${title[0].replace(/^<span\b[^>]*>/, "").replace(/<\/span>$/, "")}</a>`) : item;
+    });
+}
+
 window.WidgetManager = {
     MAX_DISMISSED: 100,
     MAX_CLOSED_STACK: 10,
@@ -373,7 +383,7 @@ window.WidgetManager = {
             if (liveCanvas && grid && window.HN?.reconcileCanvasHtml) {
                 window.HN.reconcileCanvasHtml(`<div id="dashboard-grid" class="dashboard-grid">${entry.html}${grid.innerHTML}</div>`);
             } else if (grid) {
-                const doc = new DOMParser().parseFromString(entry.html, 'text/html');
+                const doc = new DOMParser().parseFromString(normalizeLegacyCardTitles(entry.html), 'text/html');
                 const node = doc.body.firstElementChild;
                 if (node) grid.prepend(node);
             }
@@ -514,7 +524,8 @@ document.addEventListener("DOMContentLoaded", () => {
     // Scope Alpine attribute allowance strictly to canvas sanitization so
     // chat-bubble HTML cannot smuggle x-data/x-init/@click payloads.
     function sanitizeCanvasHtml(dirty) {
-        if (!window.DOMPurify) return dirty || "";
+        const clean = normalizeLegacyCardTitles(dirty || "");
+        if (!window.DOMPurify) return clean;
         const hook = (node, data) => {
             const name = data.attrName || "";
             if (name.startsWith('x-') || name.startsWith('@') || name.startsWith(':')) {
@@ -523,13 +534,12 @@ document.addEventListener("DOMContentLoaded", () => {
         };
         DOMPurify.addHook('uponSanitizeAttribute', hook);
         try {
-            return DOMPurify.sanitize(dirty || "", CANVAS_DOMPURIFY_CONFIG);
+            return DOMPurify.sanitize(clean, CANVAS_DOMPURIFY_CONFIG);
         } finally {
             DOMPurify.removeHooks('uponSanitizeAttribute');
         }
     }
     window.__hnSanitizeCanvasHtml = sanitizeCanvasHtml;
-
     function sanitizeChatHtml(dirty) {
         if (!window.DOMPurify) return dirty || "";
         return DOMPurify.sanitize(dirty || "", {
@@ -1325,13 +1335,9 @@ document.addEventListener("DOMContentLoaded", () => {
     })();
 
     // ─── THE CANVAS AS AN INPUT DEVICE ──────────────────────────────────────
-    // Any element carrying data-ask="<utterance>" is a one-click follow-up:
-    // a headline, a team, a table row, a person, a queued artist. ONE
-    // delegated capture-phase handler (so it survives reconcileCanvas
-    // replacing nodes, and wins over a wrapping <a>'s navigation) turns the
-    // click into HN.ask(). data-ask-focus keeps the clicked widget as the
-    // follow-up target so the answer lands in it. Modifier-clicks are left
-    // alone so a link inside can still be opened in a new tab.
+    // [data-ask] is a one-click follow-up via one capture-phase handler that
+    // survives reconcileCanvas. Explicit links and music widgets keep their
+    // own behavior; data-ask-focus keeps the clicked widget as the target.
     (function delegateAsks() {
         const canvas = document.getElementById("live-canvas");
         if (!canvas) return;
@@ -2404,11 +2410,8 @@ document.addEventListener("DOMContentLoaded", () => {
         // wrapper (nothing existed yet for the server to append into) — fall back
         // to any widget-container found anywhere in the parsed document.
         const sourceRoot = doc.querySelector('#dashboard-grid') || doc.body;
-        // Match loadHistory's widget census: create_widget custom widgets are
-        // '.glass-card canvas-widget', NOT '.widget-container' — selecting only
-        // the latter meant a custom widget's component event never painted live
-        // (the tool reported success, nothing appeared until reload), and a
-        // server-side removal of one left a zombie card on screen forever.
+        // Match loadHistory's widget census (custom widgets are '.glass-card canvas-widget',
+        // not '.widget-container'): missing them broke live paint and server removals.
         const newWidgets = Array.from(sourceRoot.querySelectorAll('.widget-container, .glass-card, .canvas-widget'))
             .filter(w => !w.parentElement || !w.parentElement.closest('.widget-container, .glass-card, .canvas-widget'));
         const newIds = new Set(newWidgets.map(w => w.id).filter(Boolean));
@@ -2607,9 +2610,8 @@ document.addEventListener("DOMContentLoaded", () => {
             const res = await fetch(`/session/${state.sessionId}/history`);
             if (!res.ok) return;
             const data = await res.json();
-            // Adopt the server's canvas version: our snapshot now reflects every
-            // commit up to it, so the server won't judge our next current_canvas
-            // stale (see _run_turn's stale-snapshot guard).
+            // Adopt the server's canvas version: our snapshot reflects every commit up
+            // to it, so the server won't judge our next current_canvas stale (_run_turn).
             if (data.canvas_version) canvasVersion = data.canvas_version;
             if (Array.isArray(data.closed_widgets) && window.WidgetManager && window.WidgetManager.setClosedWidgets) {
                 window.WidgetManager.setClosedWidgets(data.closed_widgets);
@@ -2627,8 +2629,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 const assistantMessages = data.messages.filter(m => m.role === "assistant" && (m.canvas_html || m.content !== "[tool-only turn]"));
                 if (assistantMessages.length > 0) {
                     const lastMsg = assistantMessages[assistantMessages.length - 1];
-                    // canvas_html is split out by the server; fall back to parsing
-                    // content for history saved before that change.
+                    // Fall back to content for history saved before canvas_html was split out.
                     const parsedDoc = new DOMParser().parseFromString(lastMsg.canvas_html || lastMsg.content || "", "text/html");
                     let gridElement = parsedDoc.body.querySelector("#dashboard-grid");
                     
@@ -2645,11 +2646,9 @@ document.addEventListener("DOMContentLoaded", () => {
                         window.WidgetLayout.apply(loadedGrid);
                         if (window.CanvasDensity) window.CanvasDensity.update(loadedGrid);
                         seedWidgetSnapshots(elements.liveCanvas);
-                        // Masonry measures row spans NOW, before restored <img>/<iframe>
-                        // content has height. Without re-running on each media load the
-                        // grid keeps first-paint spans and taller widgets overlap the
-                        // ones below — the "widgets stack on refresh" bug. The live
-                        // render path already does this; the restore path never did.
+                        // Masonry measures row spans before restored <img>/<iframe> content
+                        // has height; re-run on media load or taller widgets overlap the
+                        // ones below — the "widgets stack on refresh" bug.
                         relayoutOnMediaSettle(elements.liveCanvas);
                         renderDynamicComponents(elements.liveCanvas);
                     } else {
