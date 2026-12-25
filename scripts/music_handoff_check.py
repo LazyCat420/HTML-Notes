@@ -45,6 +45,16 @@ def check(name, ok, detail=""):
         failures += 1
 
 
+def finish(code=None):
+    print()
+    for ok, name, detail in results:
+        print(f"  {'PASS' if ok else 'FAIL'}  {name}" + (f"   [{detail}]" if not ok and detail else ""))
+    print(f"\n{len(results) - failures}/{len(results)} passed")
+    if code is None:
+        code = 1 if failures else 0
+    sys.exit(code)
+
+
 DATA = """() => {
     const w = document.querySelector('[x-data*="musicPlayerWidget"]');
     if (!w) return null;
@@ -79,9 +89,7 @@ with sync_playwright() as p:
         check("widget resolved a track", True)
     except Exception:
         check("widget resolved a track", False, str(pg.evaluate(DATA)))
-        for ok, name, detail in results:
-            print(f"  {'PASS' if ok else 'FAIL'}  {name}" + (f"   [{detail}]" if not ok else ""))
-        sys.exit(1)
+        finish(1)
 
     # Prefer a real playing position; park the element if the stream is dead.
     played_for_real = True
@@ -106,7 +114,7 @@ with sync_playwright() as p:
     card = widget_frame(pg, '[x-data*="musicPlayerWidget"] iframe')
     if card is None:
         check("music card iframe is present", False, "no music widget frame")
-        sys.exit(1)
+        finish(1)
     card.wait_for_selector('#screen .hs-aux[data-action="open"]', timeout=15000)
     with ctx.expect_page(timeout=15000) as popup_info:
         card.click('#screen .hs-aux[data-action="open"]')
@@ -138,8 +146,4 @@ with sync_playwright() as p:
     popup.close()
     b.close()
 
-print()
-for ok, name, detail in results:
-    print(f"  {'PASS' if ok else 'FAIL'}  {name}" + (f"   [{detail}]" if not ok and detail else ""))
-print(f"\n{len(results) - failures}/{len(results)} passed")
-sys.exit(1 if failures else 0)
+finish()

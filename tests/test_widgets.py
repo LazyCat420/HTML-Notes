@@ -363,33 +363,6 @@ def test_music_player_kind_changes_the_signature():
     assert genre_sig == same_sig
 
 
-def test_music_card_is_a_2d_paper_negative_card_not_a_glb_scene():
-    import re
-    from pathlib import Path
-
-    root = Path(__file__).resolve().parent.parent
-    static = root / "app" / "static"
-    html = (static / "walkman" / "player.html").read_text(encoding="utf-8")
-
-    for dead in ("<model-viewer", "model-viewer.min.js", "studio.hdr", ".glb", "poster.webp", "media3dQueue"):
-        assert dead not in html, f"2D player.html must not reference {dead}"
-
-    assert re.search(r'<div\b[^>]*\bid="card"', html), "card shell missing"
-    assert re.search(r'<div\b[^>]*\bid="screen"', html), "screen block missing"
-    assert re.search(r'<div\b[^>]*\bid="controls"', html), "controls block missing"
-    assert re.search(r'<canvas\b[^>]*\bid="scr"', html), "LCD canvas#scr missing"
-    assert re.search(r'<input\b[^>]*\bid="volTrack"', html), "volume input#volTrack missing"
-    assert 'id="resize-grip"' in html, "corner resize grip missing"
-    assert len(re.findall(r'class=["\'][^"\']*\bhs-key\b', html)) == 5, "exactly five transport keys expected"
-    assert len(re.findall(r'class=["\'][^"\']*\bhs-aux\b', html)) == 6, "exactly six secondary keys expected"
-    for queue_id in ("queue", "qsearch", "qmix", "qmore", "qendless", "qblock", "qshuffle", "qclose", "qrows"):
-        assert f'id="{queue_id}"' in html, f"queue control #{queue_id} missing"
-    assert "window.walkmanPlayer" in html, "bridge API missing"
-    assert re.search(r'\brelease\s*\(', html), "walkmanPlayer.release() missing"
-    assert re.search(r"""action:\s*['"]volume['"]""", html)
-    assert "{{" not in html, "unsubstituted f-string braces leaked into HTML"
-
-
 def test_music_player_widget_volume_slider_bridge_and_persistence():
     import glob
     import json

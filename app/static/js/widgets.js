@@ -1105,6 +1105,10 @@ document.addEventListener('alpine:init', () => {
     // Accepts an options object {genre, kind, autoplay, base}. Legacy
     // positional calls musicPlayerWidget('jazz', true) still resolve — nodes
     // rendered before this change rehydrate through the same component.
+    // In-flight stream probes, keyed by widget instance. Kept outside the
+    // reactive data so Alpine never proxies the AbortControllers.
+    const musicProbeControllers = new WeakMap();
+
     Alpine.data('musicPlayerWidget', (cfgOrGenre = {}, legacyAutoplay = false) => {
         const cfg = (typeof cfgOrGenre === 'object' && cfgOrGenre !== null)
             ? cfgOrGenre
@@ -1888,11 +1892,14 @@ document.addEventListener('alpine:init', () => {
         async settleOnPlayable(i, maxProbes = 25) {
             let probes = 0;
             while (i < this.queue.length && probes < maxProbes) {
+                if (this.destroyed) return -1;
                 const t = this.queue[i];
                 if (!t || !t.isYoutube || t.probed) return i;
                 t.probed = true;
                 probes++;
-                if (await this.probePlayable(t.id)) return i;
+                const playable = await this.probePlayable(t.id);
+                if (this.destroyed) return -1;
+                if (playable) return i;
                 if (this.queue[i] === t) {
                     this.queue.splice(i, 1);   // dead: the next slides into i
                     this.walkmanLibDirty = true;
@@ -1914,16 +1921,19 @@ document.addEventListener('alpine:init', () => {
         // one request that discriminates, `Range: bytes=0-`, needs a CORS
         // preflight from a browser.
         async pruneAhead(lookahead = 4) {
-            if (this.pruneInFlight) return;
+            if (this.destroyed || this.pruneInFlight) return;
             this.pruneInFlight = true;
             try {
                 for (let n = 1; n <= lookahead; n++) {
+                    if (this.destroyed) break;
                     const i = this.currentIndex + n;
                     if (i >= this.queue.length) break;
                     const t = this.queue[i];
                     if (!t || !t.isYoutube || t.probed) continue;
                     t.probed = true;
+                    if (this.destroyed) break;
                     const playable = await this.probePlayable(t.id);
+                    if (this.destroyed) break;
                     if (!playable && this.queue[i] === t) {
                         this.queue.splice(i, 1);
                         this.walkmanLibDirty = true;
@@ -1937,19 +1947,28 @@ document.addEventListener('alpine:init', () => {
 
         async probePlayable(id) {
             if (!id) return true;
+            if (this.destroyed) return false;
             const ctrl = new AbortController();
+            let active = musicProbeControllers.get(this);
+            if (!active) { active = new Set(); musicProbeControllers.set(this, active); }
+            active.add(ctrl);
             const timer = setTimeout(() => ctrl.abort(), 20000);
             try {
+                if (this.destroyed) return false;
                 const res = await fetch(`${this.base}/api/youtube/stream-info/${encodeURIComponent(id)}`,
                                         { signal: ctrl.signal });
+                if (this.destroyed) return false;
                 if (!res.ok) return true;
                 const d = await res.json();
+                if (this.destroyed) return false;
                 return d.found !== false;
             } catch (e) {
+                if (this.destroyed) return false;
                 // Unknown, not dead — a blip must never discard a good track.
                 return true;
             } finally {
                 clearTimeout(timer);
+                active.delete(ctrl);
             }
         },
 
@@ -2139,8 +2158,10 @@ document.addEventListener('alpine:init', () => {
         },
 
         async fetchHistory() {
+            if (this.destroyed) return;
             try {
                 const res = await this.fetchJson(`${this.base}/api/music/history/recent?limit=20`, 8000);
+                if (this.destroyed) return;
                 const serverTracks = this.mapServerHistory(res);
                 if (serverTracks.length) {
                     const existingIds = new Set(serverTracks.map(t => t.id));
@@ -2766,9 +2787,11 @@ document.addEventListener('alpine:init', () => {
         // The drawer lists the queue by default; this swaps it to the recent
         // history (same drawer, same search) and opens it.
         async toggleWalkmanHistory() {
+            if (this.destroyed) return;
             this.walkmanLibraryMode = this.walkmanLibraryMode === 'history' ? 'queue' : 'history';
             this.walkmanLibDirty = true;
             if (this.walkmanLibraryMode === 'history') await this.fetchHistory();
+            if (this.destroyed) return;
             this.pushWalkmanLibrary(true);
             this.walkmanOpen = true;
             this.walkmanPost({ openQueue: true });
@@ -2787,6 +2810,9 @@ document.addEventListener('alpine:init', () => {
             // load-bearing: an orphaned EventSource keeps auto-reconnecting
             // and re-running the discovery pipeline against the rate limit.
             this.destroyed = true; this.mixGeneration = (this.mixGeneration || 0) + 1; this.pendingAutoAdvance = null; this.clearPrefetchTimers();
+            const probes = musicProbeControllers.get(this);
+            if (probes) { probes.forEach(c => c.abort()); probes.clear(); }
+            clearTimeout(this.thumbStatusTimer); this.thumbStatusTimer = null;
             this.closeStream(); this.cancelHandoff();
             if (this.walkmanListener) {
                 window.removeEventListener('message', this.walkmanListener);

@@ -427,8 +427,10 @@ window.WidgetManager = {
                         }));
                     }
                     if (data.content && window.HN?.paintCanvas) {
-                        window.HN.paintCanvas(data.content, data.version);
-                        restoredViaServer = true;
+                        const painted = window.HN.paintCanvas(data.content, data.version, {
+                            force: !document.getElementById(targetId),
+                        });
+                        restoredViaServer = painted !== false;
                     }
                 }
             } catch {}
@@ -2766,7 +2768,8 @@ document.addEventListener("DOMContentLoaded", () => {
     function renderContent(textContent, componentHtml, version, opts) {
         // The text content goes to TTS and Chat History.
         // We ONLY render the HTML component to the live canvas.
-        if (!componentHtml || componentHtml === lastRenderedComponentHtml) return false;
+        if (!componentHtml) return false;
+        if (componentHtml === lastRenderedComponentHtml && !(opts && opts.force)) return false;
 
         // Server canvas commits are versioned and monotonic. With several turns
         // in flight, a slow turn's component event can arrive after a faster turn
@@ -3412,9 +3415,9 @@ document.addEventListener("DOMContentLoaded", () => {
     // Paint a server canvas through the SAME versioned path a turn's
     // component event uses (monotonic version guard + reconcile + Alpine
     // init), so a refresh can never repaint an older canvas over a newer one.
-    window.HN.paintCanvas = function (content, version) {
+    window.HN.paintCanvas = function (content, version, opts) {
         if (!content) return false;
-        const painted = renderContent("", content, version);
+        const painted = renderContent("", content, version, opts);
         if (painted) renderDynamicComponents(elements.liveCanvas);
         return painted;
     };

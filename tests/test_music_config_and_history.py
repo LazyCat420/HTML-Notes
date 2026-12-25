@@ -55,7 +55,8 @@ class _RootAttrs(HTMLParser):
 
     def __init__(self):
         super().__init__()
-        self.attrs, self.depth, self.children, self.iframe, self.header = None, 0, 0, False, False
+        self.attrs, self.depth, self.children, self.iframe = None, 0, 0, False
+        self.header, self.nested_header = False, False
 
     def handle_starttag(self, tag, attrs):
         attrs_dict = dict(attrs)
@@ -63,11 +64,14 @@ class _RootAttrs(HTMLParser):
             self.attrs = attrs_dict
             self.depth = 1
             return
+        classes = set((attrs_dict.get("class") or "").split())
+        is_music_header = tag == "div" and {"widget-header", "music-drag-bar"} <= classes
         if self.depth == 1:
             self.children += 1
-            classes = set((attrs_dict.get("class") or "").split())
-            if tag == "div" and {"widget-header", "music-drag-bar"} <= classes:
+            if is_music_header:
                 self.header = True
+        elif is_music_header:
+            self.nested_header = True
         if tag == "iframe":
             self.iframe = True
         self.depth += 1
@@ -77,7 +81,8 @@ class _RootAttrs(HTMLParser):
             self.depth -= 1
 
 
-def _selfheal(attrs: dict, children: int, has_iframe: bool, has_header: bool = False) -> dict:
+def _selfheal(attrs: dict, children: int, has_iframe: bool, has_header: bool = False,
+              has_nested_header: bool = False) -> dict:
     """Run musicWidgetNeedsRebuild + recoverMusicWidgetConfig from index.js."""
     script = f"""
 import {{ readFileSync }} from "node:fs";
@@ -87,15 +92,27 @@ const b = src.indexOf("// ─── END MUSIC SELF-HEAL HELPERS");
 if (a < 0 || b < 0) throw new Error("self-heal helpers not found in index.js");
 const helpers = new Function(src.slice(a, b) + "; return {{ musicWidgetNeedsRebuild, recoverMusicWidgetConfig }};")();
 const attrs = {json.dumps(attrs)};
+const queried = [];
 const el = {{
   getAttribute: (k) => (k in attrs ? attrs[k] : null),
-  querySelector: (sel) => sel === "iframe" && {json.dumps(has_iframe)} ? {{}}
-    : sel === ":scope > .widget-header.music-drag-bar" && {json.dumps(has_header)} ? {{}} : null,
+  querySelector: (sel) => {{
+    queried.push(sel);
+    if (sel === "iframe") return {json.dumps(has_iframe)} ? {{}} : null;
+    if (sel.includes("widget-header")) {{
+      // A direct-child query sees only a direct header; a broad query also
+      // matches the nested one, so dropping ":scope >" is caught.
+      const direct = sel.includes(":scope >");
+      if (direct) return {json.dumps(has_header)} ? {{}} : null;
+      return {json.dumps(has_nested_header)} ? {{}} : null;
+    }}
+    return null;
+  }},
   children: {{ length: {children} }},
 }};
 console.log(JSON.stringify({{
   needs: helpers.musicWidgetNeedsRebuild(el),
   cfg: helpers.recoverMusicWidgetConfig(el),
+  queried,
 }}));
 """
     return _run_node(script)
@@ -115,18 +132,37 @@ def test_server_rendered_music_widget_is_not_rebuilt_and_keeps_the_ask():
 
 
 def test_nested_or_incomplete_music_drag_header_does_not_satisfy_self_heal():
+    xdata = "musicPlayerWidget(" + json.dumps({"genre": "ambient"}) + ")"
     html = (
-        '<div id="music-nested" class="widget-container" data-hn-config=\'{"genre":"ambient"}\'>'
-        '<div><div class="widget-header music-drag-bar"></div></div>'
-        '<div class="music-drag-bar"></div>'
+        '<div id="music-nested" class="widget-container" data-hn-config=\'{"genre":"ambient"}\' '
+        f"x-data='{xdata}'>"
+        '<div class="relative z-10 flex-1 min-h-0">'
+        '<div class="widget-header music-drag-bar" title="Drag to move"></div>'
+        '</div>'
+        '<iframe x-ref="walkman" :src="walkmanSrc" title="Walkman music player"></iframe>'
         '</div>'
     )
     p = _RootAttrs()
     p.feed(html)
     assert p.header is False, "only a direct widget-header.music-drag-bar child is valid"
-    out = _selfheal(p.attrs, p.children, False, has_header=p.header)
-    assert out["needs"] is True
+    assert p.nested_header is True, "fixture must place the drag header below a wrapper"
+    assert p.iframe is True, "fixture must include the card iframe"
+    out = _selfheal(p.attrs, p.children, p.iframe, has_header=p.header,
+                    has_nested_header=p.nested_header)
+    assert out["needs"] is True, "a nested drag header must not satisfy self-heal"
+    assert ":scope > .widget-header.music-drag-bar" in out["queried"]
     assert out["cfg"]["genre"] == "ambient"
+
+
+def test_base_height_rounds_like_js_for_odd_content_width():
+    import sys
+    scripts = str(ROOT / "scripts")
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    from music_widget_geometry import base_height
+    # 713 px content width: Math.round(713 / 2) = 357; Python round(356.5) = 356.
+    m = {"clientWidth": 713, "offsetHeight": 429, "clientHeight": 409}
+    assert base_height(m) == 429
 
 
 def test_legacy_positional_node_is_rebuilt_with_its_own_genre():

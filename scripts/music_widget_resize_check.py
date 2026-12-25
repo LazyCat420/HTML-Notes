@@ -17,7 +17,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.widgets.factory import render_mini_music_player
-from music_widget_geometry import DRAWER, border_ok, height_matches, iframe_matches, widget_frame
+from music_widget_geometry import (DRAWER, border_ok, height_matches, iframe_matches,
+                                   measure_widget_js, widget_frame)
 from playwright.sync_api import sync_playwright
 
 # Live app by default; HN_HOST lets the same checks run against a local static
@@ -63,31 +64,21 @@ INJECT = """
 }
 """
 
-MEASURE = """
-(id) => {
-  const el = document.getElementById(id);
-  const r = el.getBoundingClientRect();
-  const cs = getComputedStyle(el);
+MEASURE = measure_widget_js(
+    "document.getElementById(id)",
+    params="id",
+    extra="""
   const size = (JSON.parse(localStorage.getItem('widget_sizes') || '{}'))[id] || null;
-  const ifr = el.querySelector('iframe');
-  const ir = ifr ? ifr.getBoundingClientRect() : null;
-  const head = el.querySelector(':scope > .widget-header.music-drag-bar');
-  const hr = head ? head.getBoundingClientRect() : null;
-  return {
-    w: r.width, h: r.height, ratio: r.height / r.width,
-    clientWidth: el.clientWidth, offsetWidth: el.offsetWidth,
-    clientHeight: el.clientHeight, offsetHeight: el.offsetHeight,
-    iframeH: ir ? ir.height : 0,
-    headerH: hr ? hr.height : 0,
+  Object.assign(base, {
+    ratio: base.h / base.w,
     gridColumn: el.style.gridColumn || '',
     widthStyle: el.style.width || '',
     outlineStyle: cs.outlineStyle,
-    handle: !!el.querySelector(':scope > .widget-resize-handle'),
     bezelClass: el.classList.contains('is-resizing-bezel'),
     saved: size,
-  };
-}
-"""
+  });
+""",
+)
 
 INNER = """
 () => {

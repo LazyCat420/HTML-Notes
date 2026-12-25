@@ -404,3 +404,107 @@ test("fast Undo awaits in-flight dismiss before POST restore and keeps closedSta
   assert.equal(wm.isDismissed("race-w1"), false);
   assert.equal(painted.length, 1);
 });
+
+test("renderContent force repaints identical HTML while honoring the version guard (claude R1-F1)", () => {
+  const from = indexJs.indexOf("function renderContent(");
+  const to = indexJs.indexOf("// ─── HISTORY & PERSISTENCE LOGIC", from);
+  assert.ok(from > 0 && to > from, "could not extract renderContent source");
+  const src = indexJs.slice(from, to);
+  const reconciled = [];
+  const fn = new Function(
+    "reconcileCanvas", "elements", "canvasVersion", "lastRenderedComponentHtml",
+    `${src}; return renderContent;`,
+  );
+  const renderContent = fn(
+    (container, html, opts) => { reconciled.push([container, html, opts]); return true; },
+    { liveCanvas: "live-canvas" },
+    5,
+    null,
+  );
+  const html = '<div id="same-widget">same</div>';
+  assert.equal(renderContent("", html, 5), true);
+  assert.equal(renderContent("", html, 5), false, "identical HTML without force must skip reconciliation");
+  assert.equal(reconciled.length, 1);
+  assert.equal(renderContent("", html, 5, { force: true }), true,
+    "identical HTML with force must reconcile again");
+  assert.equal(reconciled.length, 2);
+  assert.equal(reconciled[1][0], "live-canvas");
+  assert.equal(reconciled[1][1], html);
+  assert.deepEqual(reconciled[1][2], { force: true });
+  assert.equal(renderContent("", html, 4, { force: true }), false,
+    "force must not bypass the monotonic version guard");
+  assert.equal(reconciled.length, 2);
+});
+
+test("immediate Undo forces a missing restored widget and falls back when paint returns false (claude R1-F1)", async () => {
+  const from = indexJs.indexOf("window.WidgetManager = {");
+  const to = indexJs.indexOf("window.WidgetResizer = {", from);
+  const src = indexJs.slice(from, to);
+  const store = new Map();
+  const localStorageMock = {
+    getItem: k => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: k => store.delete(k),
+  };
+  const sameHtml = '<div id="undo-w1" data-widget-type="note">Same Card</div>';
+  const paintCalls = [];
+  const reconciled = [];
+  const windowMock = {
+    HN: {
+      getSessionId: () => "sess-undo",
+      paintCanvas: (html, ver, opts) => {
+        paintCalls.push([html, ver, opts]);
+        return false;
+      },
+      reconcileCanvasHtml: html => reconciled.push(html),
+    },
+  };
+  const staleClasses = new Set();
+  let nodePresent = true;
+  const stale = {
+    id: "undo-w1",
+    dataset: {},
+    classList: {
+      contains: c => staleClasses.has(c),
+      add: c => staleClasses.add(c),
+      remove: c => staleClasses.delete(c),
+    },
+    getAttribute: a => (a === "data-widget-title" ? "Same Card" : "note"),
+    outerHTML: sameHtml,
+    closest: () => null,
+    addEventListener() {},
+    removeEventListener() {},
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    remove() { nodePresent = false; },
+  };
+  const grid = { innerHTML: '<div id="keep"></div>' };
+  const liveCanvas = {};
+  const docMock = {
+    getElementById: id => {
+      if (id === "undo-w1") return nodePresent ? stale : null;
+      if (id === "live-canvas") return liveCanvas;
+      return null;
+    },
+    querySelector: sel => (sel === "#dashboard-grid" ? grid : null),
+  };
+  const fetchMock = url => Promise.resolve({
+    ok: true,
+    json: async () => url.endsWith("/canvas/dismiss")
+      ? { ok: true, removed: true, version: 2, closed: [{ id: "undo-w1", title: "Same Card", widget_type: "note" }] }
+      : { ok: true, restored_id: "undo-w1", content: sameHtml, version: 3, closed: [] },
+  });
+  const fn = new Function("window", "localStorage", "document", "teardownWidget", "fetch", `${src}; return window.WidgetManager;`);
+  const wm = fn(windowMock, localStorageMock, docMock, () => {}, fetchMock);
+
+  wm.dismiss(stale);
+  assert.equal(staleClasses.has("crt-off"), true, "dismiss should stage the closing node");
+  const ok = await wm.restore("undo-w1");
+  assert.equal(ok, true);
+  assert.equal(paintCalls.length, 1);
+  assert.equal(paintCalls[0][0], sameHtml);
+  assert.deepEqual(paintCalls[0][2], { force: true },
+    "restore must force reconciliation after removing the stale close node");
+  assert.equal(reconciled.length, 1, "a false paint result must run the local entry.html fallback");
+  assert.match(reconciled[0], /id="undo-w1"/);
+});

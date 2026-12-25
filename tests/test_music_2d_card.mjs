@@ -176,6 +176,9 @@ test("card is #card > #screen + #queue + #controls with LCD and keys in order", 
     "LCD click-to-toggle must bind to the LCD face, not the aux row's screen wrapper");
   assert.ok(!/\$\('screen'\)\.addEventListener\('click'/.test(walkmanHtml),
     "empty aux-row space must not toggle the queue");
+  assert.match(walkmanHtml, /\baction\s*:\s*['"]volume['"]/,
+    "volume slider must emit action:'volume' to the host");
+  assert.ok(!walkmanHtml.includes("{{"), "unsubstituted f-string braces leaked into player.html");
 });
 
 test("queue drawer keeps every control id and toggles its 'on' class", () => {
@@ -188,9 +191,11 @@ test("queue drawer keeps every control id and toggles its 'on' class", () => {
 });
 
 test("closed queue is inert and closing from inside returns focus to its trigger", () => {
-  const openTag = walkmanHtml.match(/<div\b[^>]*\bid=["']queue["'][^>]*>/)[0];
-  assert.match(openTag, /\binert\b/, "closed queue must start inert in markup");
-  assert.match(openTag, /aria-hidden=["']true["']/, "closed queue must be hidden from AT from boot");
+  const queueMatch = openTag(walkmanHtml, "queue");
+  assert.equal(queueMatch[1].toLowerCase(), "div", "#queue must be a div");
+  const queueOpenTag = queueMatch[0];
+  assert.match(queueOpenTag, /\binert\b/, "closed queue must start inert in markup");
+  assert.match(queueOpenTag, /aria-hidden=["']true["']/, "closed queue must be hidden from AT from boot");
 
   const start = walkmanHtml.indexOf("function toggleQueue(");
   const end = walkmanHtml.indexOf("function openQueue(", start);
@@ -319,6 +324,55 @@ test("window.walkmanPlayer keeps the full bridge API and adds release()", () => 
     assert.match(api, new RegExp(`\\b${name}\\b`), `walkmanPlayer.${name} missing`);
   }
   assert.match(api, /\bget\s+state\s*\(/, "walkmanPlayer.state getter missing");
+});
+
+test("keydown Space ignores focused buttons and keeps background play toggle", () => {
+  const block = extractObject(walkmanHtml, "addEventListener('keydown', e => {");
+  const arrowAt = block.indexOf("e =>");
+  assert.ok(arrowAt >= 0, "keydown handler arrow missing");
+  const calls = [];
+  const context = {
+    released: false,
+    volTrack: {},
+    press: n => calls.push(["press", n]),
+    pressAux: n => calls.push(["pressAux", n]),
+    openQueue: () => calls.push(["openQueue"]),
+    toggleQueue: on => calls.push(["toggleQueue", on]),
+    $: () => ({ focus: () => calls.push(["focus"]) }),
+    queueOpen: false,
+    state: { playing: false },
+    lampOn: () => {},
+  };
+  const handler = vm.runInNewContext(`(${block.slice(arrowAt)})`, context);
+
+  const buttons = ["close", "queue", "mute", "transport"].map(label => ({
+    label,
+    target: {
+      tagName: "BUTTON",
+      closest: sel => (sel === "button" ? { tagName: "BUTTON" } : null),
+    },
+  }));
+  buttons.push({
+    label: "close-child",
+    target: {
+      tagName: "SPAN",
+      closest: sel => (sel === "button" ? { tagName: "BUTTON" } : null),
+    },
+  });
+  for (const { label, target } of buttons) {
+    const before = calls.length;
+    let prevented = 0;
+    handler({ key: " ", target, preventDefault: () => { prevented++; } });
+    assert.equal(prevented, 0, `Space on ${label} button must not call preventDefault`);
+    assert.equal(calls.length, before, `Space on ${label} button must not toggle playback`);
+  }
+
+  calls.length = 0;
+  let prevented = 0;
+  handler({ key: " ", target: { tagName: "CANVAS", closest: () => null },
+    preventDefault: () => { prevented++; } });
+  assert.equal(prevented, 1, "Space on card background must prevent scrolling");
+  assert.deepEqual(calls, [["press", 1]], "Space on card background must toggle playback");
 });
 
 test("release message stops the tick rAF, timers and AudioContext", () => {
@@ -491,32 +545,93 @@ test("media cards close without filter animation or scanline pseudo", () => {
   }
 });
 
-test("teardownWidget posts walkman/crt release messages before destroying iframes", () => {
-  const fnSource = extractObject(indexJs, "function teardownWidget");
-  const posted = [];
-  const context = { console };
+test("media card dismiss releases, destroys Alpine, then removes iframes in order", () => {
+  const helper = extractObject(indexJs, "function scheduleMasonry()");
+  const teardownSource = extractObject(indexJs, "function teardownWidget");
+  const managerSource = extractObject(indexJs, "window.WidgetManager =");
+  const scheduled = [];
+  let nextTimer = 1;
+  const context = {
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    document: { getElementById: () => null, querySelector: () => null, createElement: () => ({}) },
+    fetch: () => Promise.resolve({ ok: false, json: async () => ({}) }),
+    setTimeout: (fn, ms) => { const id = nextTimer++; scheduled.push({ id, fn, ms }); return id; },
+    clearTimeout() {},
+    requestAnimationFrame: fn => { fn(); return 1; },
+    Alpine: { $data: node => (node && node.__data ? node.__data : null) },
+    console, Date, JSON, Array, Map, Set, Promise, Object, String, Number, Math,
+  };
   context.window = context;
-  const teardown = vm.runInNewContext(`(${fnSource})`, context);
+  context.__scheduleMasonryLayout = () => {};
+  context.__masonryLayout = () => {};
+  vm.runInNewContext(`${helper}\n${teardownSource}\n${managerSource}`, context);
+  const manager = context.window.WidgetManager;
 
-  const makeRoot = classes => {
-    const set = new Set(classes);
-    const iframe = { contentWindow: { postMessage: (msg, target) => posted.push({ msg, target }) } };
-    return {
-      __hnDestroyed: false,
-      matches: sel => set.has(sel.replace(/^\./, "")),
-      querySelectorAll: sel => (sel === "iframe" ? [iframe] : []),
+  const log = [];
+  const makeRoot = (label, rootClass, action) => {
+    const classes = new Set(["widget-container", rootClass]);
+    const listeners = new Map();
+    const iframe = {
+      contentWindow: { postMessage: (msg, target) => log.push({ kind: "release", label, msg, target }) },
+      set src(v) { log.push({ kind: "iframe-src", label, src: v }); },
+      remove() { log.push({ kind: "iframe-remove", label }); },
     };
+    const data = {
+      __hnDestroyed: false,
+      destroy() { log.push({ kind: "alpine-destroy", label }); },
+    };
+    const root = {
+      id: "",
+      dataset: {},
+      __data: data,
+      classList: {
+        contains: c => classes.has(c),
+        add: c => classes.add(c),
+        remove: c => classes.delete(c),
+      },
+      getAttribute: () => null,
+      querySelector: () => null,
+      querySelectorAll: sel => (sel === "iframe" ? [iframe] : []),
+      closest: () => null,
+      matches: sel => classes.has(sel.replace(/^\./, "")),
+      addEventListener: (t, fn) => listeners.set(t, [...(listeners.get(t) || []), fn]),
+      removeEventListener: (t, fn) => listeners.set(t, (listeners.get(t) || []).filter(x => x !== fn)),
+      dispatch: (t, ev) => { for (const fn of (listeners.get(t) || []).slice()) fn(ev); },
+      remove() { log.push({ kind: "root-remove", label }); },
+    };
+    return { label, action, root };
   };
 
-  teardown(makeRoot(["widget-container", "music-widget-root"]));
-  teardown(makeRoot(["widget-container", "youtube-player"]));
-  teardown(makeRoot(["widget-container"]));
+  const roots = [
+    makeRoot("music", "music-widget-root", { type: "walkman", action: "release" }),
+    makeRoot("tv", "youtube-player", { type: "crt", action: "release" }),
+  ];
+  for (const { root } of roots) manager.dismiss(root);
+  for (const { root } of roots) {
+    root.dispatch("animationend", { target: root, animationName: "crt-power-off-media" });
+  }
 
-  assert.deepEqual(JSON.parse(JSON.stringify(posted.map(p => p.msg))), [
-    { type: "walkman", action: "release" },
-    { type: "crt", action: "release" },
-  ], "teardown must release both media cards and nothing else");
-  assert.ok(posted.every(p => p.target === "*"));
+  for (const { label, action } of roots) {
+    const events = log.filter(e => e.label === label);
+    const kinds = events.map(e => e.kind);
+    const releaseAt = kinds.indexOf("release");
+    const alpineAt = kinds.indexOf("alpine-destroy");
+    const iframeAt = kinds.indexOf("iframe-remove");
+    const rootAt = kinds.indexOf("root-remove");
+    assert.ok(releaseAt >= 0, `${label} must post a release message`);
+    assert.ok(alpineAt >= 0, `${label} must destroy Alpine data`);
+    assert.ok(iframeAt >= 0, `${label} must remove its iframe`);
+    assert.ok(releaseAt < alpineAt, `${label}: release must precede Alpine destroy`);
+    assert.ok(alpineAt < iframeAt, `${label}: Alpine destroy must precede iframe removal`);
+    assert.ok(kinds.includes("iframe-src"), `${label} must blank the iframe src before removal`);
+    assert.ok(iframeAt < rootAt, `${label}: iframe removal must precede root removal`);
+    const release = events[releaseAt];
+    assert.deepEqual(JSON.parse(JSON.stringify(release.msg)), action,
+      `${label} must release with the right card message`);
+    assert.equal(release.target, "*", `${label} release must post to '*'`);
+  }
+  assert.equal(log.filter(e => e.kind === "release").length, 2,
+    "teardown must release exactly the two media cards");
 });
 
 test("TV card release stops snow, timers and rAF", () => {

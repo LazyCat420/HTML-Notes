@@ -13,7 +13,8 @@ Run: .venv/bin/python scripts/music_widget_check.py
 """
 import sys
 import urllib.parse
-from music_widget_geometry import base_height, border_ok, height_matches, iframe_matches, widget_frame
+from music_widget_geometry import (base_height, border_ok, height_matches, iframe_matches,
+                                   measure_widget_js, widget_frame)
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, sync_playwright
 
 HOST = "http://10.0.0.16:8035"
@@ -83,22 +84,9 @@ with sync_playwright() as p:
     # 2D card's derived height: 2:1 screen + 18 px drag header + 34 px controls
     # = width/2 + 52. A stripped inline height leaves the card in an auto-height
     # box instead.
-    geo = pg.evaluate(
-        """() => {
-            const w = document.querySelector('[x-data*="musicPlayerWidget"]');
-            const r = w.getBoundingClientRect();
-            const cs = getComputedStyle(w);
-            const head = w.querySelector(':scope > .widget-header.music-drag-bar');
-            const ifr = w.querySelector('iframe');
-            const hr = head ? head.getBoundingClientRect() : null;
-            const ir = ifr ? ifr.getBoundingClientRect() : null;
-            return { w: r.width, h: r.height, inlineH: w.style.height,
-                     clientWidth: w.clientWidth, offsetWidth: w.offsetWidth,
-                     clientHeight: w.clientHeight, offsetHeight: w.offsetHeight,
-                     maxH: cs.maxHeight, headerH: hr ? hr.height : 0,
-                     iframeH: ir ? ir.height : 0,
-                     handle: !!w.querySelector(':scope > .widget-resize-handle') };
-        }""")
+    geo = pg.evaluate(measure_widget_js(extra="""Object.assign(base, {
+      inlineH: el.style.height,
+    });"""))
     check("SSE-rendered widget keeps its derived height (content width/2 + 52px + 10px border)",
           geo["w"] > 40
           and height_matches(geo)
@@ -165,16 +153,11 @@ with sync_playwright() as p:
         rows = card.locator("#qrows .row").count()
         check("queue panel shows upcoming rows", rows >= 1, f"rows={rows}")
         pg.wait_for_timeout(400)
-        host = pg.evaluate(
-            """() => {
-                const w = document.querySelector('[x-data*="musicPlayerWidget"]');
-                const d = Alpine.$data(w);
-                return { open: d.walkmanOpen, base: d.walkmanBaseH, h: d.walkmanHeight,
-                         width: w.getBoundingClientRect().width,
-                         clientWidth: w.clientWidth, offsetWidth: w.offsetWidth,
-                         clientHeight: w.clientHeight, offsetHeight: w.offsetHeight,
-                         box: Math.round(w.getBoundingClientRect().height) };
-            }""")
+        host = pg.evaluate(measure_widget_js(extra="""const d = Alpine.$data(el);
+      Object.assign(base, {
+        open: d.walkmanOpen, base: d.walkmanBaseH, h: d.walkmanHeight,
+        width: base.w, box: Math.round(base.h),
+      });"""))
         check("the card tells the host the drawer opened",
               host["open"] is True and host["h"] == host["base"] + 148
               and abs(host["base"] - base_height(host)) <= 2
