@@ -14,7 +14,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, AsyncGenerator, Dict, List, Optional, Tuple
 
-from app.harness.hooks import HarnessTurnContext, HookPipeline, _needs_fallback_synthesis
+from app.harness.hooks import HarnessTurnContext, HookPipeline, _needs_fallback_synthesis, _serialize_tool_payload
 from app.harness.llm_gateway import LLMGateway, LLMGatewayError, get_llm_gateway
 from app.harness.prompt import build_system_prompt
 from app.harness.registry import ToolRegistry, tool_registry
@@ -247,7 +247,7 @@ class AgentHarness:
                 "role": "tool",
                 "tool_call_id": call_id,
                 "name": tname,
-                "content": json.dumps(res_payload, default=str),
+                "content": _serialize_tool_payload(res_payload),
             })
         yield _sse({"type": "status", "message": "composing answer…", "phase": "composing"})
 
@@ -262,6 +262,8 @@ class AgentHarness:
         openai_tools: List[Dict[str, Any]],
         iteration: int,
     ) -> Optional[List[Dict[str, Any]]]:
+        # Keep the final pass tool-less so the model can synthesize a reply after
+        # committing the card (default max_iterations=7 leaves 6 tool passes).
         if iteration >= (ctx.max_iterations - 1):
             return None
         if not (ctx.canvas_mutated and ctx.committed_widgets):
