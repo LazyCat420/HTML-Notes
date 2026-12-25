@@ -1340,17 +1340,13 @@ document.addEventListener('alpine:init', () => {
                 this.pushWalkmanState();
             }, 1000);
 
-            // The 2D paper card's screen is 2:1; the host adds the 52 px widget
-            // header on top. Height is DERIVED from width, never stored — a
-            // saved height from the old corner grip made the stage taller than
-            // 2:1 and cropped the card. Width is the only free dimension; the
-            // card's bottom-right corner grip posts pixel width changes back.
+            // The 2D card's screen is 2:1; the host adds the 52 px header. Height
+            // is derived from width, never stored: the corner grip posts width.
             attachAspectRatioFrameObserver(this, {
                 aspectRatio: 2,
                 heightProp: 'walkmanBaseH',
                 listenerProp: 'walkmanResizeListener',
-                observerProp: 'walkmanFitObserver',
-                chromeHeight: 52,
+                observerProp: 'walkmanFitObserver', chromeHeight: 52,
             });
 
             if (this.initialTracks && this.initialTracks.length > 0) {
@@ -2797,12 +2793,7 @@ document.addEventListener('alpine:init', () => {
                 this.walkmanListener = null;
             }
             if (this.walkmanTimer) { clearInterval(this.walkmanTimer); this.walkmanTimer = null; }
-            // Stop the card's rAF/timers/AudioContext before the iframe is
-            // swapped or torn down; idempotent with the parent teardown.
-            if (this.walkmanReady) {
-                this.walkmanPost({ action: 'release' });
-                this.walkmanReady = false;
-            }
+            // teardownWidget() posts the card release before Alpine destroy.
             detachAspectRatioFrameObserver(this, {
                 listenerProp: 'walkmanResizeListener',
                 observerProp: 'walkmanFitObserver',

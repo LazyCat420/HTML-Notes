@@ -323,9 +323,12 @@ window.WidgetManager = {
             }
         }
         teardownWidget(widgetElement);
-        // Collapse to a scanline and blink out, like a CRT losing power, then
-        // detach. animationend can be missed if the element is re-rendered
-        // mid-animation, so a timeout guarantees the node still goes away.
+        this._stageClose(widgetElement);
+    },
+    _stageClose(widgetElement) {
+        // Collapse like a CRT losing power, then detach. animationend can be
+        // missed if the element is re-rendered mid-animation, so a timeout
+        // guarantees the node still goes away.
         if (widgetElement.classList.contains('crt-off')) return;
         widgetElement.classList.remove('crt-on');
         widgetElement.classList.add('crt-off');
@@ -4327,12 +4330,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     newWidget.setAttribute('data-hn-config', JSON.stringify(cfg));
                     newWidget.setAttribute('x-data', `musicPlayerWidget(${JSON.stringify(cfg)})`);
                     newWidget.innerHTML = `
-                        <!-- The card owns the screen, five transport keys and six secondary
-                             keys; the drag header is the only chrome outside the iframe. -->
-                        <div class="widget-header music-drag-bar" title="Drag to move">
-                            <span class="music-drag-label">MUSIC</span>
-                            <span class="material-symbols-outlined music-drag-icon">drag_indicator</span>
-                        </div>
+                        <div class="widget-header music-drag-bar" title="Drag to move"><span class="music-drag-label">MUSIC</span><span class="material-symbols-outlined music-drag-icon">drag_indicator</span></div>
                         <iframe x-ref="walkman" :src="walkmanSrc" @load="onWalkmanLoad()" class="w-full flex-1 min-h-0 border-0 block" title="Walkman music player" allow="autoplay"></iframe>
 
                         <div x-show="error" x-transition class="absolute bottom-2 left-1/2 -translate-x-1/2 bg-red-500/90 text-white text-xs px-3 py-1 rounded-full backdrop-blur-md whitespace-nowrap shadow-lg z-20" x-text="error" style="display: none;"></div>
