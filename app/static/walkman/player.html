@@ -1034,6 +1034,7 @@ window.walkmanPlayer = {
 addEventListener('message', e => {
   const d = e.data;
   if (!d || d.type !== 'walkman' || released) return;
+  if (e.source !== window.parent) return;
   if (d.action === 'release'){ release(); return; }
   if (d.setTrack) window.walkmanPlayer.setTrack(d.setTrack);
   if (d.setLibrary) window.walkmanPlayer.setLibrary(d.setLibrary);

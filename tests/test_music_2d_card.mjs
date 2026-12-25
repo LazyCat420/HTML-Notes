@@ -215,6 +215,7 @@ test("release message stops the tick rAF, timers and AudioContext", () => {
   const handlerAt = walkmanHtml.indexOf("addEventListener('message'");
   assert.ok(handlerAt >= 0, "message listener missing");
   const handler = walkmanHtml.slice(handlerAt, handlerAt + 1200);
+  assert.match(handler, /e\.source\s*!==\s*window\.parent/, "message handler must accept only its parent frame");
   assert.match(handler, /walkmanPlayer\.release\s*\(|\brelease\s*\(/, "release message must call release()");
 
   const releaseAt = walkmanHtml.search(
