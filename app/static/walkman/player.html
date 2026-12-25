@@ -482,6 +482,8 @@ const FONT = {
 const FONT_ROWS = Object.fromEntries(Object.entries(FONT).map(([k, v]) => [k, v.split('/')]));
 const SCRAMBLE_POOL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#%&*+'.split('').map(c => FONT_ROWS[c] || FONT_ROWS['-']);
 const DEFAULTS = {
+  id: '',
+  libraryMode: 'queue',
   title: 'Buckethead — Soothsayer',
   artist: 'Buckethead',
   duration: 242,
@@ -872,7 +874,7 @@ function pressAux(i){
 function step(dir){
   const lib = Array.isArray(state.library) ? state.library : [];
   if (!lib.length) return;
-  const cur = lib.findIndex(t => `${t.artist} — ${t.title}` === state.title);
+  const cur = lib.findIndex(isCurrentTrack);
   let i;
   if (state.shuffle){
     i = Math.floor(Math.random() * lib.length);
@@ -889,6 +891,7 @@ function load(i){
   state.playing = true;
   lampOn(1, Infinity);
   if (!DRIVEN){
+    state.id = trackId(t);
     state.title = `${t.artist} — ${t.title}`;
     state.artist = t.artist;
     state.duration = t.duration || state.duration;
@@ -897,7 +900,10 @@ function load(i){
     ensureTick();
   }
   if (queueOpen) renderQueue();
-  emit({ action: 'select', index: i, state: { ...state } });
+  emit({
+    action: 'select', index: i, id: trackId(t),
+    libraryMode: state.libraryMode || 'queue', state: { ...state },
+  });
 }
 
 function press(i){
@@ -973,9 +979,11 @@ addEventListener('keydown', e => {
 /* ---- library panel ---- */
 function esc(x){ return String(x).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 function trackLabel(t){ return `${t.artist} — ${t.title}`; }
-function trackKey(t){
-  const id = t && t.id !== undefined && t.id !== null ? String(t.id) : '';
-  return id ? `id:${id}` : trackLabel(t);
+function trackId(t){ return t && t.id !== undefined && t.id !== null ? String(t.id) : ''; }
+function trackKey(t){ const id = trackId(t); return id ? `id:${id}` : trackLabel(t); }
+function isCurrentTrack(t){
+  const id = trackId(t);
+  return id && state.id ? id === String(state.id) : trackLabel(t) === state.title;
 }
 function renderQueue(){
   if (released) return;
@@ -992,7 +1000,7 @@ function renderQueue(){
     rows.innerHTML = hits.length
       ? hits.map(({ t, i }) => {
           const key = trackKey(t);
-          const cur = trackLabel(t) === state.title;
+          const cur = isCurrentTrack(t);
           return `<div class="row${cur ? ' cur' : ''}" data-i="${i}" data-key="${esc(key)}" role="button" tabindex="0"><i>${cur ? '>' : i + 1}</i>`
                + `<b>${esc(t.title)}</b><span>${esc(t.artist)}</span></div>`;
         }).join('')
@@ -1006,7 +1014,7 @@ function renderQueue(){
   for (const row of rows.querySelectorAll('.row')) {
     const i = Number(row.dataset.i);
     const t = state.library && state.library[i];
-    const cur = !!t && trackLabel(t) === state.title;
+    const cur = !!t && isCurrentTrack(t);
     row.classList.toggle('cur', cur);
     const mark = row.querySelector('i');
     if (mark) mark.textContent = cur ? '>' : String(i + 1);
@@ -1097,9 +1105,10 @@ window.walkmanPlayer = {
     drawScreen();
     if (queueOpen) renderQueue();
   },
-  setLibrary(lib){
+  setLibrary(lib, mode){
     if (released) return;
     state.library = Array.isArray(lib) ? lib : [];
+    if (mode) state.libraryMode = String(mode);
     if (queueOpen) renderQueue();
   },
   setVolume(v){ setVolume(v, false); },
@@ -1122,7 +1131,7 @@ addEventListener('message', e => {
   if (e.source !== window.parent) return;
   if (d.action === 'release'){ release(); return; }
   if (d.setTrack) window.walkmanPlayer.setTrack(d.setTrack);
-  if (d.setLibrary) window.walkmanPlayer.setLibrary(d.setLibrary);
+  if (d.setLibrary) window.walkmanPlayer.setLibrary(d.setLibrary, d.libraryMode);
   if (d.setVolume !== undefined) window.walkmanPlayer.setVolume(d.setVolume);
   if (d.select !== undefined) window.walkmanPlayer.select(d.select);
   if (d.press !== undefined) press(d.press);

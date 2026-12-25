@@ -2625,12 +2625,10 @@ document.addEventListener('alpine:init', () => {
             try { f.contentWindow.postMessage({ type: 'walkman', ...msg }, '*'); } catch (e) {}
         },
 
+        walkmanTrackId(t) { return String((t && (t.id || t.path)) || ''); },
         walkmanLibrary() {
             const src = this.walkmanLibraryMode === 'history' ? (this.recentHistory || []) : (this.queue || []);
-            return src.map(t => {
-                const c = this.cleanTrack(t);
-                return { id: String(t.id || t.path || ''), artist: c.artist, title: c.title, duration: Math.round(t.duration || 0) };
-            });
+            return src.map(t => { const c = this.cleanTrack(t); return { id: this.walkmanTrackId(t), artist: c.artist, title: c.title, duration: Math.round(t.duration || 0) }; });
         },
 
         pushWalkmanLibrary(force = false) {
@@ -2641,7 +2639,7 @@ document.addEventListener('alpine:init', () => {
             const sig = this.walkmanLibraryMode + '|' + lib.map(t => `${t.id}:${t.artist}:${t.title}`).join('|');
             if (!force && sig === this.walkmanLibLast) return;
             this.walkmanLibLast = sig;
-            this.walkmanPost({ setLibrary: lib });
+            this.walkmanPost({ setLibrary: lib, libraryMode: this.walkmanLibraryMode });
         },
 
         // One identity on the LCD: a track is printed once. YouTube tracks
@@ -2677,9 +2675,9 @@ document.addEventListener('alpine:init', () => {
             if (!this.walkmanReady) return;
             this.pushWalkmanLibrary(forceLibrary);
             const t = this.currentTrack;
-            const title = this.lcdLabel(t);
+            const title = this.lcdLabel(t), id = this.walkmanTrackId(t);
             const sig = [
-                title, Math.round(this.duration || 0), Math.round(this.currentTime || 0),
+                id, title, Math.round(this.duration || 0), Math.round(this.currentTime || 0),
                 this.isPlaying ? 1 : 0, this.isShuffle ? 1 : 0, this.isEndless ? 1 : 0,
                 this.thumbState || '', this.isMuted ? 1 : 0,
                 Math.round((this.volume ?? 1) * 100),
@@ -2687,6 +2685,7 @@ document.addEventListener('alpine:init', () => {
             if (!force && sig === this.walkmanLast) return;
             this.walkmanLast = sig;
             this.walkmanPost({ setTrack: {
+                id,
                 title,
                 artist: t ? (t.artist || '') : '',
                 duration: Math.round(this.duration || 0),
@@ -2712,7 +2711,7 @@ document.addEventListener('alpine:init', () => {
                 case 'stop': this.stopPlayback(); break;
                 case 'next': this.nextTrack(); break;
                 case 'shuffle': this.toggleShuffle(); break;
-                case 'select': this.walkmanSelect(payload.index); break;
+                case 'select': this.walkmanSelect(payload); break;
                 case 'toggle': this.walkmanOpen = !!payload.queueOpen; break;
                 case 'ended': this.nextTrack({ auto: true }); break;
                 case 'request_mix': this.requestMix(payload.query); break;
@@ -2754,25 +2753,27 @@ document.addEventListener('alpine:init', () => {
             this.pushWalkmanState(true);
         },
 
-        walkmanSelect(i) {
+        walkmanSelect(payload) {
+            const i = typeof payload === 'number' ? payload : payload && payload.index;
             if (i == null || i < 0) return;
-            if (this.walkmanLibraryMode === 'history') {
-                this.playHistoryTrack((this.recentHistory || [])[i]);
-            } else {
-                this.playAt(i);
-            }
+            if (payload && typeof payload === 'object' && payload.libraryMode && payload.libraryMode !== this.walkmanLibraryMode) return;
+            const id = payload && typeof payload === 'object' && payload.id != null ? String(payload.id) : '';
+            const src = this.walkmanLibraryMode === 'history' ? (this.recentHistory || []) : (this.queue || []);
+            let idx = i;
+            if (id) { idx = src.findIndex(t => this.walkmanTrackId(t) === id); if (idx < 0) return; }
+            if (this.walkmanLibraryMode === 'history') this.playHistoryTrack(src[idx]); else this.playAt(idx);
             this.pushWalkmanState(true);
         },
 
         // The drawer lists the queue by default; this swaps it to the recent
         // history (same drawer, same search) and opens it.
         async toggleWalkmanHistory() {
-            if (this.destroyed) return; this.walkmanLibraryMode = this.walkmanLibraryMode === 'history' ? 'queue' : 'history';
-            this.walkmanLibDirty = true;
-            if (this.walkmanLibraryMode === 'history') await this.fetchHistory(); if (this.destroyed) return;
+            if (this.destroyed) return;
+            const nextMode = this.walkmanLibraryMode === 'history' ? 'queue' : 'history';
+            if (nextMode === 'history') { await this.fetchHistory(); if (this.destroyed) return; }
+            this.walkmanLibraryMode = nextMode; this.walkmanLibDirty = true;
             this.pushWalkmanLibrary(true);
-            this.walkmanOpen = true;
-            this.walkmanPost({ openQueue: true });
+            this.walkmanOpen = true; this.walkmanPost({ openQueue: true });
         },
 
         formatTime(sec) {

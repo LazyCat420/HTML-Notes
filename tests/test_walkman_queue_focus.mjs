@@ -36,7 +36,7 @@ function makeRowNode(html, doc) {
   return node;
 }
 
-function makeQueueHarness(library, title) {
+function makeQueueHarness(library, title, id = "") {
   const doc = { activeElement: null };
   const handlers = {};
   let rendered = "";
@@ -65,6 +65,7 @@ function makeQueueHarness(library, title) {
     document: doc,
     state: {
       library,
+      id,
       title,
       shuffle: false,
       endless: false,
@@ -129,10 +130,16 @@ test("library rebuild keeps focus on the same track id when labels match", () =>
   const h = makeQueueHarness([
     { id: "a", ...sameLabel },
     { id: "b", ...sameLabel },
-  ], "Same Artist — Same Song");
+  ], "Same Artist — Same Song", "b");
   h.context.renderQueue();
   assert.equal(h.nodes[0].dataset.key, "id:a");
   assert.equal(h.nodes[1].dataset.key, "id:b");
+  assert.equal(h.nodes[0].classList.contains("cur"), false,
+    "the identically labelled non-playing row is not current");
+  assert.equal(h.nodes[1].classList.contains("cur"), true,
+    "only the playing recording is marked current");
+  assert.equal(h.nodes[0].mark.textContent, "1");
+  assert.equal(h.nodes[1].mark.textContent, ">");
   const focused = h.nodes[1];
   focused.focus();
 
@@ -144,6 +151,10 @@ test("library rebuild keeps focus on the same track id when labels match", () =>
   h.context.renderQueue();
   assert.equal(h.doc.activeElement.dataset.key, "id:b",
     "focus stays on the second recording after the rebuild");
+  assert.equal(h.nodes[0].classList.contains("cur"), false);
+  assert.equal(h.nodes[1].classList.contains("cur"), false);
+  assert.equal(h.nodes[2].classList.contains("cur"), true,
+    "rebuilt duplicate label still highlights only the playing id");
 
   const ev = {
     key: "Enter", target: h.doc.activeElement,
@@ -151,4 +162,40 @@ test("library rebuild keeps focus on the same track id when labels match", () =>
   };
   h.handlers.keydown[0](ev);
   assert.deepEqual(h.loaded, [2], "Enter plays the originally focused recording");
+});
+
+test("load emits the selected track id with the displayed library mode", () => {
+  const loadStart = walkmanHtml.indexOf("function load(i){");
+  const loadEnd = walkmanHtml.indexOf("function press(i){", loadStart);
+  assert.ok(loadStart >= 0 && loadEnd > loadStart, "load source missing");
+  const emitted = [];
+  const context = {
+    released: false,
+    queueOpen: false,
+    DRIVEN: false,
+    state: {
+      library: [{ id: "b", artist: "Artist", title: "Song", duration: 120 }],
+      libraryMode: "history",
+      playing: false,
+      id: "",
+      title: "",
+      artist: "",
+      duration: 0,
+      position: 0,
+    },
+    lampOn() {},
+    drawScreen() {},
+    ensureTick() {},
+    renderQueue() {},
+    trackId: t => (t && t.id != null ? String(t.id) : ""),
+    emit: msg => emitted.push(msg),
+  };
+  vm.runInNewContext(`${walkmanHtml.slice(loadStart, loadEnd)}\nthis.load = load;`, context);
+  context.load(0);
+  assert.equal(emitted.length, 1);
+  assert.equal(emitted[0].action, "select");
+  assert.equal(emitted[0].index, 0);
+  assert.equal(emitted[0].id, "b");
+  assert.equal(emitted[0].libraryMode, "history");
+  assert.equal(context.state.id, "b");
 });
