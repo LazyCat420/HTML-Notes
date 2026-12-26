@@ -20,6 +20,10 @@ from app.jarvis_intent import classify_prompt_bucket  # noqa: E402 — shared se
 from app.presentation.sse.parse import parse_sse_data_line  # noqa: E402 — repo root added for direct execution
 from app.recipe_text import (  # noqa: E402 — repo root added for direct execution
     _STEP_HEADING_RE, _recipe_sections, _substantive_ingredients, _substantive_steps)
+try:
+    from .news_links import news_story_links
+except ImportError:  # direct script execution: python bench/jarvis/run.py
+    from news_links import news_story_links  # type: ignore[import-not-found] — direct script execution
 
 STANDARD_PROMPTS = [
     "give me a pizza recipe",
@@ -456,21 +460,6 @@ def _recipe_material(parsed: Dict[str, Any]) -> Tuple[List[str], List[str]]:
         ingredients = unordered
     return ingredients, steps
 
-_NEWS_WIDGET_TYPES = ("data_card", "data_feed", "news", "news_card")
-
-def _news_story_links(widgets: List[Dict[str, Any]],
-                      widget_story_links: List[List[str]]) -> List[str]:
-    """Story links from selected news widget(s), never pooled across unrelated cards."""
-    types = [str(w.get("type") or "").lower() for w in widgets]
-    eligible = [i for i, t in enumerate(types) if t in _NEWS_WIDGET_TYPES or "news" in t]
-    selected = [i for i in eligible if types[i] in ("data_feed", "news", "news_card")
-                or "news" in types[i]
-                or "news" in f"{widgets[i].get('id') or ''} {widgets[i].get('title') or ''}".lower()]
-    if not selected and len(eligible) == 1:
-        selected = eligible
-    return list(dict.fromkeys(
-        u for i in selected if i < len(widget_story_links) for u in widget_story_links[i]))
-
 def score_quality(prompt: str, component_html: str = "", chat_text: str = "") -> Dict[str, Any]:
     """Pure quality verdict for one prompt from component HTML + chat text."""
     kind = classify_prompt(prompt)
@@ -497,7 +486,7 @@ def score_quality(prompt: str, component_html: str = "", chat_text: str = "") ->
         add("steps", len(stp) >= 3, f"{len(stp)} substantive step entries")
         add("reference_links", len(links) >= 2, f"{len(links)} distinct reference links")
     elif kind == "news":
-        story_links = _news_story_links(widgets, parsed["widget_story_links"])
+        story_links = news_story_links(widgets, parsed["widget_story_links"])
         publisher_links = [u for u in story_links if not _is_google_news_stub(u)]
         stub_links = [u for u in story_links if _is_google_news_stub(u)]
         summary = parsed["answer_prose"].strip()
