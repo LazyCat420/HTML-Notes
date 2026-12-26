@@ -1,0 +1,2018 @@
+{
+ "base_url": "http://10.0.0.16:8035",
+ "generated_at": "2026-12-25T12:40:46",
+ "repeat": 1,
+ "prompts": [
+  "give me a pizza recipe",
+  "give me a chicken pot pie recipe",
+  "news for the day please",
+  "show me a chart of bitcoin price",
+  "play some jazz"
+ ],
+ "runs": [
+  {
+   "prompt": "give me a pizza recipe",
+   "kind": "recipe",
+   "session_id": "bench-60ce0c90",
+   "http_status": 200,
+   "error": null,
+   "quality": {
+    "kind": "recipe",
+    "passed": true,
+    "checks": [
+     {
+      "name": "ingredients",
+      "passed": true,
+      "detail": "5 substantive ingredient entries"
+     },
+     {
+      "name": "steps",
+      "passed": true,
+      "detail": "8 substantive step entries"
+     },
+     {
+      "name": "reference_links",
+      "passed": true,
+      "detail": "3 distinct reference links"
+     }
+    ],
+    "metrics": {
+     "widgets": [
+      {
+       "id": "data-card-f1ba6dea",
+       "type": "data_card",
+       "title": "Margherita Pizza (sheet-pan, home oven)"
+      }
+     ],
+     "link_count": 3,
+     "links": [
+      "https://www.onceuponachef.com/recipes/margherita-pizza.html",
+      "https://archive.jamesbeard.org/recipes/pizza-margherita-2",
+      "https://www.onceuponachef.com/how-to/pizza-dough-recipe.html"
+     ],
+     "answer_prose_chars": 1709,
+     "summary_chars": 0,
+     "recipe": {
+      "ingredients": 5,
+      "steps": 8
+     },
+     "chart_configs": 0,
+     "chart_data": false
+    }
+   },
+   "tool_calls": [
+    {
+     "tool": "web_search",
+     "args": {
+      "query": "best homemade pizza dough recipe ingredients steps"
+     }
+    },
+    {
+     "tool": "web_search",
+     "args": {
+      "query": "classic margherita pizza recipe sauce cheese baking temperature"
+     }
+    },
+    {
+     "tool": "read_web_page",
+     "args": {
+      "url": "https://www.onceuponachef.com/recipes/margherita-pizza.html",
+      "max_chars": 6000
+     }
+    },
+    {
+     "tool": "canvas_upsert_widget",
+     "args": {
+      "widget_type": "data_card",
+      "config": {
+       "title": "Margherita Pizza (sheet-pan, home oven)",
+       "overview": "Naples' classic: crisp chewy crust, no-cook San Marzano sauce, fresh mozzarella and basil. Makes two 12-inch pizzas, ~30 min active plus dough rise.",
+       "answer": "INGREDIENTS\nFor the sauce (no-cook, 5 min):\n\u2022 1 (14-oz) can crushed tomatoes, preferably San Marzano\n\u2022 3 cloves garlic, minced\n\u2022 3/4 tsp salt\n\u2022 1/2 tsp sugar\n\u2022 1/2 tsp freshly ground black pepper\n\u2022 2 Tbsp extra-virgin olive oil\n\nFor the pizzas:\n\u2022 2 (1-lb) balls pizza dough (homemade or store-bought), at room temperature\n\u2022 Flour + cornmeal, for dusting\n\u2022 8 oz fresh mozzarella, cut into 1/4-inch cubes (dry it well if packed in water)\n\u2022 1/4 cup grated Parmigiano Reggiano\n\u2022 Fresh basil leaves, torn\n\nMETHOD\n1. Preheat oven to 500\u00b0F (if using a pizza stone or steel, preheat it at least 45 minutes).\n2. Make the sauce: stir the tomatoes, garlic, salt, sugar, pepper and olive oil together in a bowl \u2014 no cooking needed. Blend briefly if you want it smoother.\n3. Stretch one dough ball into a 12-inch round with your hands (not a rolling pin, to keep the air bubbles). If it springs back, let it rest a few minutes. Lay it on a cornmeal-dusted baking sheet and nudge it back into shape.\n4. Spread half the sauce over the dough, leaving a 1/2-inch border.\n5. Parbake 7 minutes \u2014 this sets and crisps the crust so the center never goes soggy.\n6. Pull it out and scatter over half the mozzarella and half the Parmigiano.\n7. Bake another ~4 minutes, until the crust is golden and the cheese is melted and bubbling.\n8. Slide onto a board, scatter with basil, and slice. Repeat with the second dough ball.\n\nTIPS\n\u2022 Don't overload \u2014 too much sauce or cheese makes it soggy.\n\u2022 A screaming-hot oven is essential; a preheated stone or steel gives the crispest bottom.\n\u2022 Sauce, dough and prepped cheese can be made up to 48 hours ahead; assemble just before baking.\n\u2022 Reheat leftovers at 400\u00b0F for ~5 min (oven, air fryer or toaster oven \u2014 skip the microwave).",
+       "items": [
+        {
+         "title": "Margherita Pizza \u2014 Once Upon a Chef",
+         "url": "https://www.onceuponachef.com/recipes/margherita-pizza.html"
+        },
+        {
+         "title": "Pizza Margherita \u2014 James Beard Foundation (Ken Forkish)",
+         "url": "https://archive.jamesbeard.org/recipes/pizza-margherita-2"
+        },
+        {
+         "title": "Homemade Pizza Dough \u2014 Once Upon a Chef",
+         "url": "https://www.onceuponachef.com/how-to/pizza-dough-recipe.html"
+        }
+       ],
+       "sources": [
+        "https://www.onceuponachef.com/recipes/margherita-pizza.html"
+       ]
+      }
+     }
+    }
+   ],
+   "tool_names": [
+    "web_search",
+    "web_search",
+    "read_web_page",
+    "canvas_upsert_widget"
+   ],
+   "widgets": [
+    {
+     "id": "data-card-f1ba6dea",
+     "type": "data_card",
+     "title": "Margherita Pizza (sheet-pan, home oven)"
+    }
+   ],
+   "widget_types": [
+    "data_card"
+   ],
+   "final_chat_text": " 500\u00b0F oven, no-cook San Marzano sauce, parbake the crust seven minutes, then add mozzarella and finish. Full recipe's on your canvas.",
+   "component_text": "article\nMargherita Pizza (sheet-pan, home oven)\nclose\nINGREDIENTS For the sauce (no-cook, 5 min): \u2022 1 (14-oz) can crushed tomatoes, preferably San Marzano \u2022 3 cloves garlic, minced \u2022 3/4 tsp salt \u2022 1/2 tsp sugar \u2022 1/2 tsp freshly ground black pepper \u2022 2 Tbsp extra-virgin olive oil\nFor the pizzas: \u2022 2 (1-lb) balls pizza dough (homemade or store-bought), at room temperature \u2022 Flour + cornmeal, for dusting \u2022 8 oz fresh mozzarella, cut into 1/4-inch cubes (dry it well if packed in water) \u2022 1/4 cup grated Parmigiano Reggiano \u2022 Fresh basil leaves, torn\nMETHOD\nPreheat oven to 500\u00b0F (if using a pizza stone or steel, preheat it at least 45 minutes).\nMake the sauce: stir the tomatoes, garlic, salt, sugar, pepper and olive oil together in a bowl \u2014 no cooking needed. Blend briefly if you want it smoother.\nStretch one dough ball into a 12-inch round with your hands (not a rolling pin, to keep the air bubbles). If it springs back, let it rest a few minutes. Lay it on a cornmeal-dusted baking sheet and nudge it back into shape.\nSpread half the sauce over the dough, leaving a 1/2-inch border.\nParbake 7 minutes \u2014 this sets and crisps the crust so the center never goes soggy.\nPull it out and scatter over half the mozzarella and half the Parmigiano.\nBake another ~4 minutes, until the crust is golden and the cheese is melted and bubbling.\nSlide onto a board, scatter with basil, and slice. Repeat with the second dough ball.\nTIPS \u2022 Don't overload \u2014 too much sauce or cheese makes it soggy. \u2022 A screaming-hot oven is essential; a preheated stone or steel gives the crispest bottom. \u2022 Sauce, dough and prepped cheese can be made up to 48 hours ahead; assemble just before baking. \u2022 Reheat leftovers at 400\u00b0F for ~5 min (oven, air fryer or toaster oven \u2014 skip the microwave).\nlink\nSources\nM\nMargherita Pizza \u2014 Once Upon a Chef\nonceuponachef.com \u2197\nthumb_upthumb_down\nP\nPizza Margherita \u2014 James Beard Foundation (Ken Forkish)\narchive.jamesbeard.org \u2197\nthumb_upthumb_down\nH\nHomemade Pizza Dough \u2014 Once Upon a Chef\nonceuponachef.com \u2197\nthumb_upthumb_down",
+   "component_text_chars": 2047,
+   "component_html_chars": 9755,
+   "timings": {
+    "first_event_ms": 112.9,
+    "first_tool_call_ms": 6277.0,
+    "first_component_ms": 56825.2,
+    "first_chunk_ms": 60946.4,
+    "done_ms": 61022.6,
+    "total_ms": 61022.6,
+    "planning_ms": 6277.0,
+    "tool_exec_ms": 3207.5,
+    "hydration_render_ms": null,
+    "compose_ms": 51461.9,
+    "stream_ms": 76.2
+   },
+   "event_count": 15,
+   "event_timeline": [
+    {
+     "type": "debug",
+     "t_ms": 112.9
+    },
+    {
+     "type": "status",
+     "t_ms": 112.9,
+     "phase": "routing"
+    },
+    {
+     "type": "tool_call",
+     "t_ms": 6277.0,
+     "phase": "tool",
+     "tool": "web_search"
+    },
+    {
+     "type": "tool_call",
+     "t_ms": 6277.0,
+     "phase": "tool",
+     "tool": "web_search"
+    },
+    {
+     "type": "status",
+     "t_ms": 6279.1,
+     "phase": "tool"
+    },
+    {
+     "type": "status",
+     "t_ms": 9164.7,
+     "phase": "composing"
+    },
+    {
+     "type": "tool_call",
+     "t_ms": 14368.5,
+     "phase": "tool",
+     "tool": "read_web_page"
+    },
+    {
+     "type": "status",
+     "t_ms": 14368.9,
+     "phase": "tool"
+    },
+    {
+     "type": "status",
+     "t_ms": 14677.0,
+     "phase": "composing"
+    },
+    {
+     "type": "tool_call",
+     "t_ms": 56813.9,
+     "phase": "tool",
+     "tool": "canvas_upsert_widget"
+    },
+    {
+     "type": "status",
+     "t_ms": 56813.9,
+     "phase": "tool"
+    },
+    {
+     "type": "component",
+     "t_ms": 56825.2,
+     "content_chars": 9755
+    },
+    {
+     "type": "status",
+     "t_ms": 56825.2,
+     "phase": "composing"
+    },
+    {
+     "type": "chunk",
+     "t_ms": 60946.4,
+     "content_chars": 134
+    },
+    {
+     "type": "done",
+     "t_ms": 61022.6
+    }
+   ],
+   "repeat_index": 1
+  },
+  {
+   "prompt": "give me a chicken pot pie recipe",
+   "kind": "recipe",
+   "session_id": "bench-29ac1ca9",
+   "http_status": 200,
+   "error": null,
+   "quality": {
+    "kind": "recipe",
+    "passed": false,
+    "checks": [
+     {
+      "name": "ingredients",
+      "passed": false,
+      "detail": "0 substantive ingredient entries"
+     },
+     {
+      "name": "steps",
+      "passed": false,
+      "detail": "0 substantive step entries"
+     },
+     {
+      "name": "reference_links",
+      "passed": false,
+      "detail": "0 distinct reference links"
+     }
+    ],
+    "metrics": {
+     "widgets": [],
+     "link_count": 0,
+     "links": [],
+     "answer_prose_chars": 0,
+     "summary_chars": 0,
+     "recipe": {
+      "ingredients": 0,
+      "steps": 0
+     },
+     "chart_configs": 0,
+     "chart_data": false
+    }
+   },
+   "tool_calls": [],
+   "tool_names": [],
+   "widgets": [],
+   "widget_types": [],
+   "final_chat_text": " tools are not available in this environment, so I can't search the web or place a canvas card right now. Here's the recipe directly:\n\n**Classic Chicken Pot Pie**\n\n*Filling*\n- 2 cups cooked chicken, diced\n- 1 cup frozen peas and carrots\n- 1/3 cup butter\n- 1/3 cup all-purpose flour\n- 1/2 cup diced onion\n- 1/2 tsp salt, 1/4 tsp pepper, 1/4 tsp thyme\n- 1 3/4 cups chicken broth\n- 2/3 cup milk\n- 2 unbaked 9-inch pie crusts\n\n*Method*\n1. Preheat oven to 425\u00b0F (220\u00b0C).\n2. Melt butter in a saucepan; saut\u00e9 onion until soft. Stir in flour, salt, pepper, and thyme and cook 1 minute.\n3. Whisk in broth and milk; simmer until thick and bubbly, about 5\u20137 minutes.\n4. Stir in chicken and frozen vegetables.\n5. Line a 9-inch pie dish with one crust, pour in filling, top with second crust, seal and crimp edges. Cut a few vents.\n6. Bake 30\u201335 minutes until golden. Rest 10 minutes before serving.\n\nWant me to try placing this on your canvas as a card?",
+   "component_text": "",
+   "component_text_chars": 0,
+   "component_html_chars": 0,
+   "timings": {
+    "first_event_ms": 261.5,
+    "first_tool_call_ms": null,
+    "first_component_ms": null,
+    "first_chunk_ms": 5379.9,
+    "done_ms": 18793.4,
+    "total_ms": 18793.4,
+    "planning_ms": 5379.9,
+    "tool_exec_ms": null,
+    "hydration_render_ms": null,
+    "compose_ms": null,
+    "stream_ms": null
+   },
+   "event_count": 231,
+   "event_timeline": [
+    {
+     "type": "debug",
+     "t_ms": 261.5
+    },
+    {
+     "type": "status",
+     "t_ms": 261.5,
+     "phase": "routing"
+    },
+    {
+     "type": "chunk",
+     "t_ms": 5379.9,
+     "content_chars": 182
+    },
+    {
+     "type": "chunk",
+     "t_ms": 5380.0,
+     "content_chars": 7
+    },
+    {
+     "type": "chunk",
+     "t_ms": 5438.9,
+     "content_chars": 8
+    },
+    {
+     "type": "chunk",
+     "t_ms": 5438.9,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 5613.2,
+     "content_chars": 6
+    },
+    {
+     "type": "chunk",
+     "t_ms": 5854.6,
+     "content_chars": 2
+    },
+    {
+     "type": "chunk",
+     "t_ms": 5854.6,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 5854.6,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 5854.6,
+     "content_chars": 4
+    },
+    {
+     "type": "chunk",
+     "t_ms": 5918.8,
+     "content_chars": 7
+    },
+    {
+     "type": "chunk",
+     "t_ms": 6058.1,
+     "content_chars": 5
+    },
+    {
+     "type": "chunk",
+     "t_ms": 6058.1,
+     "content_chars": 4
+    },
+    {
+     "type": "chunk",
+     "t_ms": 6225.4,
+     "content_chars": 8
+    },
+    {
+     "type": "chunk",
+     "t_ms": 6225.4,
+     "content_chars": 2
+    },
+    {
+     "type": "chunk",
+     "t_ms": 6225.4,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 6225.4,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 6225.4,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 6397.4,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 6397.4,
+     "content_chars": 4
+    },
+    {
+     "type": "chunk",
+     "t_ms": 6397.4,
+     "content_chars": 7
+    },
+    {
+     "type": "chunk",
+     "t_ms": 6761.4,
+     "content_chars": 2
+    },
+    {
+     "type": "chunk",
+     "t_ms": 6761.4,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 6761.4,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 6761.4,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 6761.4,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 6761.5,
+     "content_chars": 4
+    },
+    {
+     "type": "chunk",
+     "t_ms": 6919.1,
+     "content_chars": 4
+    },
+    {
+     "type": "chunk",
+     "t_ms": 7106.4,
+     "content_chars": 8
+    },
+    {
+     "type": "chunk",
+     "t_ms": 7106.4,
+     "content_chars": 6
+    },
+    {
+     "type": "chunk",
+     "t_ms": 7106.4,
+     "content_chars": 2
+    },
+    {
+     "type": "chunk",
+     "t_ms": 7106.4,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 7106.5,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 7252.6,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 7252.6,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 7252.6,
+     "content_chars": 4
+    },
+    {
+     "type": "chunk",
+     "t_ms": 7252.6,
+     "content_chars": 6
+    },
+    {
+     "type": "chunk",
+     "t_ms": 7418.9,
+     "content_chars": 6
+    },
+    {
+     "type": "chunk",
+     "t_ms": 7419.0,
+     "content_chars": 2
+    },
+    {
+     "type": "chunk",
+     "t_ms": 7420.7,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 7420.8,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 7420.8,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 7566.9,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 7568.8,
+     "content_chars": 4
+    },
+    {
+     "type": "chunk",
+     "t_ms": 7709.1,
+     "content_chars": 5
+    },
+    {
+     "type": "chunk",
+     "t_ms": 7709.1,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 7850.5,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 7850.5,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 7850.5,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 7850.6,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 7850.6,
+     "content_chars": 4
+    },
+    {
+     "type": "chunk",
+     "t_ms": 7850.6,
+     "content_chars": 7
+    },
+    {
+     "type": "chunk",
+     "t_ms": 7994.6,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 7994.6,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 7994.6,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 7994.6,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 7994.7,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 7994.7,
+     "content_chars": 4
+    },
+    {
+     "type": "chunk",
+     "t_ms": 8143.0,
+     "content_chars": 6
+    },
+    {
+     "type": "chunk",
+     "t_ms": 8143.0,
+     "content_chars": 2
+    },
+    {
+     "type": "chunk",
+     "t_ms": 8143.1,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 8143.1,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 8311.0,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 8311.0,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 8311.0,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 8311.1,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 8441.5,
+     "content_chars": 5
+    },
+    {
+     "type": "chunk",
+     "t_ms": 8441.6,
+     "content_chars": 8
+    },
+    {
+     "type": "chunk",
+     "t_ms": 8442.5,
+     "content_chars": 6
+    },
+    {
+     "type": "chunk",
+     "t_ms": 8579.9,
+     "content_chars": 2
+    },
+    {
+     "type": "chunk",
+     "t_ms": 8579.9,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 8579.9,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 8706.6,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 8706.6,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 8706.7,
+     "content_chars": 4
+    },
+    {
+     "type": "chunk",
+     "t_ms": 8706.7,
+     "content_chars": 5
+    },
+    {
+     "type": "chunk",
+     "t_ms": 8856.0,
+     "content_chars": 2
+    },
+    {
+     "type": "chunk",
+     "t_ms": 8856.0,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 8856.0,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 8856.1,
+     "content_chars": 4
+    },
+    {
+     "type": "chunk",
+     "t_ms": 9005.6,
+     "content_chars": 4
+    },
+    {
+     "type": "chunk",
+     "t_ms": 9005.6,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 9158.8,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 9158.8,
+     "content_chars": 5
+    },
+    {
+     "type": "chunk",
+     "t_ms": 9286.1,
+     "content_chars": 4
+    },
+    {
+     "type": "chunk",
+     "t_ms": 9286.1,
+     "content_chars": 6
+    },
+    {
+     "type": "chunk",
+     "t_ms": 9433.6,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 9579.1,
+     "content_chars": 3
+    },
+    {
+     "type": "chunk",
+     "t_ms": 9579.1,
+     "content_chars": 6
+    },
+    {
+     "type": "chunk",
+     "t_ms": 9737.1,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 9737.1,
+     "content_chars": 2
+    },
+    {
+     "type": "chunk",
+     "t_ms": 9737.1,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 9737.2,
+     "content_chars": 8
+    },
+    {
+     "type": "chunk",
+     "t_ms": 9905.4,
+     "content_chars": 5
+    },
+    {
+     "type": "chunk",
+     "t_ms": 9905.4,
+     "content_chars": 3
+    },
+    {
+     "type": "chunk",
+     "t_ms": 9905.4,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 9905.4,
+     "content_chars": 3
+    },
+    {
+     "type": "chunk",
+     "t_ms": 10073.4,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 10073.4,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 10073.4,
+     "content_chars": 2
+    },
+    {
+     "type": "chunk",
+     "t_ms": 10234.5,
+     "content_chars": 3
+    },
+    {
+     "type": "chunk",
+     "t_ms": 10395.7,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 10395.7,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 10395.7,
+     "content_chars": 2
+    },
+    {
+     "type": "chunk",
+     "t_ms": 10395.8,
+     "content_chars": 2
+    },
+    {
+     "type": "chunk",
+     "t_ms": 10395.8,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 10395.8,
+     "content_chars": 5
+    },
+    {
+     "type": "chunk",
+     "t_ms": 10545.3,
+     "content_chars": 7
+    },
+    {
+     "type": "chunk",
+     "t_ms": 10721.6,
+     "content_chars": 3
+    },
+    {
+     "type": "chunk",
+     "t_ms": 10721.6,
+     "content_chars": 2
+    },
+    {
+     "type": "chunk",
+     "t_ms": 10721.7,
+     "content_chars": 9
+    },
+    {
+     "type": "chunk",
+     "t_ms": 10865.8,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 11033.3,
+     "content_chars": 6
+    },
+    {
+     "type": "chunk",
+     "t_ms": 11033.4,
+     "content_chars": 6
+    },
+    {
+     "type": "chunk",
+     "t_ms": 11033.4,
+     "content_chars": 6
+    },
+    {
+     "type": "chunk",
+     "t_ms": 11163.9,
+     "content_chars": 5
+    },
+    {
+     "type": "chunk",
+     "t_ms": 11164.0,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 11164.0,
+     "content_chars": 5
+    },
+    {
+     "type": "chunk",
+     "t_ms": 11316.6,
+     "content_chars": 3
+    },
+    {
+     "type": "chunk",
+     "t_ms": 11316.7,
+     "content_chars": 6
+    },
+    {
+     "type": "chunk",
+     "t_ms": 11316.7,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 11316.7,
+     "content_chars": 5
+    },
+    {
+     "type": "chunk",
+     "t_ms": 11477.4,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 11477.5,
+     "content_chars": 7
+    },
+    {
+     "type": "chunk",
+     "t_ms": 11477.5,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 11477.5,
+     "content_chars": 4
+    },
+    {
+     "type": "chunk",
+     "t_ms": 11477.5,
+     "content_chars": 6
+    },
+    {
+     "type": "chunk",
+     "t_ms": 11477.5,
+     "content_chars": 4
+    },
+    {
+     "type": "chunk",
+     "t_ms": 11641.3,
+     "content_chars": 5
+    },
+    {
+     "type": "chunk",
+     "t_ms": 11641.3,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 11809.4,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 11809.4,
+     "content_chars": 7
+    },
+    {
+     "type": "chunk",
+     "t_ms": 11809.4,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 11809.4,
+     "content_chars": 2
+    },
+    {
+     "type": "chunk",
+     "t_ms": 11986.6,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 11986.6,
+     "content_chars": 3
+    },
+    {
+     "type": "chunk",
+     "t_ms": 12161.2,
+     "content_chars": 3
+    },
+    {
+     "type": "chunk",
+     "t_ms": 12302.3,
+     "content_chars": 3
+    },
+    {
+     "type": "chunk",
+     "t_ms": 12302.3,
+     "content_chars": 6
+    },
+    {
+     "type": "chunk",
+     "t_ms": 12461.2,
+     "content_chars": 4
+    },
+    {
+     "type": "chunk",
+     "t_ms": 12461.3,
+     "content_chars": 5
+    },
+    {
+     "type": "chunk",
+     "t_ms": 12461.3,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 12662.1,
+     "content_chars": 7
+    },
+    {
+     "type": "chunk",
+     "t_ms": 12662.2,
+     "content_chars": 6
+    },
+    {
+     "type": "chunk",
+     "t_ms": 12662.2,
+     "content_chars": 6
+    },
+    {
+     "type": "chunk",
+     "t_ms": 12798.8,
+     "content_chars": 4
+    },
+    {
+     "type": "chunk",
+     "t_ms": 12798.8,
+     "content_chars": 5
+    },
+    {
+     "type": "chunk",
+     "t_ms": 12963.6,
+     "content_chars": 2
+    },
+    {
+     "type": "chunk",
+     "t_ms": 12963.6,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 12963.6,
+     "content_chars": 6
+    },
+    {
+     "type": "chunk",
+     "t_ms": 13142.0,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 13142.1,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 13305.2,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 13467.9,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 13663.6,
+     "content_chars": 8
+    },
+    {
+     "type": "chunk",
+     "t_ms": 13663.6,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 13663.7,
+     "content_chars": 2
+    },
+    {
+     "type": "chunk",
+     "t_ms": 13663.7,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 13663.7,
+     "content_chars": 5
+    },
+    {
+     "type": "chunk",
+     "t_ms": 13809.5,
+     "content_chars": 3
+    },
+    {
+     "type": "chunk",
+     "t_ms": 13809.5,
+     "content_chars": 8
+    },
+    {
+     "type": "chunk",
+     "t_ms": 13809.5,
+     "content_chars": 4
+    },
+    {
+     "type": "chunk",
+     "t_ms": 13809.5,
+     "content_chars": 7
+    },
+    {
+     "type": "chunk",
+     "t_ms": 13977.4,
+     "content_chars": 11
+    },
+    {
+     "type": "chunk",
+     "t_ms": 13977.4,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 13977.4,
+     "content_chars": 2
+    },
+    {
+     "type": "chunk",
+     "t_ms": 13977.5,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 14163.2,
+     "content_chars": 5
+    },
+    {
+     "type": "chunk",
+     "t_ms": 14163.3,
+     "content_chars": 2
+    },
+    {
+     "type": "chunk",
+     "t_ms": 14289.4,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 14464.1,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 14464.2,
+     "content_chars": 5
+    },
+    {
+     "type": "chunk",
+     "t_ms": 14464.2,
+     "content_chars": 4
+    },
+    {
+     "type": "chunk",
+     "t_ms": 14464.2,
+     "content_chars": 5
+    },
+    {
+     "type": "chunk",
+     "t_ms": 14661.2,
+     "content_chars": 5
+    },
+    {
+     "type": "chunk",
+     "t_ms": 14661.3,
+     "content_chars": 4
+    },
+    {
+     "type": "chunk",
+     "t_ms": 14785.3,
+     "content_chars": 6
+    },
+    {
+     "type": "chunk",
+     "t_ms": 14785.3,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 14785.4,
+     "content_chars": 5
+    },
+    {
+     "type": "chunk",
+     "t_ms": 14977.4,
+     "content_chars": 3
+    },
+    {
+     "type": "chunk",
+     "t_ms": 14977.4,
+     "content_chars": 8
+    },
+    {
+     "type": "chunk",
+     "t_ms": 15162.7,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 15162.7,
+     "content_chars": 4
+    },
+    {
+     "type": "chunk",
+     "t_ms": 15297.4,
+     "content_chars": 5
+    },
+    {
+     "type": "chunk",
+     "t_ms": 15297.5,
+     "content_chars": 7
+    },
+    {
+     "type": "chunk",
+     "t_ms": 15461.5,
+     "content_chars": 6
+    },
+    {
+     "type": "chunk",
+     "t_ms": 15461.5,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 15461.5,
+     "content_chars": 5
+    },
+    {
+     "type": "chunk",
+     "t_ms": 15969.4,
+     "content_chars": 4
+    },
+    {
+     "type": "chunk",
+     "t_ms": 16162.5,
+     "content_chars": 5
+    },
+    {
+     "type": "chunk",
+     "t_ms": 16162.5,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 16317.9,
+     "content_chars": 6
+    },
+    {
+     "type": "chunk",
+     "t_ms": 16317.9,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 16504.0,
+     "content_chars": 4
+    },
+    {
+     "type": "chunk",
+     "t_ms": 16504.1,
+     "content_chars": 2
+    },
+    {
+     "type": "chunk",
+     "t_ms": 16504.1,
+     "content_chars": 4
+    },
+    {
+     "type": "chunk",
+     "t_ms": 16661.3,
+     "content_chars": 6
+    },
+    {
+     "type": "chunk",
+     "t_ms": 16813.4,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 16813.5,
+     "content_chars": 2
+    },
+    {
+     "type": "chunk",
+     "t_ms": 16813.5,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 16813.5,
+     "content_chars": 5
+    },
+    {
+     "type": "chunk",
+     "t_ms": 16961.1,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 16961.2,
+     "content_chars": 2
+    },
+    {
+     "type": "chunk",
+     "t_ms": 16961.2,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 16961.2,
+     "content_chars": 2
+    },
+    {
+     "type": "chunk",
+     "t_ms": 17113.4,
+     "content_chars": 8
+    },
+    {
+     "type": "chunk",
+     "t_ms": 17113.4,
+     "content_chars": 6
+    },
+    {
+     "type": "chunk",
+     "t_ms": 17113.4,
+     "content_chars": 7
+    },
+    {
+     "type": "chunk",
+     "t_ms": 17261.1,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 17461.0,
+     "content_chars": 5
+    },
+    {
+     "type": "chunk",
+     "t_ms": 17461.0,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 17461.0,
+     "content_chars": 2
+    },
+    {
+     "type": "chunk",
+     "t_ms": 17589.4,
+     "content_chars": 8
+    },
+    {
+     "type": "chunk",
+     "t_ms": 17589.4,
+     "content_chars": 7
+    },
+    {
+     "type": "chunk",
+     "t_ms": 17589.4,
+     "content_chars": 8
+    },
+    {
+     "type": "chunk",
+     "t_ms": 17737.4,
+     "content_chars": 1
+    },
+    {
+     "type": "chunk",
+     "t_ms": 17737.4,
+     "content_chars": 6
+    },
+    {
+     "type": "chunk",
+     "t_ms": 17737.5,
+     "content_chars": 3
+    },
+    {
+     "type": "chunk",
+     "t_ms": 17896.5,
+     "content_chars": 3
+    },
+    {
+     "type": "chunk",
+     "t_ms": 17896.5,
+     "content_chars": 4
+    },
+    {
+     "type": "chunk",
+     "t_ms": 18067.2,
+     "content_chars": 8
+    },
+    {
+     "type": "chunk",
+     "t_ms": 18261.1,
+     "content_chars": 5
+    },
+    {
+     "type": "chunk",
+     "t_ms": 18461.0,
+     "content_chars": 3
+    },
+    {
+     "type": "chunk",
+     "t_ms": 18461.0,
+     "content_chars": 5
+    },
+    {
+     "type": "chunk",
+     "t_ms": 18573.3,
+     "content_chars": 7
+    },
+    {
+     "type": "chunk",
+     "t_ms": 18573.3,
+     "content_chars": 3
+    },
+    {
+     "type": "chunk",
+     "t_ms": 18741.9,
+     "content_chars": 2
+    },
+    {
+     "type": "chunk",
+     "t_ms": 18741.9,
+     "content_chars": 5
+    },
+    {
+     "type": "chunk",
+     "t_ms": 18742.0,
+     "content_chars": 1
+    },
+    {
+     "type": "done",
+     "t_ms": 18793.4
+    }
+   ],
+   "repeat_index": 1
+  },
+  {
+   "prompt": "news for the day please",
+   "kind": "news",
+   "session_id": "bench-a3431f30",
+   "http_status": 200,
+   "error": null,
+   "quality": {
+    "kind": "news",
+    "passed": false,
+    "checks": [
+     {
+      "name": "summary_120",
+      "passed": true,
+      "detail": "summary 1171 chars (need >=120)"
+     },
+     {
+      "name": "links_3",
+      "passed": false,
+      "detail": "0 distinct links (need >=3)"
+     },
+     {
+      "name": "data_card_widget",
+      "passed": false,
+      "detail": "widget types: ['none']"
+     }
+    ],
+    "metrics": {
+     "widgets": [],
+     "link_count": 0,
+     "links": [],
+     "answer_prose_chars": 0,
+     "summary_chars": 1171,
+     "recipe": {
+      "ingredients": 0,
+      "steps": 0
+     },
+     "chart_configs": 0,
+     "chart_data": false
+    }
+   },
+   "tool_calls": [
+    {
+     "tool": "get_news",
+     "args": {
+      "limit": 10
+     }
+    },
+    {
+     "tool": "get_news",
+     "args": {
+      "category": "business",
+      "limit": 6
+     }
+    }
+   ],
+   "tool_names": [
+    "get_news",
+    "get_news"
+   ],
+   "widgets": [],
+   "widget_types": [],
+   "final_chat_text": "smuggling should extend the U.S. lead by nearly two months, according to experts and a New York Times analysis.\", \"date\": \"Fri, 25 Dec 2026 09:03:34 GMT\", \"_quality_score\": 0.0, \"_quality_flags\": [], \"_quality_class\": \"GENUINE\"}, {\"category\": \"world\", \"consensus\": 4, \"stub\": false, \"title\": \"Christmas Day 2026: What's open and closed, and what's on TV\", \"url\": \"https://www.bbc.co.uk/news/articles/cqrmm2m1422jo\", \"image\": \"https://ichef.bbci.co.uk/ace/standard/240/cpsprodpb/28a6/live/d7a8a740-feeb-11f1-9d10-b1d652b84ce0.jpg\", \"meta\": \"bbc.co.uk\", \"snippet\": \"From shop hours to festive TV schedules, here's what you need to know on Christmas Day.\", \"date\": \"Fri, 25 Dec 2026 08:15:00 GMT\", \"_quality_score\": 0.0, \"_quality_flags\": [], \"_quality_class\": \"GENUINE\"}]}\n\n[get_news]: {\"topic\": \"technology\", \"items\": [{\"category\": \"technology\", \"consensus\": 4, \"stub\": false, \"title\": \"Trump set to sign bill seeking AI chip curbs on China: What we know\", \"url\": \"https://www.nytimes.com/2026/12/25/us/politics/chip-crackdown-congress-china.html\", \"image\": \"https://static01.nyt.com/images/2026/12/25/multimedia/25dc-chips-cfzp/25dc-chips-cfzp-mediumSquareAt3X.jpg\", \"meta",
+   "component_text": "",
+   "component_text_chars": 0,
+   "component_html_chars": 0,
+   "timings": {
+    "first_event_ms": 66.8,
+    "first_tool_call_ms": 4799.1,
+    "first_component_ms": null,
+    "first_chunk_ms": 18798.2,
+    "done_ms": 18798.2,
+    "total_ms": 18798.2,
+    "planning_ms": 4799.1,
+    "tool_exec_ms": 369.5,
+    "hydration_render_ms": null,
+    "compose_ms": 13629.6,
+    "stream_ms": 0.0
+   },
+   "event_count": 8,
+   "event_timeline": [
+    {
+     "type": "debug",
+     "t_ms": 66.8
+    },
+    {
+     "type": "status",
+     "t_ms": 66.8,
+     "phase": "routing"
+    },
+    {
+     "type": "tool_call",
+     "t_ms": 4799.1,
+     "phase": "tool",
+     "tool": "get_news"
+    },
+    {
+     "type": "tool_call",
+     "t_ms": 4799.2,
+     "phase": "tool",
+     "tool": "get_news"
+    },
+    {
+     "type": "status",
+     "t_ms": 4799.2,
+     "phase": "tool"
+    },
+    {
+     "type": "status",
+     "t_ms": 5168.6,
+     "phase": "composing"
+    },
+    {
+     "type": "chunk",
+     "t_ms": 18798.2,
+     "content_chars": 1172
+    },
+    {
+     "type": "done",
+     "t_ms": 18798.2
+    }
+   ],
+   "repeat_index": 1
+  },
+  {
+   "prompt": "show me a chart of bitcoin price",
+   "kind": "chart",
+   "session_id": "bench-7229cadf",
+   "http_status": 200,
+   "error": null,
+   "quality": {
+    "kind": "chart",
+    "passed": false,
+    "checks": [
+     {
+      "name": "chart_widget",
+      "passed": true,
+      "detail": "widget types: ['crypto_card']"
+     },
+     {
+      "name": "chart_has_data",
+      "passed": false,
+      "detail": "chart data detected: no"
+     }
+    ],
+    "metrics": {
+     "widgets": [
+      {
+       "id": "crypto-card-e4f0f3e4",
+       "type": "crypto_card",
+       "title": ""
+      }
+     ],
+     "link_count": 0,
+     "links": [],
+     "answer_prose_chars": 0,
+     "summary_chars": 0,
+     "recipe": {
+      "ingredients": 0,
+      "steps": 0
+     },
+     "chart_configs": 0,
+     "chart_data": false
+    }
+   },
+   "tool_calls": [
+    {
+     "tool": "web_search",
+     "args": {
+      "query": "Bitcoin price today December 2026"
+     }
+    },
+    {
+     "tool": "web_search",
+     "args": {
+      "query": "Bitcoin BTC price history 2026 chart"
+     }
+    },
+    {
+     "tool": "canvas_upsert_widget",
+     "args": {
+      "widget_type": "crypto_card",
+      "config": {
+       "symbol": "BTC",
+       "name": "Bitcoin",
+       "price": 49343.45,
+       "currency": "USD",
+       "change_24h": 1.99,
+       "change_7d": 9.3,
+       "change_30d": -17.51,
+       "market_cap": 992420000000,
+       "volume_24h": 27050000000,
+       "circulating_supply": 20120000,
+       "max_supply": 21000000,
+       "ath": 126198.07,
+       "ath_date": "2025-10-06",
+       "low_24h": 48393.24,
+       "high_24h": 50651.16,
+       "chart": {
+        "type": "line",
+        "range": "30d",
+        "points": [
+         {
+          "t": "2026-12-01",
+          "v": 59625.05
+         },
+         {
+          "t": "2026-12-05",
+          "v": 40782.16
+         },
+         {
+          "t": "2026-12-10",
+          "v": 50000
+         },
+         {
+          "t": "2026-12-24",
+          "v": 49186.63
+         },
+         {
+          "t": "2026-12-25",
+          "v": 49343.45
+         }
+        ]
+       },
+       "note": "Christmas-day rally: BTC up ~2-4% in 24h, briefly topping $50,000 for the first time since Dec 10. Still ~61% below its Oct 2025 all-time high of $126,198 and down ~17.5% over the past 30 days.",
+       "sources": [
+        {
+         "title": "CoinDesk \u2014 Bitcoin jumps above $50,000 in Christmas trading",
+         "url": "https://www.coindesk.com/markets/2026/12/25/bitcoin-climbs-toward-usd50-000-as-oil-slides-and-tech-stocks-bounce"
+        },
+        {
+         "title": "CoinMarketCap \u2014 Bitcoin (BTC)",
+         "url": "https://coinmarketcap.com/currencies/bitcoin/"
+        }
+       ]
+      }
+     }
+    }
+   ],
+   "tool_names": [
+    "web_search",
+    "web_search",
+    "canvas_upsert_widget"
+   ],
+   "widgets": [
+    {
+     "id": "crypto-card-e4f0f3e4",
+     "type": "crypto_card",
+     "title": ""
+    }
+   ],
+   "widget_types": [
+    "crypto_card"
+   ],
+   "final_chat_text": "-e4f0f3e4]: {\"type\": \"crypto_card\", \"symbol\": \"BTC\", \"name\": \"Bitcoin\", \"price\": 50000, \"change_24h\": 5, \"currency\": \"USD\", \"note\": \"Price above $50,000 per CoinDesk report dated Dec 25, 2026; 24h change ~+5%.\"}\n\nBitcoin is trading above $50,000, up almost 5% over the past 24 hours after a Christmas rally to a two-week high. The chart card on your canvas shows the current BTC price and daily move.",
+   "component_text": "autorefresh\nclose\nloading\u2026\nContracts \u2014 tap to copy",
+   "component_text_chars": 50,
+   "component_html_chars": 3901,
+   "timings": {
+    "first_event_ms": 66.3,
+    "first_tool_call_ms": 3715.7,
+    "first_component_ms": 36852.1,
+    "first_chunk_ms": 45669.5,
+    "done_ms": 45669.5,
+    "total_ms": 45669.5,
+    "planning_ms": 3715.7,
+    "tool_exec_ms": 3492.7,
+    "hydration_render_ms": null,
+    "compose_ms": 38461.1,
+    "stream_ms": 0.0
+   },
+   "event_count": 12,
+   "event_timeline": [
+    {
+     "type": "debug",
+     "t_ms": 66.3
+    },
+    {
+     "type": "status",
+     "t_ms": 66.3,
+     "phase": "routing"
+    },
+    {
+     "type": "tool_call",
+     "t_ms": 3715.7,
+     "phase": "tool",
+     "tool": "web_search"
+    },
+    {
+     "type": "tool_call",
+     "t_ms": 3715.7,
+     "phase": "tool",
+     "tool": "web_search"
+    },
+    {
+     "type": "status",
+     "t_ms": 3715.8,
+     "phase": "tool"
+    },
+    {
+     "type": "status",
+     "t_ms": 7203.7,
+     "phase": "composing"
+    },
+    {
+     "type": "tool_call",
+     "t_ms": 36847.4,
+     "phase": "tool",
+     "tool": "canvas_upsert_widget"
+    },
+    {
+     "type": "status",
+     "t_ms": 36847.4,
+     "phase": "tool"
+    },
+    {
+     "type": "component",
+     "t_ms": 36852.1,
+     "content_chars": 3901
+    },
+    {
+     "type": "status",
+     "t_ms": 36852.1,
+     "phase": "composing"
+    },
+    {
+     "type": "chunk",
+     "t_ms": 45669.5,
+     "content_chars": 400
+    },
+    {
+     "type": "done",
+     "t_ms": 45669.5
+    }
+   ],
+   "repeat_index": 1
+  },
+  {
+   "prompt": "play some jazz",
+   "kind": "music",
+   "session_id": "bench-db2d3545",
+   "http_status": 200,
+   "error": null,
+   "quality": {
+    "kind": "music",
+    "passed": true,
+    "checks": [
+     {
+      "name": "mini_music_player_widget",
+      "passed": true,
+      "detail": "widget types: ['mini_music_player']"
+     }
+    ],
+    "metrics": {
+     "widgets": [
+      {
+       "id": "music-player",
+       "type": "mini_music_player",
+       "title": "jazz"
+      }
+     ],
+     "link_count": 0,
+     "links": [],
+     "answer_prose_chars": 0,
+     "summary_chars": 0,
+     "recipe": {
+      "ingredients": 0,
+      "steps": 0
+     },
+     "chart_configs": 0,
+     "chart_data": false
+    }
+   },
+   "tool_calls": [
+    {
+     "tool": "music_browse",
+     "args": {
+      "section": "genres",
+      "limit": 25
+     }
+    },
+    {
+     "tool": "music_search",
+     "args": {
+      "query": "jazz",
+      "limit": 20
+     }
+    },
+    {
+     "tool": "music_play",
+     "args": {
+      "query": "jazz",
+      "mode": "radio",
+      "kind": "genre"
+     }
+    }
+   ],
+   "tool_names": [
+    "music_browse",
+    "music_search",
+    "music_play"
+   ],
+   "widgets": [
+    {
+     "id": "music-player",
+     "type": "mini_music_player",
+     "title": "jazz"
+    }
+   ],
+   "widget_types": [
+    "mini_music_player"
+   ],
+   "final_chat_text": " \"Jazz radio is rolling from your NAS \u2014 Hank Mobley, Sun Ra, Bob James and more.\"",
+   "component_text": "MUSIC\ndrag_indicator",
+   "component_text_chars": 20,
+   "component_html_chars": 1630,
+   "timings": {
+    "first_event_ms": 57.3,
+    "first_tool_call_ms": 3996.5,
+    "first_component_ms": 8058.9,
+    "first_chunk_ms": 10388.2,
+    "done_ms": 10437.0,
+    "total_ms": 10437.0,
+    "planning_ms": 3996.5,
+    "tool_exec_ms": 1597.0,
+    "hydration_render_ms": null,
+    "compose_ms": 4794.7,
+    "stream_ms": 48.8
+   },
+   "event_count": 12,
+   "event_timeline": [
+    {
+     "type": "debug",
+     "t_ms": 57.3
+    },
+    {
+     "type": "status",
+     "t_ms": 57.3,
+     "phase": "routing"
+    },
+    {
+     "type": "tool_call",
+     "t_ms": 3996.5,
+     "phase": "tool",
+     "tool": "music_browse"
+    },
+    {
+     "type": "tool_call",
+     "t_ms": 3996.5,
+     "phase": "tool",
+     "tool": "music_search"
+    },
+    {
+     "type": "status",
+     "t_ms": 3996.5,
+     "phase": "tool"
+    },
+    {
+     "type": "status",
+     "t_ms": 5593.4,
+     "phase": "composing"
+    },
+    {
+     "type": "tool_call",
+     "t_ms": 8058.8,
+     "phase": "tool",
+     "tool": "music_play"
+    },
+    {
+     "type": "status",
+     "t_ms": 8058.8,
+     "phase": "tool"
+    },
+    {
+     "type": "component",
+     "t_ms": 8058.9,
+     "content_chars": 1630
+    },
+    {
+     "type": "status",
+     "t_ms": 8058.9,
+     "phase": "composing"
+    },
+    {
+     "type": "chunk",
+     "t_ms": 10388.2,
+     "content_chars": 81
+    },
+    {
+     "type": "done",
+     "t_ms": 10437.0
+    }
+   ],
+   "repeat_index": 1
+  }
+ ],
+ "summary": [
+  {
+   "prompt": "give me a pizza recipe",
+   "kind": "recipe",
+   "runs": 1,
+   "quality_passed": 1,
+   "errors": 0,
+   "medians": {
+    "total_ms": 61022.6,
+    "first_chunk_ms": 60946.4,
+    "planning_ms": 6277.0,
+    "tool_exec_ms": 3207.5,
+    "hydration_render_ms": null,
+    "compose_ms": 51461.9
+   }
+  },
+  {
+   "prompt": "give me a chicken pot pie recipe",
+   "kind": "recipe",
+   "runs": 1,
+   "quality_passed": 0,
+   "errors": 0,
+   "medians": {
+    "total_ms": 18793.4,
+    "first_chunk_ms": 5379.9,
+    "planning_ms": 5379.9,
+    "tool_exec_ms": null,
+    "hydration_render_ms": null,
+    "compose_ms": null
+   }
+  },
+  {
+   "prompt": "news for the day please",
+   "kind": "news",
+   "runs": 1,
+   "quality_passed": 0,
+   "errors": 0,
+   "medians": {
+    "total_ms": 18798.2,
+    "first_chunk_ms": 18798.2,
+    "planning_ms": 4799.1,
+    "tool_exec_ms": 369.5,
+    "hydration_render_ms": null,
+    "compose_ms": 13629.6
+   }
+  },
+  {
+   "prompt": "show me a chart of bitcoin price",
+   "kind": "chart",
+   "runs": 1,
+   "quality_passed": 0,
+   "errors": 0,
+   "medians": {
+    "total_ms": 45669.5,
+    "first_chunk_ms": 45669.5,
+    "planning_ms": 3715.7,
+    "tool_exec_ms": 3492.7,
+    "hydration_render_ms": null,
+    "compose_ms": 38461.1
+   }
+  },
+  {
+   "prompt": "play some jazz",
+   "kind": "music",
+   "runs": 1,
+   "quality_passed": 1,
+   "errors": 0,
+   "medians": {
+    "total_ms": 10437.0,
+    "first_chunk_ms": 10388.2,
+    "planning_ms": 3996.5,
+    "tool_exec_ms": 1597.0,
+    "hydration_render_ms": null,
+    "compose_ms": 4794.7
+   }
+  }
+ ]
+}

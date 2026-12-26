@@ -234,28 +234,13 @@ async def _run_turn(session_id: str, current_canvas: str, generator_factory,
 
 
 def _classify_canvas_widget(card) -> str:
-    """The widget_type of a canvas node, from its stamped type, then its container
-    class, then its x-data. Returns 'custom' only for genuinely hand-built widgets.
-
-    `data-widget-type` is checked FIRST and is authoritative: it is stamped by
-    generate_widget_html for every widget, whereas the class/x-data maps below only
-    cover the types that happen to carry a distinctive marker. `iframe_app` carries
-    NEITHER — no type class, no x-data — so a directions map ("San Jose → SF",
-    which renders as iframe_app, not map) was classified 'custom'. It then showed
-    up in the agent's canvas inventory as `custom`, so when the user said "close
-    the map" the one widget that WAS a map by every human measure was the one line
-    that didn't say map."""
-    stamped = (card.get("data-widget-type") or "").strip()
-    if stamped:
-        return stamped
-    for cls in card.get("class", []):
-        if cls in _CANVAS_CLASS_TYPE:
-            return _CANVAS_CLASS_TYPE[cls]
-    xdata = card.get("x-data", "") or ""
-    for marker, wtype in _CANVAS_XDATA_TYPE.items():
-        if marker in xdata:
-            return wtype
-    return "custom"
+    """Classify a canvas node by stamped type, container class, then x-data."""
+    from app.canvas_classify import classify_canvas_widget
+    return classify_canvas_widget(
+        card.get("data-widget-type") or "",
+        card.get("class", []),
+        card.get("x-data", "") or "",
+    )
 
 
 def _iter_canvas_widgets(html: str):
@@ -707,26 +692,8 @@ def _spoken_summary(widget_type: str, config: dict, question: str = "") -> str:
 
     def _clip(text: str, limit: int = 220) -> str:
         """First sentence, or a clean truncation — TTS reads this out."""
-        text = str(text or "")
-        # Spell out symbols that carry meaning aloud. The TTS endpoint strips
-        # anything outside [\w\s.,!?\-'":;À-ÿ], so an arrow in a directions title
-        # ("San Ramon → San Jose") would otherwise vanish and be read as
-        # "San Ramon  San Jose" — two places and no relationship between them.
-        text = text.replace("→", " to ").replace("->", " to ").replace("&", " and ")
-        # Markdown links: keep the LABEL, drop the URL. Stripping only the
-        # brackets left "label(http://x.com)", and a URL read aloud is noise —
-        # the listener can't act on it and it buries the actual sentence.
-        text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)
-        text = re.sub(r"https?://\S+", "", text)
-        text = re.sub(r"[*_`#>\[\]()]", "", text)
-        text = re.sub(r"\s+([.,!?;:])", r"\1", text)
-        text = re.sub(r"\s+", " ", text).strip()
-        if not text:
-            return ""
-        # Protect abbreviations like U.S., e.g., i.e. from being split as sentence ends
-        clean_split = re.sub(r'\b([A-Z]\.)\s+', r'\1__SP__', text)
-        clean_split = re.sub(r'\b(U\.S\.|e\.g\.|i\.e\.|vs\.|Inc\.|Corp\.|Ltd\.|Jan\.|Feb\.|Mar\.|Apr\.|Aug\.|Sept?\.|Oct\.|Nov\.|Dec\.)\s+', r'\1__SP__', clean_split, flags=re.I)
-        first = re.split(r"(?<=[.!?])\s+", clean_split)[0].replace('__SP__', ' ')
+        from app.presentation.speech import split_sentences
+        first = (split_sentences(text) or [""])[0]
         if len(first) > limit:
             first = first[:limit].rsplit(" ", 1)[0] + "…"
         return first

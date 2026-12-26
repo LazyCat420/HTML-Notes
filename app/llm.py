@@ -1,4 +1,5 @@
 import sys
+from typing import Callable, Optional
 import app.main as main
 sys.modules[__name__].__dict__.update(main.__dict__)
 
@@ -33,6 +34,14 @@ import time as _time
 _ENDPOINT_LAST_FAILURE: dict = {}
 
 
+def _failure_cache() -> dict:
+    """Return the live failure cache, honouring app.main rebinding for tests."""
+    cache = getattr(main, "_ENDPOINT_LAST_FAILURE", None)
+    if isinstance(cache, dict):
+        return cache
+    return _ENDPOINT_LAST_FAILURE
+
+
 def _las_shim_url() -> str:
     from app import config as _cfg
 
@@ -64,6 +73,83 @@ def _configured_vllm_urls() -> list[str]:
         _append_unique(urls, u)
     _append_unique(urls, vllm_primary)
     return urls
+
+
+def _ordered_fast_llm_urls(prefer: Optional[str] = None) -> list[str]:
+    """Candidates for fast_llm_json: Qwen4 first when configured, custom override leads.
+
+    Reorders only hosts that are actually configured: Qwen4 is promoted to the
+    front only when it appears in `_configured_vllm_urls()`, and every
+    configured fallback (shim, default primary, direct endpoints) stays in the
+    rotation.
+    """
+    from app import config as _cfg
+
+    urls = _configured_vllm_urls()
+    primary = str(getattr(main, "VLLM_URL", "") or "").strip()
+    default_url = getattr(main, "_DEFAULT_VLLM_URL", getattr(_cfg, "_DEFAULT_VLLM_URL", ""))
+    env_url = str(os.getenv("VLLM_URL") or "").strip()
+    custom = _has_explicit_primary_url()
+    shim = _las_shim_url()
+    qwen = _QWEN_DIRECT_URL
+    ordered: list[str] = []
+    if not custom:
+        qwen_configured = qwen in urls
+        shim_configured = shim in urls
+        rest = [u for u in urls if u not in (shim, qwen)]
+        prefer = str(prefer or os.getenv("FAST_LLM_PREFER") or "").strip().lower()
+        if prefer == "deepseek":
+            base = [u for u in rest if u != default_url]
+            rest = [u for u in rest if u == default_url]
+            if shim_configured:
+                base.append(shim)
+            if qwen_configured:
+                base.append(qwen)
+        elif prefer == "shim":
+            base = ([shim] if shim_configured else []) + ([qwen] if qwen_configured else [])
+        else:
+            base = ([qwen] if qwen_configured else []) + ([shim] if shim_configured else [])
+        for u in [*base, *rest]:
+            _append_unique(ordered, u)
+    else:
+        rest = list(urls)
+        if env_url and env_url != default_url and env_url != primary:
+            rest = [env_url] + [u for u in rest if u != env_url]
+        for u in rest:
+            _append_unique(ordered, u)
+    now = time.time()
+    failures = _failure_cache()
+    ordered.sort(key=lambda u: failures.get(u, 0.0) > now - 60)
+    return ordered
+
+
+_QWEN_DIRECT_URL = "http://10.0.0.30:8000"
+
+
+def _has_explicit_primary_url() -> bool:
+    """True when the operator set VLLM_URL (env or configured) off the default."""
+    from app import config as _cfg
+
+    primary = str(getattr(main, "VLLM_URL", "") or "").strip()
+    default_url = getattr(main, "_DEFAULT_VLLM_URL", getattr(_cfg, "_DEFAULT_VLLM_URL", ""))
+    env_url = str(os.getenv("VLLM_URL") or "").strip()
+    return ((bool(primary) and primary != default_url)
+            or (bool(env_url) and env_url != default_url))
+
+
+def _select_race_candidates(healthy: list[str]) -> list[str]:
+    """Pick up to two healthy endpoints, skipping the shim/direct Qwen duplicate."""
+    shim = _las_shim_url()
+    qwen = _QWEN_DIRECT_URL
+    selected: list[str] = []
+    for url in healthy:
+        if len(selected) >= 2:
+            break
+        if ((url == shim and qwen in selected)
+                or (url == qwen and shim and shim in selected)):
+            continue
+        selected.append(url)
+    return selected
 
 
 def _provider_for_vllm_endpoint(endpoint: str) -> Optional[str]:
@@ -138,97 +224,120 @@ def _extract_json_from_llm_text(src: str) -> Optional[dict]:
     return None
 
 
-async def fast_llm_json(instruction: str, max_tokens: int = 1024,
-                        endpoint_timeout: Optional[float] = None) -> Optional[dict]:
-    """One tool-free completion against the local vLLM, parsed as JSON.
-    Rotates through available local vLLM endpoints before failing open.
-    Reasoning is disabled (see NO_THINKING) — measured 15x faster on the real
-    router prompt for identical decisions.
+async def _fast_llm_json_one(instruction: str, target_url: str,
+                             token_budget: int,
+                             endpoint_timeout: float) -> Optional[dict]:
+    """Try one endpoint; return parsed JSON or None. Updates failure cache."""
+    failures = _failure_cache()
+    try:
+        async with httpx.AsyncClient(
+                timeout=httpx.Timeout(endpoint_timeout,
+                                      connect=min(2.0, endpoint_timeout))) as client:
+            model = _fast_model.get(target_url)
+            if not model:
+                resp = await client.get(f"{target_url}/v1/models")
+                if resp.status_code != 200:
+                    failures[target_url] = _time.time()
+                    return None
+                data = (resp.json() or {}).get("data", [])
+                model = next((e.get("id") for e in data
+                              if _is_chat_capable_model(e.get("id"))), None)
+                if not model:
+                    failures[target_url] = _time.time()
+                    logger.warning(f"fast_llm_json {target_url} advertises no chat model")
+                    return None
+                _fast_model[target_url] = model
+            payload = {
+                "model": model,
+                "temperature": 0.2,
+                "max_tokens": token_budget,
+                "messages": [{"role": "user", "content": instruction}],
+                "chat_template_kwargs": dict(NO_THINKING),
+            }
+            resp = await client.post(f"{target_url}/v1/chat/completions", json=payload)
+            if resp.status_code != 200:
+                failures[target_url] = _time.time()
+                logger.warning(f"fast_llm_json {target_url} returned HTTP {resp.status_code}")
+                return None
+            res_json = resp.json()
+            msg = (res_json.get("choices") or [{}])[0].get("message") or {}
+            content = (msg.get("content") or "").strip()
+            reasoning = (msg.get("reasoning") or "").strip()
+            parsed = _extract_json_from_llm_text(content) if content else None
+            if parsed is None and reasoning:
+                parsed = _extract_json_from_llm_text(reasoning)
+            if parsed is None:
+                logger.warning(f"fast_llm_json {target_url} returned unparseable content ({len(content)} chars)")
+            return parsed
+    except Exception as e:
+        if target_url in _fast_model:
+            _fast_model[target_url] = None
+        if isinstance(e, (httpx.ReadTimeout, httpx.ConnectTimeout,
+                          httpx.ConnectError, httpx.RemoteProtocolError)):
+            failures[target_url] = _time.time()
+        logger.warning(f"fast_llm_json failed on {target_url}: {type(e).__name__}: {e}")
+        return None
 
-    `endpoint_timeout` is the caller's per-endpoint budget (default: the generic
-    20s). Tier 2 passes ROUTER_ENDPOINT_TIMEOUT_S so a dead box costs seconds,
-    not a minute, before the agent fallback."""
-    urls = _configured_vllm_urls()
+
+
+async def fast_llm_json(instruction: str, max_tokens: int = 1024,
+                        endpoint_timeout: Optional[float] = None,
+                        prefer: Optional[str] = None,
+                        race: bool = False,
+                        validator: Optional[Callable[[dict], bool]] = None) -> Optional[dict]:
+    """One tool-free JSON completion, rotating across local vLLM endpoints.
+
+    Reasoning is disabled (see NO_THINKING). `endpoint_timeout` is the per-endpoint
+    budget. With `validator`, only dicts returning True are accepted. With race=True
+    and no explicit primary, two healthy non-cooling candidates race and slower
+    responses are cancelled; extra candidates run sequentially only on no winner.
+    An explicit VLLM_URL primary is tried first, then fallbacks in order.
+    """
+    urls = _ordered_fast_llm_urls(prefer)
     if endpoint_timeout is None:
         endpoint_timeout = 20.0
     endpoint_timeout = max(1.0, float(endpoint_timeout))
-
-    # Sticky failover: a box that just ReadTimeout'd (dev workstation under a
-    # build, Jetson mid-quantize) demotes itself for 60s so it stops costing
-    # every caller its 20s timeout first. Measured 2026-10-08: 10.0.0.141 went
-    # ReadTimeout mid-day while 10.0.0.30 served the same prompt in 0.4-0.9s.
-    now = time.time()
-    urls.sort(key=lambda u: _ENDPOINT_LAST_FAILURE.get(u, 0.0) > now - 60)
-
-    # The caller's budget is the budget. This used to be max(max_tokens, 4096)
-    # because a reasoning trace left no room for content; with the trace off, 550
-    # tokens returns valid JSON in ~1.2s, and the floor only bought a slower
-    # generation on every call on every path.
     token_budget = max_tokens
 
+    def acceptable(parsed) -> bool:
+        if parsed is None:
+            return False
+        if validator is None:
+            return True
+        return isinstance(parsed, dict) and bool(validator(parsed))
+
+    if race and len(urls) > 1 and not _has_explicit_primary_url():
+        failures = _failure_cache()
+        now = time.time()
+        healthy = [u for u in urls
+                   if not (failures.get(u, 0.0) > now - 60)]
+        if healthy:
+            initial = _select_race_candidates(healthy)
+            rest = [u for u in urls if u not in initial]
+            tasks = [asyncio.create_task(_fast_llm_json_one(
+                         instruction, url, token_budget, endpoint_timeout))
+                     for url in initial]
+            try:
+                for fut in asyncio.as_completed(tasks):
+                    try:
+                        parsed = await fut
+                    except Exception:
+                        parsed = None
+                    if acceptable(parsed):
+                        return parsed
+            finally:
+                for task in tasks:
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+            urls = rest
+
     for target_url in urls:
-        try:
-            # The caller's budget, not a blanket 20s: tier 2 passes ~5s so a
-            # dead box costs seconds before the agent fallback. Connect stays
-            # short — a dead host should fail fast, not hold the turn.
-            async with httpx.AsyncClient(
-                    timeout=httpx.Timeout(endpoint_timeout,
-                                          connect=min(2.0, endpoint_timeout))) as client:
-                model = _fast_model.get(target_url)
-                if not model:
-                    resp = await client.get(f"{target_url}/v1/models")
-                    if resp.status_code != 200:
-                        continue
-                    data = resp.json().get("data", [])
-                    if not data:
-                        continue
-                    # data[0] was whatever the server listed first, which on the
-                    # gateway catalog can be an embedding/rerank model that
-                    # 404s on /v1/chat/completions. Take the first CHAT model.
-                    model = next((e.get("id") for e in data
-                                  if _is_chat_capable_model(e.get("id"))), None)
-                    if not model:
-                        logger.warning(f"fast_llm_json {target_url} advertises no chat model")
-                        continue
-                    _fast_model[target_url] = model
-
-                payload = {
-                    "model": model,
-                    "temperature": 0.2,
-                    "max_tokens": token_budget,
-                    "messages": [{"role": "user", "content": instruction}],
-                    "chat_template_kwargs": dict(NO_THINKING),
-                }
-                resp = await client.post(f"{target_url}/v1/chat/completions", json=payload)
-                if resp.status_code != 200:
-                    logger.warning(f"fast_llm_json {target_url} returned HTTP {resp.status_code}")
-                    continue
-
-                res_json = resp.json()
-                msg = (res_json.get("choices") or [{}])[0].get("message") or {}
-                content = (msg.get("content") or "").strip()
-                reasoning = (msg.get("reasoning") or "").strip()
-
-                # Prioritize content, fall back to reasoning if content is empty
-                parsed = _extract_json_from_llm_text(content) if content else None
-                if parsed is None and reasoning:
-                    parsed = _extract_json_from_llm_text(reasoning)
-
-                if parsed is not None:
-                    return parsed
-        except Exception as e:
-            if target_url in _fast_model:
-                _fast_model[target_url] = None
-            # Timeouts and dropped connections are load symptoms worth
-            # demoting for; an HTTP 200 with garbage is not (handled above).
-            if isinstance(e, (httpx.ReadTimeout, httpx.ConnectTimeout,
-                              httpx.ConnectError, httpx.RemoteProtocolError)):
-                _ENDPOINT_LAST_FAILURE[target_url] = _time.time()
-            logger.warning(f"fast_llm_json failed on {target_url}: {type(e).__name__}: {e}")
-            continue
-
+        parsed = await _fast_llm_json_one(
+            instruction, target_url, token_budget, endpoint_timeout)
+        if acceptable(parsed):
+            return parsed
     return None
-
 
 async def ground_query(message: str) -> dict:
     """Turn a raw utterance into a structured retrieval intent. ONE fast LLM pass,

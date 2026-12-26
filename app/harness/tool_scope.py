@@ -23,6 +23,12 @@ _ALWAYS_CORE: Tuple[str, ...] = (
     "get_images",
 )
 
+_FINANCE_TOOLS: Tuple[str, ...] = (
+    "market_briefing", "stock_analysis", "market_screener",
+    "trading_portfolio", "smart_money_and_macro", "crypto_quote",
+)
+_MUSIC_TOOLS: Tuple[str, ...] = ("music_play", "music_search", "music_browse")
+
 _DOMAIN_RULES: Tuple[Tuple[re.Pattern[str], Tuple[str, ...]], ...] = (
     (
         re.compile(
@@ -31,7 +37,7 @@ _DOMAIN_RULES: Tuple[Tuple[re.Pattern[str], Tuple[str, ...]], ...] = (
             r"nvda|aapl|msft|tsla|amzn|meta|goog|googl|amd|pltr|briefing|finance|trading)\b|\$[a-z]{1,5}\b",
             re.I,
         ),
-        ("market_briefing", "stock_analysis", "market_screener", "trading_portfolio", "smart_money_and_macro", "crypto_quote"),
+        _FINANCE_TOOLS,
     ),
     (
         CRYPTO_WORD_RE,
@@ -52,7 +58,7 @@ _DOMAIN_RULES: Tuple[Tuple[re.Pattern[str], Tuple[str, ...]], ...] = (
             r"discovery[- ]weekly|youtube[- ]likes|lo-?fi|jazz|hip[- ]?hop|rock|listen|audio|shuffle)\b",
             re.I,
         ),
-        ("music_play", "music_search", "music_browse"),
+        _MUSIC_TOOLS,
     ),
     (
         re.compile(r"\b(note|notes|journal|obsidian|save\s+this|remember|link\s+notes?|my\s+notes)\b", re.I),
@@ -88,6 +94,27 @@ _DOMAIN_RULES: Tuple[Tuple[re.Pattern[str], Tuple[str, ...]], ...] = (
 )
 
 
+def _intent_domain_tools(text: str) -> Set[str]:
+    """Tools for asks recognized by the shared JARVIS intent predicates.
+
+    The regex table above predates the deterministic skill vocabulary, so
+    broader music verbs ("put on Beethoven") and equity tickers ("chart NFLX")
+    would otherwise drop their fallback tools. The predicates are stdlib-only.
+    """
+    names: Set[str] = set()
+    if not (text or "").strip():
+        return names
+    try:
+        from app.jarvis_intent import has_ticker_token, is_finance_chart_prompt, is_music_prompt
+    except Exception:
+        return names
+    if is_music_prompt(text):
+        names.update(_MUSIC_TOOLS)
+    if is_finance_chart_prompt(text) or has_ticker_token(text):
+        names.update(_FINANCE_TOOLS)
+    return names
+
+
 def select_tool_names_for_turn(ctx: HarnessTurnContext, *, history_summary: str = "") -> Set[str]:
     """Return the relevant subset of registered tool names for this turn (including recent context)."""
     selected: Set[str] = set(_ALWAYS_CORE)
@@ -96,6 +123,7 @@ def select_tool_names_for_turn(ctx: HarnessTurnContext, *, history_summary: str 
     for pattern, names in _DOMAIN_RULES:
         if pattern.search(text):
             selected.update(names)
+    selected.update(_intent_domain_tools(ctx.user_message or ""))
     if ctx.focus_widget_id:
         selected.add("canvas_modify_dom")
     return selected

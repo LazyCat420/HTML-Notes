@@ -295,9 +295,9 @@ def test_build_news_card_forwards_the_section_and_keeps_more_stories(monkeypatch
     assert seen["topic"] == "", "a general ask must not send a query string"
     assert seen["category"] == "world"
     assert seen["country"] == "us"
-    # The cap was 6 for every ask. A front page that shows six stories cannot
-    # span the day, and the owner's complaint was a card of FOUR.
-    assert len(cfg["items"]) == 10
+    # A front page keeps 8 stories (was 10) so the compact summariser prompt
+    # stays within a local model's latency budget while still spanning the day.
+    assert len(cfg["items"]) == 8
     assert "World" in cfg["title"]
 
 
@@ -330,7 +330,7 @@ def test_the_empty_card_does_not_say_specifically_about_top_stories(monkeypatch)
 
 
 def test_the_editor_writes_but_does_not_select_on_a_general_ask(monkeypatch):
-    """Ten sources in, ten stories out — whatever the model chose to write up.
+    """Eight sources in, eight stories out — whatever the model chose to write up.
 
     Measured live: the same request produced 10 items, then 6, then 4, because
     the editor silently omitted sources. A card of four standing for a whole
@@ -352,10 +352,10 @@ def test_the_editor_writes_but_does_not_select_on_a_general_ask(monkeypatch):
     monkeypatch.setattr(m, "fast_llm_json", lazy_editor, raising=False)
 
     cfg = run(cb.build_news_card("top stories", finance=False, general=True))
-    assert len(cfg["items"]) == 10, "the editor's omissions silently shrank the card"
+    assert len(cfg["items"]) == 8, "the editor's omissions silently shrank the card"
     # The three it wrote keep their prose; the rest fall back to the provider's.
     assert cfg["items"][0]["description"] == "written"
-    assert cfg["items"][9]["description"] == "Provider snippet 9"
+    assert cfg["items"][7]["description"] == "Provider snippet 7"
 
 
 # test_a_subject_ask_still_lets_the_editor_drop_off_topic_sources was retired
@@ -412,3 +412,106 @@ def test_a_subject_card_still_badges_plainly(monkeypatch):
     cfg = run(cb.build_news_card("news about the apple vision pro",
                                  finance=False, general=False))
     assert cfg["items"][0]["badge"] == "News"
+
+
+def test_general_finance_prompt_keeps_genuine_stories_and_omits_ads():
+    from app.fast_prompts import news_instruction
+
+    instruction, _ = news_instruction(
+        "financial news editor", "the market", general=True, finance=True,
+        source_lines=["[0] A real market story"])
+    assert "Include every genuine news story" in instruction
+    assert "press releases" in instruction
+    assert "advertisements" in instruction
+    assert "shopping/deals posts or listings" in instruction
+
+
+def test_general_card_resolves_stub_and_fills_partial_editor_summaries(monkeypatch):
+    async def resolver(items):
+        for it in items:
+            if "news.google.com/" in (it.get("url") or ""):
+                it["url"] = "https://www.reuters.com/story-0"
+                it["stub"] = False
+                it["meta"] = "reuters.com"
+
+    async def fake_news(topic, limit=6, category="", country=""):
+        rows = []
+        for i in range(10):
+            snippet = (f"Provider snippet {i}" if i != 1 else
+                       "A detailed provider snippet with enough words to summarize "
+                       "from the article page properly.")
+            rows.append({
+                "title": f"Story {i}",
+                "url": ("https://news.google.com/rss/articles/CBMi0" if i == 0
+                        else f"https://ex.com/{i}"),
+                "image": "", "meta": ("news.google.com" if i == 0 else "Example"),
+                "snippet": snippet, "date": "", "category": "us", "consensus": 3,
+            })
+        return rows
+
+    async def fake_llm(prompt, **kw):
+        if "HEADLINE:" in prompt:
+            return {"summary": "Filled summary from the article text."}
+        return {"overview": "Story 0 happened today.",
+                "items": [{"index": 0, "title": "Story 0", "summary": "written"}]}
+
+    monkeypatch.setattr(cb, "resolve_google_news_links", resolver, raising=False)
+    monkeypatch.setattr(m, "resolve_google_news_links", resolver, raising=False)
+    monkeypatch.setattr(m, "news_search", fake_news, raising=False)
+    monkeypatch.setattr(m, "fast_llm_json", fake_llm, raising=False)
+
+    cfg = run(cb.build_news_card("top stories", finance=False, general=True))
+    assert len(cfg["items"]) == 8, "the general card must keep its eight-item cap"
+    assert cfg["items"][0]["url"] == "https://www.reuters.com/story-0"
+    assert "google" not in cfg["items"][0]["meta"].lower()
+    assert cfg["items"][0]["description"] == "written"
+    assert cfg["items"][1]["description"] == "Filled summary from the article text."
+    assert cfg["items"][7]["description"] == "Provider snippet 7"
+
+
+def test_relevance_fallback_resolves_google_link_before_gate_and_body_fetch(monkeypatch):
+    google = "https://news.google.com/rss/articles/CBMiFallback"
+    real = "https://www.reuters.com/fallback-story"
+    gate_calls = []
+    body_calls = []
+
+    async def fake_news(topic, limit=6, category="", country=""):
+        return [{"title": "Off topic story", "url": "https://ex.com/off",
+                 "image": "", "meta": "Example", "snippet": "off", "date": ""}]
+
+    async def fake_ground(message):
+        return {"subject": "topic", "negatives": [], "hyde": ""}
+
+    async def fake_gate(subject, negatives, items, **kw):
+        gate_calls.append([it["url"] for it in items])
+        return [] if len(gate_calls) == 1 else items
+
+    async def fake_web(query, limit=6):
+        return [{"title": "Fallback topic story", "url": google,
+                 "snippet": "body"}]
+
+    async def fake_decode(client, url):
+        return real
+
+    async def fake_body(items, max_items=6, **kw):
+        body_calls.append([it["url"] for it in items])
+        return items
+
+    async def fake_llm(prompt, **kw):
+        return {"overview": "Fallback topic story happened.",
+                "items": [{"index": 0, "title": "Fallback topic story",
+                           "summary": "s"}]}
+
+    monkeypatch.setattr(m, "news_search", fake_news, raising=False)
+    monkeypatch.setattr(m, "ground_query", fake_ground, raising=False)
+    monkeypatch.setattr(m, "filter_items_by_relevance", fake_gate, raising=False)
+    monkeypatch.setattr(m, "web_search", fake_web, raising=False)
+    monkeypatch.setattr(m, "fast_llm_json", fake_llm, raising=False)
+    monkeypatch.setattr(S, "_decode_google_news_link", fake_decode)
+    monkeypatch.setattr(cb, "_attach_article_bodies", fake_body, raising=False)
+
+    cfg = run(cb.build_news_card("news about fallback topic",
+                                 finance=False, general=False))
+    assert gate_calls[1] == [real]
+    assert body_calls and body_calls[0][0] == real
+    assert cfg["items"][0]["url"] == real

@@ -29,6 +29,7 @@ from app.harness.json_repair import (
     offered_tool_names,
     strip_dangling_tool_markup,
 )
+from app.presentation.sse.parse import parse_sse_data_line
 
 logger = logging.getLogger("html_notes.harness.llm_gateway")
 
@@ -156,16 +157,7 @@ def _finalize_tool_calls(tool_builders: Dict[int, Dict[str, Any]]) -> List[Dict[
 
 
 def _parse_sse_chunk(raw_line: str) -> Optional[Dict[str, Any]]:
-    line = raw_line.strip()
-    if not line or not line.startswith("data:"):
-        return None
-    data_str = line[5:].strip()
-    if not data_str or data_str == "[DONE]":
-        return None
-    try:
-        return json.loads(data_str)
-    except json.JSONDecodeError:
-        return None
+    return parse_sse_data_line(raw_line)
 
 
 def _split_safe_streaming_prefix(pending: str) -> Tuple[str, str]:

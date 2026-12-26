@@ -59,6 +59,18 @@ async def test_results_with_snippets_still_get_images(patch_server):
 
 
 @pytest.mark.asyncio
+async def test_non_recipe_answer_omits_recipe_only_llm_kwargs(patch_server):
+    """Ordinary research cards keep the plain prompt/max_tokens LLM contract."""
+    patch_server("_enrich_news", _noop_enrich)
+    patch_server("read_web_page", _unreachable_page)
+    patch_server("fast_llm_json", _fake_llm)
+
+    cfg = await m.build_answer_config("best espresso machines", results=_results())
+
+    assert "Some real prose" in cfg["answer"]
+
+
+@pytest.mark.asyncio
 async def test_items_pair_each_image_with_its_source_link(patch_server):
     """An image is only useful if it's attributed — image and url travel together."""
     async def fake_enrich(items, timeout=5.0):

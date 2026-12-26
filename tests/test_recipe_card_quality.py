@@ -45,6 +45,49 @@ _RECIPE_ANSWER = (
 
 
 @pytest.mark.asyncio
+async def test_recipe_answer_uses_3000_char_bodies_and_falls_back_to_page_fetch(monkeypatch):
+    from app import fast_prompts
+    from app.fast_prompts import answer_request
+
+    monkeypatch.setattr(fast_prompts, "is_recipe_query", lambda q: True)
+    calls = {}
+
+    async def attach_bodies(items, max_items=8, max_chars=2500):
+        calls["attach"] = (max_items, max_chars)
+        for it in items:
+            it["body"] = ""
+        return items
+
+    async def fetch_pages(results, limit=2, max_chars=2500, timeout_s=14.0,
+                          context_label=""):
+        calls["fetch"] = (limit, max_chars)
+        return ["x" * 4000, "y" * 4000]
+
+    async def enrich(items, timeout=5.0):
+        return None
+
+    results = [
+        {"title": "Chicken soup", "url": "https://recipes.example/soup",
+         "snippet": "Short snippet.", "image": "https://img.example/soup.jpg",
+         "body": ""},
+        {"title": "Chicken stew", "url": "https://recipes.example/stew",
+         "snippet": "Short snippet.", "image": "https://img.example/stew.jpg",
+         "body": ""},
+    ]
+    hooks = {"attach_bodies": attach_bodies, "fetch_pages": fetch_pages,
+             "enrich_news": enrich, "host_of": lambda u: "recipes.example"}
+    instruction, tokens = await answer_request("chicken soup recipe", results, 2, hooks)
+
+    assert calls["attach"] == (2, 3000)
+    assert calls["fetch"] == (2, 3000)
+    assert "x" * 3000 in instruction
+    assert "x" * 3001 not in instruction
+    assert "y" * 3000 in instruction
+    assert "y" * 3001 not in instruction
+    assert tokens == 1800
+
+
+@pytest.mark.asyncio
 async def test_snippet_only_recipe_card_gets_substantive_answer_before_commit(patch_server):
     calls = {}
 
@@ -150,6 +193,31 @@ def test_recipe_answer_substantive_accepts_entries_and_actionable_steps():
         "## Method\n1. Brown the chicken in a large pot.\n"
         "2. Add the beans and broth, then simmer 25 minutes."
     ) is True
+
+
+def test_recipe_answer_accepts_qualified_ingredient_heading_with_serving_info():
+    assert _recipe_answer_is_substantive(
+        'DOUGH INGREDIENTS (3 pizzas, 30cm/12")\n'
+        "• 500 g bread flour\n"
+        "• 2 tsp yeast\n\n"
+        "METHOD — DOUGH\n"
+        "1. Mix flour and yeast in a large bowl.\n"
+        "2. Knead five minutes until smooth."
+    ) is True
+    assert _recipe_answer_is_substantive(
+        "Ingredients: 1 lb chicken thighs, 2 cans white beans\n\n"
+        "Steps:\n1. Brown the chicken in a large pot.\n"
+        "2. Add the beans and broth, then simmer 25 minutes."
+    ) is True
+
+
+def test_recipe_answer_rejects_serving_info_as_ingredients():
+    assert _recipe_answer_is_substantive(
+        'DOUGH INGREDIENTS (3 pizzas, 30cm/12")\n\n'
+        "METHOD — DOUGH\n"
+        "1. Mix flour and yeast in a large bowl.\n"
+        "2. Knead five minutes until smooth."
+    ) is False
 
 
 @pytest.mark.parametrize("query,title,items,expected", [

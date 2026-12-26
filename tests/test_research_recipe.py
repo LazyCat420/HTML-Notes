@@ -252,3 +252,34 @@ def test_truncate_tool_payload_preserves_long_page_window():
     })
     assert out["content"].startswith("x" * 5000)
     assert out["content"].endswith("… [truncated]")
+
+
+@pytest.mark.asyncio
+async def test_recipe_prompt_requires_quantities_pan_size_and_bake_details(monkeypatch):
+    from app import fast_prompts
+
+    monkeypatch.setattr(fast_prompts, "is_recipe_query", lambda q: True)
+
+    async def attach(items, max_items=8, max_chars=2500):
+        for it in items:
+            it["body"] = "Ingredients: 2 cups flour, 1 cup water. Bake at 425°F."
+        return items
+
+    async def fetch(*args, **kwargs):
+        return []
+
+    async def enrich(items, timeout=5.0):
+        return None
+
+    results = [{"title": "Pizza", "url": "https://recipes.example/pizza",
+                "snippet": "Pizza recipe.", "image": "https://img.example/pizza.jpg"}]
+    hooks = {"attach_bodies": attach, "fetch_pages": fetch, "enrich_news": enrich,
+             "host_of": lambda u: "recipes.example"}
+    instruction, tokens = await fast_prompts.answer_request(
+        "pizza recipe", results, 1, hooks)
+
+    assert "exact numeric quantity and unit" in instruction
+    assert "pan/dish size" in instruction
+    assert "oven temperature" in instruction
+    assert "bake/roast time" in instruction
+    assert tokens == 1800

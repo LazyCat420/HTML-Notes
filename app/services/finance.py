@@ -2,6 +2,11 @@ import sys
 import app.main as main
 sys.modules[__name__].__dict__.update(main.__dict__)
 from app.config import scraper_headers, scraper_request_kwargs
+from app.intent_lexicon import COMPACT_WINDOW_RE, DAY_PHRASE_RE, QUANTIFIED_WINDOW_RE
+_RANGE_NUMBERS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12}
+_COMPACT_UNITS = {"h": "hour", "d": "day", "w": "week", "m": "month", "mo": "month", "y": "year"}
+_RANGE_DAYS = {"hour": {24: "1d"}, "day": {1: "1d", 7: "7d", 30: "30d", 90: "90d"}, "week": {1: "5d"}, "month": {1: "1mo", 3: "3mo", 6: "6mo", 12: "1y"}, "quarter": {1: "3mo"}, "year": {1: "1y"}}
+
 
 def _sma(values: list, window: int) -> Optional[float]:
     if len(values) < window:
@@ -236,11 +241,27 @@ def _trend_kind(text: str) -> str:
     return "trending"
 
 
-def _range_from_message(text: str, default: str = "1mo") -> str:
-    for rx, range_ in _RANGE_WORDS:
-        if rx.search(text or ""):
-            return range_
-    return default
+def _range_from_message(text: str, default: Optional[str] = "1mo") -> Optional[str]:
+    """Single chart-window parser; None = explicit unsupported window (YTD/hours/all-time)."""
+    low = (text or "").lower()
+    if re.search(r"\b(?:ytd|year[- ]to[- ]date|all[- ]time|max(?:imum)?|since\s+inception|decades?)\b", low): return None
+    if re.search(r"\bhalf\s+(?:a\s+)?year\b", low): return "6mo"
+    found = set()
+    for pattern in (QUANTIFIED_WINDOW_RE, COMPACT_WINDOW_RE):
+        for m in pattern.finditer(low):
+            amount, raw_unit = m.group(1), m.group(2).lower()
+            if pattern is COMPACT_WINDOW_RE and not amount.isdigit(): continue
+            qty = int(amount) if amount.isdigit() else _RANGE_NUMBERS.get(amount.lower())
+            unit = _COMPACT_UNITS.get(raw_unit, raw_unit.rstrip("s"))
+            value = _RANGE_DAYS.get(unit, {}).get(qty) if qty is not None else None
+            if value is None: return None
+            found.add(value)
+    if found: return found.pop() if len(found) == 1 else None
+    if DAY_PHRASE_RE.search(low) or re.search(r"\b(?:last|past|previous)\s+day\b", low): return "1d"
+    if re.search(r"\bhours?\b", low): return None
+    for rx, value in ((r"\bweek\b", "5d"), (r"\bquarter\b", "3mo"), (r"\byear\b", "1y"), (r"\bmonth\b", "1mo")):
+        if re.search(rx, low): return value
+    return None if re.search(r"\b(?:days|weeks|months|quarters|years)\b", low) else default
 
 
 async def _trending_symbols(kind: str = "trending", limit: int = 10) -> list:
@@ -712,6 +733,9 @@ async def _resolve_ticker(query: str) -> str:
         return ""
     if re.fullmatch(r"[A-Za-z.\-]{1,6}", q) and q.upper() == q:
         return q.upper()
+    explicit = _extract_compare_tickers(q)
+    if len(explicit) == 1:
+        return explicit[0]
     data = await stock_news(q, limit=1)
     for m in (data.get("matches") or []):
         if m.get("symbol"):

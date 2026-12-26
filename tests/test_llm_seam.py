@@ -127,10 +127,11 @@ def test_read_timeout_is_bounded():
     is exactly how one measured turn reached 201s. The timeout is now the
     caller's budget, defaulting to 20s — no literal 90 anywhere."""
     src = inspect.getsource(m.fast_llm_json)
+    attempt_src = inspect.getsource(m._fast_llm_json_one)
     import re
-    assert "httpx.Timeout(" in src, "no httpx.Timeout(...) found in fast_llm_json"
-    assert "endpoint_timeout" in src, "the caller budget must feed httpx.Timeout"
-    literals = [float(x) for x in re.findall(r"httpx\.Timeout\(\s*([0-9.]+)", src)]
+    assert "httpx.Timeout(" in attempt_src, "no httpx.Timeout(...) found in fast_llm_json helper"
+    assert "endpoint_timeout" in attempt_src, "the caller budget must feed httpx.Timeout"
+    literals = [float(x) for x in re.findall(r"httpx\.Timeout\(\s*([0-9.]+)", attempt_src)]
     assert all(v <= 30.0 for v in literals), f"hardcoded read timeout {literals}"
     # The default when no caller budget is given must also stay sane.
     assert re.search(r"endpoint_timeout = 20\.0", src), src
@@ -269,3 +270,413 @@ async def test_model_discovery_skips_non_chat_entries(patch_server):
     out = await m.fast_llm_json("x", max_tokens=64, endpoint_timeout=5.0)
     assert out == {"ok": 1}
     assert posted["model"] == "nemotron35", posted
+
+
+# ── fast_llm_json candidate ordering: Qwen4 default, A/B, override, 503 ──────
+
+def _recording_client(attempts, fail_tag=None):
+    class _Resp:
+        def __init__(self, code, body): self.status_code, self._b = code, body
+        def json(self): return self._b
+
+    class _Client:
+        def __init__(self, *a, **kw): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        async def get(self, url, **kw):
+            attempts.append(url)
+            if fail_tag and fail_tag in url:
+                return _Resp(503, {})
+            return _Resp(200, {"data": [{"id": "nemotron35"}]})
+        async def post(self, url, json=None, **kw):
+            attempts.append(url)
+            if fail_tag and fail_tag in url:
+                return _Resp(503, {})
+            return _Resp(200, {"choices": [{"message": {"content": '{"ok": 1}'}}]})
+
+    return _Client
+
+
+@pytest.mark.asyncio
+async def test_default_env_tries_qwen4_before_shim(patch_server, monkeypatch):
+    attempts = []
+    monkeypatch.delenv("VLLM_URL", raising=False)
+    monkeypatch.setattr(m, "VLLM_URL", m._DEFAULT_VLLM_URL)
+    monkeypatch.setattr(m, "LAZY_AGENT_URL", "http://10.0.0.16:5591")
+    monkeypatch.setattr(m, "VLLM_SHIM_PATH", "/vllm-shim/qwen")
+    monkeypatch.delenv("FAST_LLM_PREFER", raising=False)
+    patch_server("VLLM_ENDPOINTS", [m._DEFAULT_VLLM_URL, "http://10.0.0.37:8888",
+                                    "http://10.0.0.131:8888", "http://10.0.0.30:8000"])
+    patch_server("_ENDPOINT_LAST_FAILURE", {})
+    patch_server("_fast_model", {})
+    patch_server("httpx", _fake_httpx(_recording_client(attempts)))
+
+    ordered = m._ordered_fast_llm_urls()
+    assert ordered[0] == "http://10.0.0.30:8000", ordered
+    assert ordered[1].endswith("/vllm-shim/qwen"), ordered
+    assert m._DEFAULT_VLLM_URL in ordered, ordered
+    assert ordered.index(m._DEFAULT_VLLM_URL) < ordered.index("http://10.0.0.37:8888"), ordered
+    out = await m.fast_llm_json("x", max_tokens=64, endpoint_timeout=5.0)
+    assert out == {"ok": 1}
+    assert attempts[0].startswith("http://10.0.0.30:8000"), attempts
+
+
+@pytest.mark.asyncio
+async def test_qwen_absent_from_configured_pool_is_never_called(patch_server, monkeypatch):
+    attempts = []
+    qwen = "http://10.0.0.30:8000"
+    monkeypatch.setenv("VLLM_URL", m._DEFAULT_VLLM_URL)
+    monkeypatch.setattr(m, "VLLM_URL", m._DEFAULT_VLLM_URL)
+    monkeypatch.setattr(m, "LAZY_AGENT_URL", "http://10.0.0.16:5591")
+    monkeypatch.setattr(m, "VLLM_SHIM_PATH", "/vllm-shim/qwen")
+    monkeypatch.delenv("FAST_LLM_PREFER", raising=False)
+    patch_server("VLLM_ENDPOINTS", [m._DEFAULT_VLLM_URL, "http://10.0.0.37:8888",
+                                    "http://10.0.0.131:8888"])
+    patch_server("_ENDPOINT_LAST_FAILURE", {})
+    patch_server("_fast_model", {})
+    patch_server("httpx", _fake_httpx(_recording_client(attempts)))
+
+    ordered = m._ordered_fast_llm_urls()
+    assert qwen not in ordered, ordered
+    assert m._DEFAULT_VLLM_URL in ordered, ordered
+    assert "http://10.0.0.37:8888" in ordered, ordered
+    assert "http://10.0.0.131:8888" in ordered, ordered
+    out = await m.fast_llm_json("x", max_tokens=64, endpoint_timeout=5.0)
+    assert out == {"ok": 1}
+    assert all("10.0.0.30" not in a for a in attempts), attempts
+
+
+@pytest.mark.asyncio
+async def test_fast_llm_prefer_deepseek_keeps_configured_fallbacks(patch_server, monkeypatch):
+    attempts = []
+    monkeypatch.delenv("VLLM_URL", raising=False)
+    monkeypatch.setattr(m, "VLLM_URL", m._DEFAULT_VLLM_URL)
+    monkeypatch.setenv("FAST_LLM_PREFER", "deepseek")
+    monkeypatch.setattr(m, "LAZY_AGENT_URL", "http://10.0.0.16:5591")
+    monkeypatch.setattr(m, "VLLM_SHIM_PATH", "/vllm-shim/qwen")
+    patch_server("VLLM_ENDPOINTS", [m._DEFAULT_VLLM_URL, "http://10.0.0.37:8888",
+                                    "http://10.0.0.131:8888", "http://10.0.0.30:8000"])
+    patch_server("_ENDPOINT_LAST_FAILURE", {})
+    patch_server("_fast_model", {})
+    patch_server("httpx", _fake_httpx(_recording_client(attempts)))
+
+    ordered = m._ordered_fast_llm_urls()
+    assert ordered[:2] == ["http://10.0.0.37:8888", "http://10.0.0.131:8888"], ordered
+    assert ordered[2].endswith("/vllm-shim/qwen"), ordered
+    assert ordered[3] == "http://10.0.0.30:8000", ordered
+    assert ordered[4] == m._DEFAULT_VLLM_URL, ordered
+    out = await m.fast_llm_json("x", max_tokens=64, endpoint_timeout=5.0)
+    assert out == {"ok": 1}
+    assert attempts[0].startswith("http://10.0.0.37:8888"), attempts
+
+
+@pytest.mark.asyncio
+async def test_custom_vllm_pool_keeps_only_configured_fallbacks(patch_server, monkeypatch):
+    attempts = []
+    custom = "http://10.0.0.99:8000"
+    other = "http://10.0.0.37:8888"
+    monkeypatch.setenv("VLLM_URL", custom)
+    monkeypatch.setattr(m, "VLLM_URL", custom)
+    monkeypatch.setattr(m, "LAZY_AGENT_URL", "http://10.0.0.16:5591")
+    monkeypatch.delenv("FAST_LLM_PREFER", raising=False)
+    patch_server("VLLM_URL", custom)
+    patch_server("VLLM_ENDPOINTS", [custom, other])
+    patch_server("_ENDPOINT_LAST_FAILURE", {})
+    patch_server("_fast_model", {})
+    patch_server("httpx", _fake_httpx(_recording_client(attempts)))
+
+    ordered = m._ordered_fast_llm_urls()
+    assert ordered == [custom, other], ordered
+    out = await m.fast_llm_json("x", max_tokens=64, endpoint_timeout=5.0)
+    assert out == {"ok": 1}
+    assert attempts[0].startswith(custom), attempts
+
+
+@pytest.mark.asyncio
+async def test_custom_vllm_url_still_leads_candidates(patch_server, monkeypatch):
+    attempts = []
+    custom = "http://10.0.0.99:8000"
+    monkeypatch.setenv("VLLM_URL", custom)
+    monkeypatch.setattr(m, "VLLM_URL", custom)
+    monkeypatch.setattr(m, "LAZY_AGENT_URL", "http://10.0.0.16:5591")
+    monkeypatch.delenv("FAST_LLM_PREFER", raising=False)
+    patch_server("VLLM_ENDPOINTS", [custom, m._DEFAULT_VLLM_URL, "http://10.0.0.30:8000"])
+    patch_server("_ENDPOINT_LAST_FAILURE", {})
+    patch_server("_fast_model", {})
+    patch_server("httpx", _fake_httpx(_recording_client(attempts)))
+
+    out = await m.fast_llm_json("x", max_tokens=64, endpoint_timeout=5.0)
+    assert out == {"ok": 1}
+    assert attempts[0].startswith(custom), attempts
+
+
+@pytest.mark.asyncio
+async def test_http_503_marks_endpoint_failed_for_demotion(patch_server, monkeypatch):
+    import time
+    attempts = []
+    qwen = "http://10.0.0.30:8000"
+    monkeypatch.setenv("VLLM_URL", m._DEFAULT_VLLM_URL)
+    monkeypatch.setattr(m, "VLLM_URL", m._DEFAULT_VLLM_URL)
+    monkeypatch.setattr(m, "LAZY_AGENT_URL", "http://10.0.0.16:5591")
+    monkeypatch.setattr(m, "VLLM_SHIM_PATH", "/vllm-shim/qwen")
+    monkeypatch.delenv("FAST_LLM_PREFER", raising=False)
+    patch_server("VLLM_ENDPOINTS", [m._DEFAULT_VLLM_URL, "http://10.0.0.37:8888", qwen])
+    failures = {}
+    patch_server("_ENDPOINT_LAST_FAILURE", failures)
+    patch_server("_fast_model", {})
+    patch_server("httpx", _fake_httpx(_recording_client(attempts, fail_tag="10.0.0.30")))
+
+    out = await m.fast_llm_json("x", max_tokens=64, endpoint_timeout=5.0)
+    assert out == {"ok": 1}
+    assert qwen in failures and time.time() - failures[qwen] < 5, failures
+    ordered = m._ordered_fast_llm_urls()
+    assert ordered[-1] == qwen, ordered
+
+
+@pytest.mark.asyncio
+async def test_fast_llm_prefer_shim_puts_shim_first(patch_server, monkeypatch):
+    attempts = []
+    monkeypatch.delenv("VLLM_URL", raising=False)
+    monkeypatch.setattr(m, "VLLM_URL", m._DEFAULT_VLLM_URL)
+    monkeypatch.setenv("FAST_LLM_PREFER", "shim")
+    monkeypatch.setattr(m, "LAZY_AGENT_URL", "http://10.0.0.16:5591")
+    monkeypatch.setattr(m, "VLLM_SHIM_PATH", "/vllm-shim/qwen")
+    patch_server("VLLM_ENDPOINTS", [m._DEFAULT_VLLM_URL, "http://10.0.0.30:8000"])
+    patch_server("_ENDPOINT_LAST_FAILURE", {})
+    patch_server("_fast_model", {})
+    patch_server("httpx", _fake_httpx(_recording_client(attempts)))
+
+    out = await m.fast_llm_json("x", max_tokens=64, endpoint_timeout=5.0)
+    assert out == {"ok": 1}
+    assert attempts[0].startswith("http://10.0.0.16:5591/vllm-shim/qwen"), attempts
+
+
+_COMPLETE_RECIPE = (
+    "## Ingredients\n- 2 cups flour\n- 1 cup water\n\n"
+    "## Steps\n1. Mix the flour and water in a bowl.\n"
+    "2. Bake at 425°F for 20 minutes."
+)
+
+
+@pytest.mark.asyncio
+async def test_race_respects_explicit_primary_and_falls_back_sequentially(
+        patch_server, monkeypatch):
+    import asyncio
+    custom = "http://10.0.0.99:8000"
+    other = "http://10.0.0.37:8888"
+    monkeypatch.setenv("VLLM_URL", custom)
+    monkeypatch.setattr(m, "VLLM_URL", custom)
+    monkeypatch.delenv("FAST_LLM_PREFER", raising=False)
+    patch_server("VLLM_ENDPOINTS", [custom, other])
+    patch_server("_ENDPOINT_LAST_FAILURE", {})
+    calls = []
+    active = max_active = 0
+
+    async def fake(instruction, url, token_budget, endpoint_timeout):
+        nonlocal active, max_active
+        active += 1
+        max_active = max(max_active, active)
+        calls.append(url)
+        await asyncio.sleep(0.01)
+        active -= 1
+        return None if url == custom else {"ok": 1}
+
+    patch_server("_fast_llm_json_one", fake)
+    out = await m.fast_llm_json("x", max_tokens=64, endpoint_timeout=5.0, race=True)
+    assert out == {"ok": 1}
+    assert calls == [custom, other], calls
+    assert max_active == 1, "fallbacks must not race an explicit primary"
+
+
+@pytest.mark.asyncio
+async def test_race_excludes_cooling_endpoints_and_bounds_healthy_candidates(
+        patch_server, monkeypatch):
+    import asyncio
+    import types
+    monkeypatch.delenv("VLLM_URL", raising=False)
+    monkeypatch.setattr(m, "VLLM_URL", m._DEFAULT_VLLM_URL)
+    monkeypatch.setattr(m, "LAZY_AGENT_URL", "")
+    monkeypatch.delenv("FAST_LLM_PREFER", raising=False)
+    a, b, c = "http://10.0.0.51:8000", "http://10.0.0.52:8000", "http://10.0.0.53:8000"
+    cooling = "http://10.0.0.54:8000"
+    patch_server("VLLM_ENDPOINTS",
+                 [a, b, c, cooling, m._DEFAULT_VLLM_URL])
+    patch_server("_ENDPOINT_LAST_FAILURE", {cooling: 100.0})
+    patch_server("time", types.SimpleNamespace(time=lambda: 110.0))
+    calls = []
+    active = max_active = 0
+
+    async def fake(instruction, url, token_budget, endpoint_timeout):
+        nonlocal active, max_active
+        active += 1
+        max_active = max(max_active, active)
+        calls.append(url)
+        await asyncio.sleep(0.01)
+        active -= 1
+        return {"answer": "ok"} if url == c else None
+
+    patch_server("_fast_llm_json_one", fake)
+    out = await m.fast_llm_json("x", max_tokens=64, endpoint_timeout=5.0, race=True)
+    assert out == {"answer": "ok"}
+    assert calls == [a, b, c], calls
+    assert cooling not in calls
+    assert m._DEFAULT_VLLM_URL not in calls
+    assert max_active == 2, "initial race must stay bounded to two healthy endpoints"
+
+
+@pytest.mark.asyncio
+async def test_race_bounded_initial_winner_skips_extra_fallbacks(
+        patch_server, monkeypatch):
+    import asyncio
+    import types
+    monkeypatch.delenv("VLLM_URL", raising=False)
+    monkeypatch.setattr(m, "VLLM_URL", m._DEFAULT_VLLM_URL)
+    monkeypatch.setattr(m, "LAZY_AGENT_URL", "")
+    monkeypatch.delenv("FAST_LLM_PREFER", raising=False)
+    a, b, c = "http://10.0.0.61:8000", "http://10.0.0.62:8000", "http://10.0.0.63:8000"
+    patch_server("VLLM_ENDPOINTS", [a, b, c, m._DEFAULT_VLLM_URL])
+    patch_server("_ENDPOINT_LAST_FAILURE", {})
+    patch_server("time", types.SimpleNamespace(time=lambda: 110.0))
+    calls = []
+
+    async def fake(instruction, url, token_budget, endpoint_timeout):
+        calls.append(url)
+        await asyncio.sleep(0.01)
+        return {"ok": 1} if url == a else None
+
+    patch_server("_fast_llm_json_one", fake)
+    out = await m.fast_llm_json("x", max_tokens=64, endpoint_timeout=5.0, race=True)
+    assert out == {"ok": 1}
+    assert set(calls) == {a, b}, calls
+    assert c not in calls and m._DEFAULT_VLLM_URL not in calls
+
+
+@pytest.mark.asyncio
+async def test_recipe_race_ignores_incomplete_result_until_valid_winner(
+        patch_server, monkeypatch):
+    import asyncio
+    from app.recipe_text import _recipe_json_is_usable
+    fast = "http://10.0.0.71:8000"
+    slow = "http://10.0.0.72:8000"
+    monkeypatch.delenv("VLLM_URL", raising=False)
+    monkeypatch.setattr(m, "VLLM_URL", m._DEFAULT_VLLM_URL)
+    monkeypatch.setattr(m, "LAZY_AGENT_URL", "")
+    monkeypatch.delenv("FAST_LLM_PREFER", raising=False)
+    patch_server("VLLM_ENDPOINTS", [fast, slow])
+    patch_server("_ENDPOINT_LAST_FAILURE", {})
+    cancelled = []
+
+    async def fake(instruction, url, token_budget, endpoint_timeout):
+        if url == fast:
+            return {"answer": ""}
+        try:
+            await asyncio.sleep(0.02)
+        except asyncio.CancelledError:
+            cancelled.append(url)
+            raise
+        return {"answer": _COMPLETE_RECIPE}
+
+    patch_server("_fast_llm_json_one", fake)
+    out = await m.fast_llm_json(
+        "x", max_tokens=64, endpoint_timeout=5.0, race=True,
+        validator=_recipe_json_is_usable)
+    assert out == {"answer": _COMPLETE_RECIPE}
+    assert cancelled == [], "invalid early result must not cancel a valid candidate"
+
+
+@pytest.mark.asyncio
+async def test_race_validator_rejects_non_dict_and_all_invalid_returns_none(
+        patch_server, monkeypatch):
+    from app.recipe_text import _recipe_json_is_usable
+    first = "http://10.0.0.73:8000"
+    second = "http://10.0.0.74:8000"
+    monkeypatch.delenv("VLLM_URL", raising=False)
+    monkeypatch.setattr(m, "VLLM_URL", m._DEFAULT_VLLM_URL)
+    monkeypatch.setattr(m, "LAZY_AGENT_URL", "")
+    monkeypatch.delenv("FAST_LLM_PREFER", raising=False)
+    patch_server("VLLM_ENDPOINTS", [first, second])
+    patch_server("_ENDPOINT_LAST_FAILURE", {})
+    calls = []
+
+    async def fake(instruction, url, token_budget, endpoint_timeout):
+        calls.append(url)
+        if url == first:
+            return ["not", "a", "dict"]
+        return {"answer": "## Ingredients\n- flour"}
+
+    patch_server("_fast_llm_json_one", fake)
+    out = await m.fast_llm_json(
+        "x", max_tokens=64, endpoint_timeout=5.0, race=True,
+        validator=_recipe_json_is_usable)
+    assert out is None
+    assert first in calls and second in calls
+
+
+def test_main_failure_cache_rebinding_resets_llm_ordering(monkeypatch):
+    import time
+    import app.llm as llm
+    failed = "http://10.0.0.37:8888"
+    monkeypatch.delenv("VLLM_URL", raising=False)
+    monkeypatch.setattr(m, "VLLM_URL", m._DEFAULT_VLLM_URL)
+    monkeypatch.setenv("FAST_LLM_PREFER", "deepseek")
+    monkeypatch.setattr(m, "LAZY_AGENT_URL", "http://10.0.0.16:5591")
+    monkeypatch.setattr(m, "VLLM_SHIM_PATH", "/vllm-shim/qwen")
+    monkeypatch.setattr(m, "VLLM_ENDPOINTS", [
+        m._DEFAULT_VLLM_URL, failed, "http://10.0.0.131:8888",
+        "http://10.0.0.30:8000"])
+    monkeypatch.setattr(llm, "_ENDPOINT_LAST_FAILURE", {failed: time.time()})
+    monkeypatch.setattr(m, "_ENDPOINT_LAST_FAILURE", {})
+    ordered = llm._ordered_fast_llm_urls()
+    assert ordered[:2] == [failed, "http://10.0.0.131:8888"], ordered
+
+
+@pytest.mark.asyncio
+async def test_failure_cache_writes_use_rebound_main_cache(
+        monkeypatch, patch_server):
+    import app.llm as llm
+    endpoint = "http://10.0.0.99:8000"
+    main_cache = {}
+    llm_cache = {}
+    monkeypatch.setattr(m, "_ENDPOINT_LAST_FAILURE", main_cache)
+    monkeypatch.setattr(llm, "_ENDPOINT_LAST_FAILURE", llm_cache)
+    patch_server("_fast_model", {})
+    patch_server("httpx", _fake_httpx(_recording_client([], fail_tag="10.0.0.99")))
+    out = await llm._fast_llm_json_one("x", endpoint, 64, 5.0)
+    assert out is None
+    assert endpoint in main_cache, main_cache
+    assert llm_cache == {}
+
+
+@pytest.mark.asyncio
+async def test_explicit_primary_decision_shared_by_ordering_and_race(
+        patch_server, monkeypatch):
+    """Ordering and race selection must agree on the same explicit-primary predicate.
+
+    A configured non-default VLLM_URL with no env override counts as explicit:
+    ordering leads with it and race stays sequential. Env VLLM_URL equal to the
+    default is not an override.
+    """
+    custom = "http://10.0.0.99:8000"
+    other = "http://10.0.0.37:8888"
+    monkeypatch.delenv("VLLM_URL", raising=False)
+    monkeypatch.setattr(m, "VLLM_URL", custom)
+    monkeypatch.delenv("FAST_LLM_PREFER", raising=False)
+    patch_server("VLLM_ENDPOINTS", [custom, other])
+    patch_server("_ENDPOINT_LAST_FAILURE", {})
+    assert m._has_explicit_primary_url() is True
+    assert m._ordered_fast_llm_urls() == [custom, other]
+
+    calls = []
+
+    async def fake(instruction, url, token_budget, endpoint_timeout):
+        calls.append(url)
+        return {"ok": 1} if url != custom else None
+
+    patch_server("_fast_llm_json_one", fake)
+    out = await m.fast_llm_json("x", max_tokens=64, endpoint_timeout=5.0, race=True)
+    assert out == {"ok": 1}
+    assert calls == [custom, other], calls
+
+    monkeypatch.setattr(m, "VLLM_URL", m._DEFAULT_VLLM_URL)
+    monkeypatch.setenv("VLLM_URL", m._DEFAULT_VLLM_URL)
+    assert m._has_explicit_primary_url() is False

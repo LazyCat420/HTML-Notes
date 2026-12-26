@@ -36,6 +36,14 @@ from app.youtube_search import (
 # + transfer edges) and Solana RPC (SPL top holders). Self-contained; the config
 # builders below orchestrate it into card / report / holder-graph widgets.
 from app import crypto as cryptolib
+from app.intent_lexicon import (
+    CASHTAG_RE,
+    CRYPTO_WORD_RE,
+    EVM_ADDR_RE as EVM_ADDR_RE_MAIN,
+    MUSIC_FILLER_WORDS,
+    extract_music_genre,
+    has_ticker_token as _shared_has_ticker_token,
+)
 
 # Needed up here, not in the import block further down: the helper functions
 # below are defined before it, and their annotations are evaluated at def time.
@@ -698,23 +706,10 @@ _last_active_session: str = ""
 # reuse decision ("there's already a map") maps straight to an id the caller can
 # pass back. Without this, maps/weather/products/stock were all reported as
 # "custom", so the router couldn't tell one was already open and spawned a second.
-_CANVAS_CLASS_TYPE = {
-    "map-widget": "map", "weather-widget": "weather", "data-card": "data_card",
-    "image-widget": "image", "products-widget": "products", "chart-widget": "chart",
-    "scoreboard": "scoreboard",
-    "crypto-card": "crypto_card", "wallet-graph-widget": "wallet_graph",
-    "app-grid-widget": "app_grid",
-    "action-confirm-widget": "action_confirm",
-}
-_CANVAS_XDATA_TYPE = {
-    "checklistWidget": "checklist", "clockWidget": "clock", "notesWidget": "notes",
-    "musicPlayerWidget": "mini_music_player", "youtubePlayerWidget": "youtube_player",
-    "stockCardWidget": "stock_card", "converterWidget": "converter",
-    "cryptoCardWidget": "crypto_card",
-    "reminderWidget": "reminder", "settingsWidget": "settings",
-    "appGridWidget": "app_grid",
-    "actionConfirmWidget": "action_confirm",
-}
+from app.canvas_classify import (
+    CANVAS_CLASS_TYPE as _CANVAS_CLASS_TYPE,
+    CANVAS_XDATA_TYPE as _CANVAS_XDATA_TYPE,
+)
 
 
 
@@ -1278,30 +1273,6 @@ def is_query_vague(query_text: str) -> bool:
     # Returns True if no meaningful words are left
     return len(meaningful_words) == 0
 
-# Words that never describe a genre/artist in a music ask. Unlike the
-# is_low_content catalog, genre terms like "lofi" and "beats" are kept.
-MUSIC_FILLER_WORDS = {
-    # Action verbs
-    "add", "show", "open", "play", "create", "pull", "up", "get", "find", "search", "insert", "inject", "spawn", "display", "put", "start", "give",
-    # Articles & prepositions
-    "a", "an", "the", "some", "any", "to", "on", "for", "with", "in", "at", "of", "by",
-    # Conversational filler
-    "please", "now", "here", "thanks", "thank", "you", "would", "like", "want", "need", "can", "could", "me", "us", "hey", "hi",
-    # Pronouns / verbs from keywordless asks ("I want smooth jazz", "listen to
-    # reggae"). No artist or genre is a bare "i"/"listen", so filtering them is
-    # safe — but "i" alone must never survive as the genre.
-    "i", "im", "ive", "wanna", "listen", "listening", "hear", "it", "that", "this",
-    # Music/widget descriptors that aren't genres
-    "widget", "player", "music", "radio", "song", "songs", "audio", "track", "tracks", "tune", "tunes", "playlist", "station",
-}
-
-def extract_music_genre(query_text: str) -> str:
-    """Pull the requested genre/artist out of a music ask.
-    "play reggae music" -> "reggae"; "open the music player" -> ""."""
-    text = re.sub(r'[^\w\s]', '', (query_text or '').lower().strip())
-    return " ".join(w for w in text.split() if w not in MUSIC_FILLER_WORDS)
-
-
 def _genre_key(s: str) -> str:
     # "Lo-Fi", "lofi" and "lo fi" are one genre: compare letters/digits only.
     return re.sub(r'[^a-z0-9&]', '', (s or '').lower())
@@ -1560,9 +1531,7 @@ from app.lib.crypto_patterns import CRYPTO_WORD_RE
 # — see the length guard in the fast lane. The builder pre-resolves via
 # DexScreener and falls through on a miss, so a stray hit just costs one lookup.
 CRYPTO_SOFT_RE = re.compile(r'\b(tokens?|coins?|memecoins?|shitcoins?)\b', re.I)
-# A $CASHTAG ($PEPE) or a 0x… contract address — strong crypto/token signal.
-CASHTAG_RE = re.compile(r'\$[A-Za-z][A-Za-z0-9]{1,9}\b')
-EVM_ADDR_RE_MAIN = re.compile(r'\b0x[a-fA-F0-9]{40}\b')
+# Shared CASHTAG_RE / EVM_ADDR_RE_MAIN come from app.intent_lexicon.
 # Holder-graph / distribution intent — "who holds X", "X whales", "is X a fair
 # launch", "pump and dump", "wallet graph". Routes to the holder-network graph.
 WALLET_GRAPH_RE = re.compile(
@@ -2288,28 +2257,12 @@ class NewsAsk:
 
 
 def _has_ticker_token(raw: str) -> bool:
-    """A specific ticker/company mention. An ALL-CAPS token counts only when the
-    message is not itself all-caps and the token is not filler — the old
-    branches keyed on a raw `[A-Z]{2,5}` and routed "STOCK MARKET NEWS" and
-    "Deep dive on the US market" differently from their lowercase twins."""
-    raw = raw or ""
-    if CASHTAG_RE.search(raw):
-        return True
-    low = raw.lower()
-    if any(w in _KNOWN_TICKER_WORDS for w in re.findall(r"[a-z]+", low)):
-        return True
-    if raw.isupper():
-        return False
-    filler = _NEWS_SCAFFOLDING | _NEWS_GENERAL_WORDS | _MARKETY_WORDS
-    # Three to five letters. Two-letter caps are initialisms far more often
-    # than tickers — "AI", "EU", "UK", "UN" — and "news about AI" is a general
-    # subject, not a C3.ai ask. A real two-letter ticker still routes via a
-    # cashtag ("$GM") or a stock word ("GM stock").
-    for tok in re.findall(r"\b[A-Z]{3,5}\b", raw):
-        if tok.lower() not in filler:
-            return True
-    return False
-
+    """A specific ticker/company mention (shared detector, news vocabulary)."""
+    return _shared_has_ticker_token(
+        raw or "",
+        known_words=_KNOWN_TICKER_WORDS,
+        filler=_NEWS_SCAFFOLDING | _NEWS_GENERAL_WORDS | _MARKETY_WORDS,
+    )
 
 def classify_news_ask(raw: str, *, wants_removal: bool = False,
                       is_video_ask: bool = False, wants_music: bool = False,

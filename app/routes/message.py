@@ -2,7 +2,8 @@
 
 Replaces the legacy 3,571-line regex/Tier-2-router/remote-LAS proxy with:
 1. Unambiguous local UI controls (`app.harness.ui_controls.try_handle_ui_control`)
-2. Repo-owned Agentic Harness (`app.harness.AgentHarness`) backed by
+2. High-confidence deterministic JARVIS skills (`app.harness.jarvis_skills.try_handle_jarvis_skill`)
+3. Repo-owned Agentic Harness (`app.harness.AgentHarness`) backed by
    lazy-agent-service's stateless `/vllm-shim` LLM gateway.
 """
 from __future__ import annotations
@@ -12,19 +13,43 @@ import uuid
 
 import httpx
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse
 
 import app.main as main
 from app import database
-from app.canvas_manager import _run_turn, _session_canvas_version
+from app.canvas_manager import _session_canvas_version
 from app.harness import AgentHarness, HarnessTurnContext, get_llm_gateway
+from app.harness.jarvis_skills import try_handle_jarvis_skill
 from app.harness.tools import register_all_tools
-from app.harness.ui_controls import try_handle_ui_control
+from app.harness.ui_controls import _wrap_stream, try_handle_ui_control
 from app.main import MessageRequest, TranscribeRequest
 
 logger = logging.getLogger("html_notes.routes.message")
 
 router = APIRouter()
+
+
+async def stream_harness_turn(req: MessageRequest, req_seq: int):
+    """Run one repo-owned AgentHarness turn as SSE lines.
+
+    Shared by the normal route and the JARVIS skill fallback so both run the
+    exact same history/context/gateway setup.
+    """
+    registry = register_all_tools()
+    harness = AgentHarness(registry=registry, gateway=get_llm_gateway())
+    history = database.get_session_messages(req.session_id, limit=20)
+    ctx = HarnessTurnContext(
+        session_id=req.session_id,
+        user_message=req.message,
+        current_canvas=req.current_canvas or "",
+        focus_widget_id=req.focus_widget_id,
+        canvas_version=req.canvas_version,
+        provider=req.provider,
+        model=req.model,
+        req_seq=req_seq,
+    )
+    async for line in harness.run_turn(ctx, history=history):
+        yield line
 
 
 @router.get("/models")
@@ -58,29 +83,17 @@ async def send_message(req: MessageRequest):
         if ui_resp is not None:
             return ui_resp
 
-        # 2. Repo-owned Agentic Harness for all content, stocks, news, lists, video, and music
-        registry = register_all_tools()
-        harness = AgentHarness(registry=registry, gateway=get_llm_gateway())
-        history = database.get_session_messages(req.session_id, limit=20)
-        ctx = HarnessTurnContext(
-            session_id=req.session_id,
-            user_message=req.message,
-            current_canvas=req.current_canvas or "",
-            focus_widget_id=req.focus_widget_id,
-            canvas_version=req.canvas_version,
-            provider=req.provider,
-            model=req.model,
-            req_seq=req_seq,
-        )
+        # 2. High-confidence JARVIS skills bypass the LLM tool-calling loop
+        skill_resp = await try_handle_jarvis_skill(req, req_seq)
+        if skill_resp is not None:
+            return skill_resp
 
+        # 3. Repo-owned Agentic Harness for all remaining content, stocks, news, lists, video, and music
         async def _stream():
-            async for line in harness.run_turn(ctx, history=history):
+            async for line in stream_harness_turn(req, req_seq):
                 yield line
 
-        return StreamingResponse(
-            _run_turn(req.session_id, req.current_canvas or "", _stream, req.canvas_version),
-            media_type="text/event-stream",
-        )
+        return _wrap_stream(req, _stream)
     except HTTPException:
         raise
     except Exception as e:

@@ -27,6 +27,8 @@ from typing import Optional
 
 import httpx
 
+from app.intent_lexicon import EVM_ADDR_RE, MAJORS, TIME_WINDOW_PHRASE_RE
+
 logger = logging.getLogger("html-notes.crypto")
 
 CG_BASE = "https://api.coingecko.com/api/v3"
@@ -54,7 +56,6 @@ CG_PLATFORM_TO_CHAIN = {
 # only, with an honest note.
 GRAPH_CHAINS = {"ethereum", "solana"}
 
-EVM_ADDR_RE = re.compile(r"\b0x[a-fA-F0-9]{40}\b")
 # Base58, 32-44 chars, excluding an all-hex-looking 0x string. Solana mints/
 # wallets. The word-boundary + charset keeps it from matching English words.
 SOL_ADDR_RE = re.compile(r"\b[1-9A-HJ-NP-Za-km-z]{32,44}\b")
@@ -374,6 +375,8 @@ async def resolve_crypto(query: str) -> Optional[dict]:
     # ── Name / symbol ── strip filler ("price of X", "who holds X") to the
     # token words before searching.
     subject = _clean_crypto_query(raw_query)
+    if re.fullmatch(r"\$[A-Za-z0-9]{1,12}", subject):
+        subject = subject[1:]
     query_lower = subject.lower()
 
     # Majors short-circuit — canonical id, no search, no impostor risk.
@@ -521,48 +524,14 @@ _CRYPTO_FILLER = {
 # id. This makes the majors bulletproof and instant — they never depend on a
 # CoinGecko search call (which can rate-limit) and so can NEVER resolve to a
 # DexScreener impostor named "Ethereum" with a $75k pool.
-MAJORS = {
-    "bitcoin": "bitcoin", "btc": "bitcoin",
-    "ethereum": "ethereum", "eth": "ethereum", "ether": "ethereum",
-    "solana": "solana", "sol": "solana",
-    "dogecoin": "dogecoin", "doge": "dogecoin",
-    "ripple": "ripple", "xrp": "ripple",
-    "cardano": "cardano", "ada": "cardano",
-    "litecoin": "litecoin", "ltc": "litecoin",
-    "polkadot": "polkadot", "dot": "polkadot",
-    "avalanche": "avalanche-2", "avax": "avalanche-2",
-    "chainlink": "chainlink", "link": "chainlink",
-    "tron": "tron", "trx": "tron",
-    "polygon": "matic-network", "matic": "matic-network",
-    "shiba": "shiba-inu", "shib": "shiba-inu", "shiba inu": "shiba-inu",
-    "pepe": "pepe",
-    "uniswap": "uniswap", "uni": "uniswap",
-    "tether": "tether", "usdt": "tether",
-    "usdc": "usd-coin",
-    "dai": "dai",
-    "monero": "monero", "xmr": "monero",
-    "stellar": "stellar", "xlm": "stellar",
-    "cosmos": "cosmos", "atom": "cosmos",
-    "bonk": "bonk",
-    "dogwifhat": "dogwifhat", "wif": "dogwifhat",
-    "near": "near",
-    "aptos": "aptos", "apt": "aptos",
-    "arbitrum": "arbitrum", "arb": "arbitrum",
-    "optimism": "optimism", "op": "optimism",
-    "bnb": "binancecoin", "binance coin": "binancecoin",
-    "cronos": "crypto-com-chain", "cro": "crypto-com-chain",
-    "toncoin": "the-open-network", "ton": "the-open-network",
-    "sui": "sui", "sei": "sei-network", "hbar": "hedera-hashgraph",
-    "floki": "floki", "mog": "mog-coin", "brett": "based-brett",
-}
-
-
 def _clean_crypto_query(query: str) -> str:
-    """Strip filler so a name/symbol search sees just the token words. Keeps
-    $CASHTAGs and addresses intact (caller handles those before this)."""
-    words = re.split(r"[^A-Za-z0-9$]+", query or "")
+    """Strip chart wording and time windows so a name/symbol search sees just
+    the token words. Keeps $CASHTAGs and addresses intact (caller handles
+    those before this)."""
+    trimmed = TIME_WINDOW_PHRASE_RE.sub(" ", query or "")
+    words = re.split(r"[^A-Za-z0-9$]+", trimmed)
     kept = [w for w in words if w and w.lower() not in _CRYPTO_FILLER]
-    return " ".join(kept).strip() or (query or "").strip()
+    return " ".join(kept).strip() or (trimmed or "").strip()
 
 
 def _best_pair(pairs: list, query: Optional[str]) -> Optional[dict]:
