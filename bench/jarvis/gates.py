@@ -170,6 +170,54 @@ def check_chart_gates(
     return chart_data
 
 
+def _comparison_entities(prompt: str, expected_entities: Iterable[str]) -> List[str]:
+    entities = [str(e).strip() for e in (expected_entities or ()) if str(e).strip()]
+    if entities:
+        return entities
+    m = _COMPARE_PAIR_RE.search(prompt or "")
+    if not m:
+        return []
+    return [s for s in ((m.group(1) or m.group(3) or "").strip(),
+                        (m.group(2) or m.group(4) or "").strip()) if s]
+
+
+def _comparison_widget_blob(parsed: Dict[str, Any], idx: int) -> str:
+    w = parsed["widgets"][idx]
+    texts = parsed.get("widget_texts") or []
+    prose = parsed.get("widget_prose") or []
+    snaps = parsed.get("widget_snapshots") or []
+    return " ".join([
+        str(w.get("id") or ""),
+        str(w.get("title") or ""),
+        texts[idx] if idx < len(texts) else "",
+        prose[idx] if idx < len(prose) else "",
+        " ".join(snaps[idx]) if idx < len(snaps) else "",
+    ])
+
+
+def _comparison_is_substantive(
+    parsed: Dict[str, Any],
+    comp_wtypes: List[str],
+    comp_prose_raw: str,
+    body_text: str,
+    entities: List[str],
+    missing: List[str],
+) -> bool:
+    if "not enough comparison data" in body_text.lower():
+        return False
+    if "versus_card" in comp_wtypes or any(t in ("table", "multi_chart") for t in comp_wtypes):
+        return True
+    if sum(1 for t in comp_wtypes if t in ("stock_card", "crypto_card")) >= 2:
+        return True
+    if "data_card" not in comp_wtypes or missing:
+        return False
+    has_list_items = len(parsed["ordered_items"]) + len(parsed["unordered_items"]) >= 2
+    prose_lines = [line.strip() for line in comp_prose_raw.splitlines() if line.strip()]
+    prose_low = comp_prose_raw.lower()
+    prose_has_entities = bool(entities) and all(e.lower() in prose_low for e in entities)
+    return (has_list_items or (len(prose_lines) >= 3 and prose_has_entities)) and len(_clean_inline(comp_prose_raw)) >= 160
+
+
 def check_comparison_gates(
     prompt: str,
     parsed: Dict[str, Any],
@@ -181,53 +229,21 @@ def check_comparison_gates(
     comp_indices = [i for i, t in enumerate(wtypes) if t in comp_types]
     add("comparison_widget", bool(comp_indices), f"widget types: {wtypes or ['none']}")
 
-    entities = [str(e).strip() for e in (expected_entities or ()) if str(e).strip()]
-    if not entities:
-        m = _COMPARE_PAIR_RE.search(prompt or "")
-        if m:
-            entities = [s for s in ((m.group(1) or m.group(3) or "").strip(),
-                                    (m.group(2) or m.group(4) or "").strip()) if s]
-
-    widget_blobs = []
-    widget_texts = parsed.get("widget_texts") or []
-    for i in comp_indices:
-        w = parsed["widgets"][i]
-        widget_blobs.append(" ".join([
-            str(w.get("id") or ""),
-            str(w.get("title") or ""),
-            widget_texts[i] if i < len(widget_texts) else "",
-            parsed["widget_prose"][i] if i < len(parsed["widget_prose"]) else "",
-            " ".join(parsed["widget_snapshots"][i]) if i < len(parsed["widget_snapshots"]) else "",
-        ]))
-    widget_haystack = "\n".join(widget_blobs).lower()
+    entities = _comparison_entities(prompt, expected_entities)
+    widget_haystack = "\n".join(_comparison_widget_blob(parsed, i) for i in comp_indices).lower()
     missing = [e for e in entities if e.lower() not in widget_haystack]
     add("comparison_entities", bool(entities) and not missing,
         f"missing entities in comparison widget: {missing}" if missing else f"matched {entities}")
 
+    widget_texts = parsed.get("widget_texts") or []
     comp_wtypes = [wtypes[i] for i in comp_indices]
     comp_text_raw = "\n".join(widget_texts[i] for i in comp_indices if i < len(widget_texts))
     comp_prose_raw = "\n".join(parsed["widget_prose"][i] for i in comp_indices if i < len(parsed["widget_prose"]))
     body_text = _clean_inline(comp_text_raw or parsed["answer_prose"])
-    verdict_only = "not enough comparison data" in body_text.lower()
-    has_versus = "versus_card" in comp_wtypes
-    has_multi_entity_cards = len([t for t in comp_wtypes if t in ("stock_card", "crypto_card")]) >= 2
-    has_table_or_multichart = any(t in ("table", "multi_chart") for t in comp_wtypes)
-    has_list_items = len(parsed["ordered_items"]) + len(parsed["unordered_items"]) >= 2
-    prose_lines = [line.strip() for line in comp_prose_raw.splitlines() if line.strip()]
-    prose_low = comp_prose_raw.lower()
-    prose_has_entities = bool(entities) and all(e.lower() in prose_low for e in entities)
-    has_structured_data_card = (
-        "data_card" in comp_wtypes
-        and not missing
-        and (has_list_items or (len(prose_lines) >= 3 and prose_has_entities))
-        and len(_clean_inline(comp_prose_raw)) >= 160
-    )
-    substantive = (not verdict_only) and (
-        has_versus or has_multi_entity_cards or has_table_or_multichart or has_structured_data_card
-    )
+    substantive = _comparison_is_substantive(parsed, comp_wtypes, comp_prose_raw, body_text, entities, missing)
     add("comparison_substance", substantive,
         f"{len(body_text)} chars rendered ({comp_wtypes})"
-        + (" (verdict-only fallback)" if verdict_only or not substantive else ""))
+        + ("" if substantive else " (verdict-only fallback)"))
 
 
 def check_followup_gates(

@@ -183,7 +183,7 @@ def _versus_rows_from_lists(cfg: dict, entities: list[dict]) -> list[dict]:
     return rows
 
 
-def _is_canonical_versus_row(row: Any, entity_count: int) -> bool:
+def _is_canonical_versus_row(row: object, entity_count: int) -> bool:
     if not isinstance(row, dict):
         return False
     label = row.get("label")

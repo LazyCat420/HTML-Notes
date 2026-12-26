@@ -117,6 +117,38 @@ def _collect_stream_events(events: List[Dict[str, Any]]) -> Dict[str, Any]:
     }
 
 
+def _stream_sse_lines(
+    url: str,
+    payload: Dict[str, Any],
+    timeout: float,
+    client: Optional[httpx.Client],
+) -> Tuple[List[Any], Optional[int], Optional[str], float, float]:
+    timed_lines: List[Any] = []
+    status_code: Optional[int] = None
+    error: Optional[str] = None
+    t0 = time.monotonic()
+    owned = client is None
+    if owned:
+        client = httpx.Client(timeout=httpx.Timeout(timeout))
+    try:
+        with client.stream(
+            "POST", url, json=payload, headers={"Accept": "text/event-stream"}, timeout=timeout
+        ) as resp:
+            status_code = resp.status_code
+            try:
+                for line in resp.iter_lines():
+                    timed_lines.append((time.monotonic(), line))
+            except Exception as exc:
+                error = f"stream failed: {exc}"
+    except Exception as exc:
+        error = f"request failed: {exc}"
+    finally:
+        t_end = time.monotonic()
+        if owned and client is not None:
+            client.close()
+    return timed_lines, status_code, error, t0, t_end
+
+
 def run_prompt(
     base_url: str,
     prompt: str,
@@ -145,29 +177,7 @@ def run_prompt(
         "current_canvas": current_canvas,
         "canvas_version": canvas_version,
     }
-    timed_lines: List[Any] = []
-    status_code: Optional[int] = None
-    error: Optional[str] = None
-    t0 = time.monotonic()
-    owned = client is None
-    if owned:
-        client = httpx.Client(timeout=httpx.Timeout(timeout))
-    try:
-        with client.stream(
-            "POST", url, json=payload, headers={"Accept": "text/event-stream"}, timeout=timeout
-        ) as resp:
-            status_code = resp.status_code
-            try:
-                for line in resp.iter_lines():
-                    timed_lines.append((time.monotonic(), line))
-            except Exception as exc:
-                error = f"stream failed: {exc}"
-    except Exception as exc:
-        error = f"request failed: {exc}"
-    finally:
-        t_end = time.monotonic()
-        if owned and client is not None:
-            client.close()
+    timed_lines, status_code, error, t0, t_end = _stream_sse_lines(url, payload, timeout, client)
 
     events = parse_sse_stream(timed_lines)
     if status_code is not None and status_code != 200 and not error:
