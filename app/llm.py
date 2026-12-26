@@ -161,9 +161,14 @@ async def discover_fallback_vllm_model() -> Optional[tuple[str, str]]:
     return None
 
 
-def _extract_json_object(src: str) -> Optional[dict]:
+def _extract_json_from_llm_text(src: str) -> Optional[dict]:
+    from app.harness.json_repair import parse_llm_json_object
+
     if not src or not src.strip():
         return None
+    parsed, err = parse_llm_json_object(src)
+    if err is None and parsed is not None:
+        return parsed
     matches = list(re.finditer(r'\{[\s\S]*\}', src))
     for m in reversed(matches):
         cand = m.group(0)
@@ -218,9 +223,9 @@ async def _fast_llm_json_one(instruction: str, target_url: str,
             msg = (res_json.get("choices") or [{}])[0].get("message") or {}
             content = (msg.get("content") or "").strip()
             reasoning = (msg.get("reasoning") or "").strip()
-            parsed = _extract_json_object(content) if content else None
+            parsed = _extract_json_from_llm_text(content) if content else None
             if parsed is None and reasoning:
-                parsed = _extract_json_object(reasoning)
+                parsed = _extract_json_from_llm_text(reasoning)
             if parsed is None:
                 logger.warning(f"fast_llm_json {target_url} returned unparseable content ({len(content)} chars)")
             return parsed
@@ -232,6 +237,7 @@ async def _fast_llm_json_one(instruction: str, target_url: str,
             _ENDPOINT_LAST_FAILURE[target_url] = _time.time()
         logger.warning(f"fast_llm_json failed on {target_url}: {type(e).__name__}: {e}")
         return None
+
 
 
 async def fast_llm_json(instruction: str, max_tokens: int = 1024,
@@ -354,7 +360,7 @@ async def _fast_multimodal_json(content: list, max_tokens: int = 300,
     contract as fast_llm_json — returns None on any error."""
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(90.0, connect=5.0)) as client:
-            model = _fast_model["name"]
+            model = _fast_model.get("name")
             if not model:
                 resp = await client.get(f"{VLLM_URL}/v1/models")
                 model = resp.json()["data"][0]["id"]
@@ -364,10 +370,15 @@ async def _fast_multimodal_json(content: list, max_tokens: int = 300,
                 "temperature": temperature,
                 "max_tokens": max_tokens,
                 "messages": [{"role": "user", "content": content}],
+                "chat_template_kwargs": dict(NO_THINKING),
             })
-            text = resp.json()["choices"][0]["message"]["content"]
-        match = re.search(r'\{.*\}', text, re.DOTALL)
-        return json.loads(match.group(0)) if match else None
+            msg = (resp.json().get("choices") or [{}])[0].get("message") or {}
+            text = (msg.get("content") or "").strip()
+            reasoning = (msg.get("reasoning") or msg.get("reasoning_content") or "").strip()
+        parsed = _extract_json_from_llm_text(text) if text else None
+        if parsed is None and reasoning:
+            parsed = _extract_json_from_llm_text(reasoning)
+        return parsed
     except Exception as e:
         _fast_model["name"] = None
         logger.warning(f"_fast_multimodal_json failed: {type(e).__name__}: {e}")

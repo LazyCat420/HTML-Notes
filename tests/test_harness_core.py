@@ -604,8 +604,8 @@ async def test_nemotron_hybrid_thinking_and_stop_fast_after_widget_commit(monkey
     assert len(calls_seen) == 3
     # Step 1: fast tool selection (thinking=False)
     assert calls_seen[0]["thinking"] is False and calls_seen[0]["has_tools"] is True
-    # Step 2: widget synthesis after search evidence (thinking=True on nemotron)
-    assert calls_seen[1]["thinking"] is True and calls_seen[1]["has_tools"] is True
+    # Step 2: widget synthesis after search evidence keeps thinking=False with extra token headroom
+    assert calls_seen[1]["thinking"] is False and calls_seen[1]["max_tokens"] == 2048 and calls_seen[1]["has_tools"] is True
     # Step 3: post-widget pass strips open-ended research tools to prevent search spirals while allowing a 2nd widget
     assert calls_seen[2]["thinking"] is False
     assert "web_search" not in calls_seen[2]["tool_names"]
