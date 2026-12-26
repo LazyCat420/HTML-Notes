@@ -169,7 +169,7 @@ def _collect_system_stream(lines, t0):
             continue
         try:
             ev = json.loads(line[6:])
-        except Exception:
+        except (json.JSONDecodeError, TypeError):
             continue
         kind = ev.get("type")
         if kind == "error":
