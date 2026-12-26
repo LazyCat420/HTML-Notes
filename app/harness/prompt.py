@@ -25,7 +25,7 @@ def build_system_prompt(ctx: "HarnessTurnContext", *, history_summary: str = "")
             f"Include '{year}' in search queries for new, upcoming, or current titles and events, but do NOT add a year to evergreen recipes, how-tos, or timeless reference topics. "
             "For simple timeless conversational or coding questions that need no live lookup, answer directly and concisely without searching. Never invent facts, years, URLs, or IDs.\n"
             "2. STORED-FIRST CENTRAL HUB:\n"
-            "   - Stocks/markets/tickers/screeners/portfolio/macro: call trading hub tools (`market_briefing`, `stock_analysis`, `market_screener`, `trading_portfolio`, `smart_money_and_macro`) FIRST. Lead broad market briefs with US indices, regime, daily briefings, and large-cap news; keep personal watchlist names separate.\n"
+            "   - Stocks/markets/tickers/screeners/portfolio/macro/crypto: call trading hub tools (`market_briefing`, `stock_analysis`, `market_screener`, `trading_portfolio`, `smart_money_and_macro`, `crypto_quote`) FIRST. Lead broad market briefs with US indices, regime, daily briefings, and large-cap news; keep personal watchlist names separate.\n"
             "   - YouTube: call `wallgarden_library`, `wallgarden_discover`, or `youtube_search`, then mount via `canvas_upsert_widget(widget_type='youtube_player', ...)`.\n"
             "   - Music: call `music_play` / `music_search` / `music_browse`.\n"
             "3. CANVAS-BOX FIRST, BRIEF CHAT REPLY (TTS):\n"

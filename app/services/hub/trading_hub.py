@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -95,6 +96,11 @@ class TradingHub(BaseHubClient):
             env_var="TRADING_CLIENT_URL",
             default_url="http://10.0.0.16:8888",
         )
+        self._screener_cache: Dict[Tuple[Any, ...], Tuple[float, Dict[str, Any]]] = {}
+
+    def invalidate_cache(self) -> None:
+        super().invalidate_cache()
+        self._screener_cache.clear()
 
     async def _load_mongo_market_fallback(
         self,
@@ -294,6 +300,8 @@ class TradingHub(BaseHubClient):
             "stock_card_snapshot": snapshot,
         }
 
+    _SCREENER_CACHE_TTL_S: float = 60.0
+
     async def screen_market(
         self,
         *,
@@ -304,16 +312,32 @@ class TradingHub(BaseHubClient):
         limit: int = 12,
     ) -> Dict[str, Any]:
         """Screen stocks from `trading-client`'s 1,049-ticker MongoDB snapshot with large-cap floor by default."""
+        min_cap_usd = int(min_market_cap_b * 1_000_000_000) if (min_market_cap_b and min_market_cap_b > 0) else 0
+        norm_dir = "asc" if direction == "asc" else "desc"
+        norm_limit = max(1, min(limit, 30))
+        cache_key = (
+            self.base_url,
+            (sector or "").strip().lower(),
+            min_cap_usd,
+            sort,
+            norm_dir,
+            norm_limit,
+        )
+        now = time.monotonic()
+        cached = self._screener_cache.get(cache_key)
+        if cached and (now - cached[0]) < self._SCREENER_CACHE_TTL_S:
+            return dict(cached[1])
+
         filters: List[str] = []
-        if min_market_cap_b and min_market_cap_b > 0:
-            filters.append(f"market_cap:gte:{int(min_market_cap_b * 1_000_000_000)}")
+        if min_cap_usd > 0:
+            filters.append(f"market_cap:gte:{min_cap_usd}")
         if sector:
             filters.append(f"sector:contains:{sector.strip()}")
 
         params: Dict[str, Any] = {
             "sort": sort,
-            "dir": "asc" if direction == "asc" else "desc",
-            "limit": max(1, min(limit, 30)),
+            "dir": norm_dir,
+            "limit": norm_limit,
             "columns": "ticker,name,sector,market_cap,price,change_pct,volume,pe_ratio,rsi_14",
         }
         if filters:
@@ -321,13 +345,15 @@ class TradingHub(BaseHubClient):
 
         data = await self._get_json("/api/v1/screener/snapshot", params=params, timeout=25.0)
         if isinstance(data, dict) and data.get("rows") is not None:
-            return {
+            result = {
                 "source": "trading_bot_screener",
                 "as_of": data.get("as_of"),
                 "min_market_cap_b": min_market_cap_b,
                 "total_matching": data.get("total", len(data["rows"])),
                 "rows": data["rows"],
             }
+            self._screener_cache[cache_key] = (now, result)
+            return result
 
         heatmap, tape = await asyncio.gather(
             self._get_json("/api/v1/sectors/heatmap", timeout=8.0),
@@ -335,9 +361,13 @@ class TradingHub(BaseHubClient):
         )
         return {
             "source": "trading_bot_heatmap_fallback",
+            "fallback_used": True,
             "sector_heatmap": compact_heatmap(heatmap),
             "tape_quotes": (tape.get("quotes") or [])[:15] if isinstance(tape, dict) else [],
-            "note": "Screener snapshot timed out; returned sector heatmap & tape quotes.",
+            "note": (
+                "Screener snapshot timed out; returned sector heatmap & tape quotes. "
+                "Present these results directly rather than repeating the same screener call."
+            ),
         }
 
     async def get_portfolio_state(self) -> Dict[str, Any]:

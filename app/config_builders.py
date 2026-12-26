@@ -1214,7 +1214,7 @@ async def build_stock_report_config(message: str) -> dict:
     }
 
 
-async def build_crypto_card_config(message: str) -> Optional[dict]:
+async def build_crypto_card_config(message: str, range_: str = "30d") -> Optional[dict]:
     """Resolve a token from free text / symbol / contract → its price+chart card.
     Works for canonical coins (CoinGecko) AND unlisted microcaps (DexScreener +
     GeckoTerminal chart). None when nothing resolves anywhere (caller degrades)."""
@@ -1222,7 +1222,7 @@ async def build_crypto_card_config(message: str) -> Optional[dict]:
     ref = (ident or {}).get("ref") or (ident or {}).get("coin_id")
     if not ref:
         return None
-    snap = await _crypto_snapshot(ref)
+    snap = await _crypto_snapshot(ref, range_)
     return None if snap.get("is_error") else snap
 
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Set, Tuple
 
+from app.lib.crypto_patterns import CRYPTO_WORD_RE
 from app.harness.hooks import HarnessTurnContext
 from app.harness.registry import ToolRegistry
 
@@ -25,12 +26,16 @@ _ALWAYS_CORE: Tuple[str, ...] = (
 _DOMAIN_RULES: Tuple[Tuple[re.Pattern[str], Tuple[str, ...]], ...] = (
     (
         re.compile(
-            r"\b(stock|stocks|market|markets|ticker|tickers|spy|qqq|nasdaq|dow|s&p|vix|crypto|btc|eth|portfolio|"
-            r"watchlist|screener|earnings|fed|inflation|yield|macro|congress|insider|whale|buy|sell|bull|bear|"
+            r"\b(stock|stocks|market|markets|ticker|tickers|spy|qqq|nasdaq|dow|s&p|vix|"
+            r"portfolio|watchlist|screener|earnings|fed|inflation|yield|macro|congress|insider|whale|buy|sell|bull|bear|"
             r"nvda|aapl|msft|tsla|amzn|meta|goog|googl|amd|pltr|briefing|finance|trading)\b|\$[a-z]{1,5}\b",
             re.I,
         ),
-        ("market_briefing", "stock_analysis", "market_screener", "trading_portfolio", "smart_money_and_macro"),
+        ("market_briefing", "stock_analysis", "market_screener", "trading_portfolio", "smart_money_and_macro", "crypto_quote"),
+    ),
+    (
+        CRYPTO_WORD_RE,
+        ("crypto_quote", "market_briefing"),
     ),
     (
         re.compile(
@@ -51,7 +56,7 @@ _DOMAIN_RULES: Tuple[Tuple[re.Pattern[str], Tuple[str, ...]], ...] = (
     ),
     (
         re.compile(r"\b(note|notes|journal|obsidian|save\s+this|remember|link\s+notes?|my\s+notes)\b", re.I),
-        ("notes_search", "notes_get", "notes_create", "notes_update", "notes_link"),
+        ("notes_search", "notes_list", "notes_get", "notes_create", "notes_update", "notes_link"),
     ),
     (
         re.compile(r"\b(weather|forecast|temperature|rain|snow|humid|wind|degrees|celsius|fahrenheit)\b", re.I),

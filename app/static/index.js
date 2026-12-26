@@ -3324,21 +3324,17 @@ document.addEventListener("DOMContentLoaded", () => {
         // never keeps the user hostage behind a newly submitted prompt.
         clearSpeechQueue();
 
-        // Leave provider empty unless the user/dropdown picked an entry so the
-        // server discovers the live box via PREFERRED_AGENT_PROVIDERS + /v1/models.
+        // Leave provider and model empty when "Auto" is selected so the server
+        // can hedge across local boxes (DeepSeek + Qwen4) for fastest response.
         let provider = "";
         let model = "";
         if (elements.modelSelect) {
-            let selectValue = elements.modelSelect.value;
-            if (!selectValue && elements.modelSelect.options.length > 0) {
-                // Default to the first available model in the dropdown if none selected
-                selectValue = elements.modelSelect.options[0].value;
-            }
+            const selectValue = elements.modelSelect.value;
             if (selectValue) {
                 try {
                     const selected = JSON.parse(selectValue);
-                    provider = selected.provider;
-                    model = selected.model;
+                    provider = selected.provider || "";
+                    model = selected.model || "";
                 } catch (e) {
                     console.error("Failed to parse model select value", e);
                 }
@@ -4411,30 +4407,22 @@ document.addEventListener("DOMContentLoaded", () => {
             if (res.ok) {
                 const data = await res.json();
                 elements.modelSelect.innerHTML = "";
-                
-                const labelCounts = {};
-                data.models.forEach(m => {
-                    const lbl = m.label || m.model || '';
-                    labelCounts[lbl] = (labelCounts[lbl] || 0) + 1;
-                });
 
+                elements.modelSelect.appendChild(Object.assign(document.createElement("option"), {
+                    value: "", textContent: "Auto (Fastest Local)",
+                    title: "Automatically hedge across healthy local models (DeepSeek + Qwen4)",
+                }));
+                const labelCounts = {};
+                data.models.forEach(m => { const lbl = m.label || m.model || ''; labelCounts[lbl] = (labelCounts[lbl] || 0) + 1; });
                 data.models.forEach(m => {
-                    const option = document.createElement("option");
-                    option.value = JSON.stringify({ provider: m.provider, model: m.model });
                     const baseLabel = m.label || m.model || 'Unknown model';
-                    const displayLabel = labelCounts[baseLabel] > 1
-                        ? `${baseLabel} (${m.provider || m.endpoint || 'alt'})`
-                        : baseLabel;
-                    option.textContent = displayLabel;
-                    option.title = `${displayLabel} — ${m.model || ''}`;
-                    elements.modelSelect.appendChild(option);
+                    const displayLabel = labelCounts[baseLabel] > 1 ? `${baseLabel} (${m.provider || m.endpoint || 'alt'})` : baseLabel;
+                    elements.modelSelect.appendChild(Object.assign(document.createElement("option"), {
+                        value: JSON.stringify({ provider: m.provider, model: m.model }),
+                        textContent: displayLabel, title: `${displayLabel} — ${m.model || ''}`,
+                    }));
                 });
-                
-                if (data.models.length > 0 && elements.modelSelect.options.length > 0) {
-                    // /models already returns chat-capable models ordered by
-                    // PREFERRED_AGENT_PROVIDERS (vllm-2, vllm-4, vllm-5, vllm).
-                    elements.modelSelect.options[0].selected = true;
-                }
+                if (elements.modelSelect.options.length > 0) elements.modelSelect.options[0].selected = true;
             } else {
                 elements.modelSelect.innerHTML = '<option value="">Failed to load models</option>';
             }

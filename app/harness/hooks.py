@@ -17,6 +17,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from app.harness.json_repair import is_degenerate_prompt_echo, looks_like_tool_markup, strip_dangling_tool_markup
 from app.harness.registry import ToolRegistry, ToolSpec
 from app.harness.safety import validate_widget_html_safety
 
@@ -83,11 +84,20 @@ class HarnessTurnContext:
     user_facts_block: str = ""
     tool_history: List[ToolExecutionRecord] = field(default_factory=list)
     committed_widgets: List[CommittedWidget] = field(default_factory=list)
+    reserved_widget_ids: Dict[str, str] = field(default_factory=dict)
     emitted_open_apps: Set[str] = field(default_factory=set)
     repeat_counts: Dict[str, int] = field(default_factory=dict)
     total_tool_calls: int = 0
     pending_sse: List[str] = field(default_factory=list)
     canvas_mutated: bool = False
+
+    def record_committed_widget(self, widget: CommittedWidget) -> None:
+        """Record or replace a committed widget in place by `widget_id`."""
+        for idx, existing in enumerate(self.committed_widgets):
+            if existing.widget_id == widget.widget_id:
+                self.committed_widgets[idx] = widget
+                return
+        self.committed_widgets.append(widget)
 
     def emit_sse(self, payload: Dict[str, Any]) -> None:
         self.pending_sse.append(f"data: {json.dumps(payload, default=str)}\n\n")
@@ -106,7 +116,8 @@ class HarnessTurnContext:
             "web_search", "read_web_page", "get_news", "get_weather",
             "get_sports_scores", "market_briefing", "stock_analysis",
             "market_screener", "trading_portfolio", "smart_money_and_macro",
-            "notes_get", "notes_search", "wallgarden_library", "music_browse",
+            "crypto_quote", "notes_get", "notes_search", "notes_list",
+            "wallgarden_library", "music_browse",
         }
         return any(rec.tool in info_tools and not rec.is_error for rec in self.tool_history)
 
@@ -294,6 +305,10 @@ class HookPipeline:
 def _needs_fallback_synthesis(text: str, ctx: HarnessTurnContext) -> bool:
     if not text:
         return True
+    if looks_like_tool_markup(text):
+        return True
+    if (ctx.tool_history or ctx.committed_widgets) and is_degenerate_prompt_echo(text, ctx.user_message):
+        return True
     # Detect bare title echoes (e.g. "Mortal Kombat 2.") when we actually ran tools
     if len(text) < 28 and (ctx.tool_history or ctx.committed_widgets):
         bare = text.rstrip(".! ").lower()
@@ -341,13 +356,27 @@ def _collect_evidence_bits(ctx: HarnessTurnContext) -> List[str]:
     return bits
 
 
-def _widget_fallback_summary(w: CommittedWidget) -> str:
+def _widget_fallback_summary(w: CommittedWidget, ctx: Optional[HarnessTurnContext] = None) -> str:
+    def _clean_valid(raw: str) -> str:
+        cand = strip_dangling_tool_markup(raw).strip()
+        if not cand:
+            return ""
+        if ctx is None:
+            return "" if looks_like_tool_markup(cand) else cand
+        if _needs_fallback_synthesis(cand, ctx) or is_degenerate_prompt_echo(cand, ctx.user_message):
+            return ""
+        return cand
+
     if w.spoken_summary:
-        return w.spoken_summary
+        cleaned = _clean_valid(w.spoken_summary)
+        if cleaned:
+            return cleaned
     cfg = w.config or {}
     for key in ("answer", "overview"):
         if cfg.get(key):
-            return str(cfg[key]).strip()[:800]
+            cleaned = _clean_valid(str(cfg[key]).strip()[:800])
+            if cleaned:
+                return cleaned
     if w.widget_type == "mini_music_player":
         label = cfg.get("queueLabel") or cfg.get("genre") or "your music"
         return f"Started playing {label} in the Walkman player."
@@ -386,13 +415,14 @@ async def _synthesize_fallback_reply(ctx: HarnessTurnContext, llm_gateway: Any =
                 temperature=0.2,
                 max_tokens=400,
             )
-            if reply:
-                return reply
+            cleaned_reply = strip_dangling_tool_markup(reply or "").strip()
+            if cleaned_reply and not _needs_fallback_synthesis(cleaned_reply, ctx):
+                return cleaned_reply
         except Exception as e:
             logger.warning("Fallback reply LLM synthesis failed: %s", e)
 
     if ctx.committed_widgets:
-        return _widget_fallback_summary(ctx.committed_widgets[-1])
+        return _widget_fallback_summary(ctx.committed_widgets[-1], ctx=ctx)
     if ctx.emitted_open_apps:
         return f"Opened {', '.join(sorted(ctx.emitted_open_apps))} in a new tab."
     return "I couldn't gather enough verified data to answer that cleanly — could you rephrase or give me a little more detail?"

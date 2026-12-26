@@ -139,12 +139,17 @@ async def _hydrate_stock_card(cfg: Dict[str, Any], main: Any) -> Dict[str, Any]:
 
 
 async def _hydrate_crypto_card(cfg: Dict[str, Any], main: Any) -> Dict[str, Any]:
-    if not cfg.get("coin_id") or cfg.get("price") is not None:
+    if cfg.get("price") is not None and cfg.get("values"):
+        return cfg
+    raw_ref = str(cfg.get("coin_id") or cfg.get("symbol") or cfg.get("title") or "").strip()
+    if not raw_ref:
         return cfg
     try:
-        data = await main.crypto_card_data(str(cfg["coin_id"]))
+        data = await main.build_crypto_card_config(raw_ref, range_=str(cfg.get("range") or "30d"))
         if data and not data.get("is_error"):
-            return {**data, **cfg}
+            # Authoritative market data takes precedence over null/empty model placeholders.
+            overrides = {k: v for k, v in cfg.items() if k in ("title", "subtitle", "range") and v not in (None, "")}
+            return {**data, **overrides}
     except Exception as e:
         logger.warning("crypto_card hydration failed: %s", e)
     return cfg
@@ -168,13 +173,36 @@ def _hydrate_checklist(cfg: Dict[str, Any]) -> Dict[str, Any]:
         norm_items = []
         for it in raw_items:
             if isinstance(it, str) and it.strip():
-                norm_items.append({"text": it.strip(), "checked": False})
+                norm_items.append({"text": it.strip(), "done": False, "checked": False})
             elif isinstance(it, dict):
                 label = str(it.get("text") or it.get("title") or it.get("label") or "").strip()
                 if label:
-                    norm_items.append({"text": label, "checked": bool(it.get("checked", False))})
+                    is_done = bool(it.get("done", it.get("checked", False)))
+                    norm_items.append({"text": label, "done": is_done, "checked": is_done})
         cfg["items"] = norm_items
     cfg.setdefault("title", "Checklist")
+    return cfg
+
+
+def _sanitize_data_card_items(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """Ensure `data_card` items only carry valid http(s) URLs; move non-URL values into description."""
+    for key in ("items", "sources"):
+        raw = cfg.get(key)
+        if not isinstance(raw, list):
+            continue
+        cleaned = []
+        for it in raw:
+            if not isinstance(it, dict):
+                cleaned.append(it)
+                continue
+            item = dict(it)
+            raw_url = str(item.get("url") or "").strip()
+            if raw_url and not raw_url.lower().startswith(("http://", "https://")):
+                item.pop("url", None)
+                if raw_url != "#" and not item.get("description"):
+                    item["description"] = raw_url
+            cleaned.append(item)
+        cfg[key] = cleaned
     return cfg
 
 
@@ -470,6 +498,7 @@ async def _synthesize_recipe_card(cfg: Dict[str, Any], query_hint: str,
 async def _hydrate_data_card(cfg: Dict[str, Any], query_hint: str, main: Any) -> Dict[str, Any]:
     from app.utils import _data_card_prose
 
+    cfg = _sanitize_data_card_items(cfg)
     hint = query_hint or cfg.get("title", "")
     if _is_recipe_request(hint, cfg):
         answer = _data_card_prose(cfg)
@@ -602,12 +631,16 @@ async def commit_widget_to_canvas(
     widget_id: Optional[str] = None,
     req_seq: int = 0,
     user_message: str = "",
+    already_hydrated: bool = False,
 ) -> Tuple[str, Optional[str], str, Dict[str, Any]]:
-    """Hydrate, render, commit to live session canvas, and return `(resolved_id, sse_event, wtype, cfg)`."""
+    """Hydrate (unless already hydrated), render, commit to live session canvas, and return `(resolved_id, sse_event, wtype, cfg)`."""
     import app.main as main
     from app.canvas_manager import commit_canvas, remember_widget_recipe, remember_widget_subject
 
-    wtype, cfg = await hydrate_widget_config(widget_type, config, query_hint=user_message)
+    if already_hydrated:
+        wtype, cfg = widget_type, dict(config or {})
+    else:
+        wtype, cfg = await hydrate_widget_config(widget_type, config, query_hint=user_message)
     resolved_id = _resolve_widget_id(wtype, widget_id)
     if wtype == "custom":
         cfg = _persist_custom_widget(resolved_id, cfg)

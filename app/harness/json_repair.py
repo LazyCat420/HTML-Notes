@@ -15,11 +15,18 @@ _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
 _CODE_SPAN_RE = re.compile(r"```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]+`")
 _TOOL_CALL_TAG_RE = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.IGNORECASE | re.DOTALL)
 _UNCLOSED_TOOL_TAG_RE = re.compile(r"<tool_call\b[\s\S]*$", re.IGNORECASE)
-_TRAILING_TOOL_PREFIX_RE = re.compile(r"<tool_(?:c(?:a(?:l(?:l)?)?)?)?\s*$", re.IGNORECASE)
-_TOOL_MARKUP_PREFIX_RE = re.compile(
-    r"^\s*(?:<tool_call\b|```(?:json)?\s*\{\s*\"(?:name|widget_type)\"|\{\s*\"(?:name|widget_type)\")",
+_TRAILING_TOOL_PREFIX_RE = re.compile(
+    r"(?:<tool_(?:c(?:a(?:l(?:l)?)?)?)?|</?[|｜](?:d(?:s(?:m(?:l(?:[|｜])?)?)?)?)?)\s*$",
     re.IGNORECASE,
 )
+_DSML_TAG_RE = re.compile(r"</?[\s]*[|｜]DSML[|｜][\s\S]*?(?:>|$)", re.IGNORECASE)
+_DSML_BLOCK_RE = re.compile(r"</?[\s]*[|｜]DSML[|｜][\s\S]*$", re.IGNORECASE)
+_TOOL_MARKUP_PREFIX_RE = re.compile(
+    r"^\s*(?:<tool_call\b|</?[\s]*[|｜]DSML[|｜]|```(?:json)?\s*\{\s*\"(?:name|widget_type)\"|\{\s*\"(?:name|widget_type)\")",
+    re.IGNORECASE,
+)
+_DANGLING_FRAGMENT_START_RE = re.compile(r"^(?:'s\b|-[a-z]|[,;:\)\]\}])", re.IGNORECASE)
+_WORD_RE = re.compile(r"[a-z0-9]+", re.IGNORECASE)
 
 
 def _protected_code_spans(text: str) -> List[Tuple[int, int]]:
@@ -245,30 +252,113 @@ def parse_llm_json_object(
 
 
 def looks_like_tool_markup(text: str) -> bool:
-    """True if `text` starts with or contains unprotected tool-call markup outside code blocks."""
+    """True if `text` starts with or contains unprotected tool-call or DeepSeek DSML markup."""
     if not text:
         return False
     spans = _protected_code_spans(text)
-    for m in re.finditer(r"<tool_call\b", text, re.IGNORECASE):
-        if not _inside_any_span(m.start(), spans):
-            return True
+    for pattern in (r"<tool_call\b", r"</?[\s]*[|｜]DSML[|｜]"):
+        for m in re.finditer(pattern, text, re.IGNORECASE):
+            if not _inside_any_span(m.start(), spans):
+                return True
     if _TOOL_MARKUP_PREFIX_RE.match(text):
         return not _inside_any_span(0, spans) or text.lstrip().startswith("```")
     return False
 
 
 def strip_dangling_tool_markup(text: str) -> str:
-    """Remove unprotected unclosed `<tool_call...` or `<tool_c...` tails while preserving code blocks."""
+    """Remove unprotected `<tool_call...`, DeepSeek DSML tags, or partial tails while preserving code blocks."""
     if not text:
         return text
     spans = _protected_code_spans(text)
-    for m in re.finditer(r"<tool_call\b", text, re.IGNORECASE):
-        if not _inside_any_span(m.start(), spans):
-            return text[: m.start()].rstrip()
+    cut_at: Optional[int] = None
+    for pattern in (r"<tool_call\b", r"</?[\s]*[|｜]DSML[|｜]"):
+        for m in re.finditer(pattern, text, re.IGNORECASE):
+            if not _inside_any_span(m.start(), spans):
+                cut_at = m.start() if cut_at is None else min(cut_at, m.start())
+                break
+    if cut_at is not None:
+        return text[:cut_at].rstrip()
     tail_m = _TRAILING_TOOL_PREFIX_RE.search(text)
     if tail_m and not _inside_any_span(tail_m.start(), spans):
         return text[: tail_m.start()].rstrip()
     return text
+
+
+_UNRELATED_FACTUAL_Q_RE = re.compile(
+    r"^\s*(?:what(?:'s| is)|who(?:'s| is)|where(?:'s| is)|when (?:did|was))\s+(?:the\s+)?[a-z]",
+    re.IGNORECASE,
+)
+_Q_STOPWORDS = frozenset({
+    "what", "whats", "who", "whos", "where", "wheres", "when", "did", "was", "is",
+    "the", "a", "an", "of", "in", "on", "at", "for", "to", "my", "your", "you", "are",
+})
+
+
+_PARAM_CLARIFY_WORDS = frozenset({
+    "ticker", "symbol", "date", "time", "city", "location", "address", "recipient",
+    "name", "title", "url", "link", "query", "topic", "amount", "budget", "currency",
+    "coin", "token", "file", "note", "range", "period", "league", "team", "channel",
+    "playlist", "artist", "song", "genre", "company", "stock", "app", "service",
+})
+
+
+def _is_unrelated_factual_question(clean_reply: str, r_words: List[str], u_words: List[str]) -> bool:
+    """Catch canned unrelated factual questions (e.g. 'What is the capital of France?') while keeping clarifications."""
+    if not (clean_reply.endswith("?") and 4 <= len(r_words) <= 12 and _UNRELATED_FACTUAL_Q_RE.match(clean_reply)):
+        return False
+    low = clean_reply.lower()
+    if any(w in low for w in ("your ", " you ", "city are you", "prefer", "want", "need", "which ")):
+        return False
+    r_content = {w for w in r_words if w not in _Q_STOPWORDS}
+    if r_content & _PARAM_CLARIFY_WORDS:
+        return False
+    u_content = {w for w in u_words if w not in _Q_STOPWORDS}
+    return bool(r_content and u_content) and not (r_content & u_content)
+
+
+def is_degenerate_prompt_echo(reply: str, user_message: str) -> bool:
+    """Detect corrupted short tool-less replies that merely echo/continue the user prompt."""
+    clean_reply = " ".join((reply or "").split()).strip()
+    clean_user = " ".join((user_message or "").split()).strip()
+    if not clean_reply or looks_like_tool_markup(clean_reply):
+        return True
+    if len(clean_reply) > 160 or not clean_user:
+        return False
+    if _DANGLING_FRAGMENT_START_RE.match(clean_reply):
+        return True
+    low_r = clean_reply.lower().strip(" .?!\"'")
+    low_u = clean_user.lower().strip(" .?!\"'")
+    if not low_r:
+        return True
+    r_words = _WORD_RE.findall(low_r)
+    u_words = _WORD_RE.findall(low_u)
+    if not (r_words and u_words):
+        return False
+    if _is_unrelated_factual_question(clean_reply, r_words, u_words):
+        return True
+    if len(r_words) >= 2 and low_r == low_u:
+        return True
+    if len(r_words) >= 3 and low_r in low_u:
+        return True
+    u_set = set(u_words)
+    if len(r_words) == 1 and len(u_words) >= 5 and r_words[0] in u_set and " or " not in f" {low_u} ":
+        return True
+    overlap = sum(1 for w in r_words if w in u_set)
+    return 4 <= len(r_words) <= 14 and (overlap / len(r_words)) >= 0.8
+
+
+def clean_spoken_reply(text: str) -> str:
+    """Trim leaked unbalanced leading/trailing quotes from final spoken chat replies."""
+    s = (text or "").strip()
+    if not s:
+        return ""
+    if s.startswith('"') and s.endswith('"') and s.count('"') == 2:
+        s = s[1:-1].strip()
+    elif s.startswith('"') and s.count('"') % 2 == 1:
+        s = s[1:].lstrip()
+    elif s.endswith('"') and s.count('"') % 2 == 1:
+        s = s[:-1].rstrip()
+    return s
 
 
 def _normalize_inline_tool_payload(payload: Dict[str, Any], idx: int) -> Optional[Dict[str, Any]]:
