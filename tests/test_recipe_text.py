@@ -306,3 +306,67 @@ def test_score_quality_rejects_brown_sugar_numbered_ingredients():
     result = score_quality("pizza recipe", html)
     assert result["passed"] is False
     assert result["metrics"]["recipe"]["steps"] == 0
+
+
+def test_non_recipe_culinary_questions_rejected():
+    from app.recipe_text import _text_is_explicit_cooking_request
+
+    for question in (
+        "why does a recipe for pizza dough need cold fermentation?",
+        "why do recipes call for baking soda?",
+        "what is a good substitute for butter in baking?",
+        "I don't want a recipe, just tell me how long to boil eggs",
+    ):
+        assert _text_is_explicit_cooking_request(question) is False, question
+
+    for valid in (
+        "give me a pizza dough recipe with cold fermentation",
+        "chocolate cake recipe without eggs",
+        "How do I bake a cake and what temperature?",
+    ):
+        assert _text_is_explicit_cooking_request(valid) is True, valid
+
+
+def test_multi_component_pizza_recipe_parses_via_structural_fallback():
+    pizza = (
+        "**DOUGH (2 x 12-inch pizzas)**\n"
+        "- 500 g bread flour\n"
+        "- 325 g warm water\n"
+        "- 10 g fine sea salt\n"
+        "- 2 tsp instant yeast\n"
+        "- 1 tbsp olive oil\n\n"
+        "**SAUCE**\n"
+        "- 1 can (28 oz) San Marzano tomatoes\n"
+        "- 2 cloves garlic, minced\n"
+        "- 1 tbsp olive oil\n"
+        "- 1 tsp salt\n\n"
+        "**TOPPING**\n"
+        "- 8 oz fresh mozzarella, torn\n"
+        "- 1/4 cup grated Parmesan\n\n"
+        "1. Mix the flour, water, salt, and yeast into a shaggy dough and knead 8 minutes.\n"
+        "2. Cover and let rise for 1 to 2 hours until doubled in size.\n"
+        "3. Preheat the oven to 500°F with a pizza stone inside.\n"
+        "4. Stretch the dough into rounds, top with sauce and cheese, and bake at 500°F for 10 to 12 minutes.\n"
+    )
+    ingredients, steps = _recipe_sections(pizza)
+    assert len(ingredients) == 11
+    assert len(steps) == 4
+    assert _recipe_answer_is_substantive(pizza) is True
+
+
+def test_structural_fallback_handles_step_prefix_and_skips_notes():
+    recipe = (
+        "FOR THE BATTER\n"
+        "- 2 cups all-purpose flour\n"
+        "- 1 cup milk\n"
+        "- 2 tbsp melted butter\n\n"
+        "Step 1: Whisk the flour, milk, and melted butter in a bowl until smooth.\n"
+        "Step 2: Cook on a hot griddle for 2 minutes per side until golden.\n\n"
+        "## Notes\n"
+        "- 320 calories per serving\n"
+    )
+    ingredients, steps = _recipe_sections(recipe)
+    assert len(ingredients) == 3
+    assert len(steps) == 2
+    assert steps[0].startswith("1. Whisk")
+    assert _recipe_answer_is_substantive(recipe) is True

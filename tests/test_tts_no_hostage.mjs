@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import path from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
 
-const indexJs = fs.readFileSync(path.resolve('app/static/index.js'), 'utf8');
+const indexJs = fs.readFileSync(new URL('../app/static/index.js', import.meta.url), 'utf8');
 
 function extractSlice(src, startMarker, endMarker) {
   const s = src.indexOf(startMarker);

@@ -16,13 +16,38 @@ from app.intent_lexicon import (
     EVM_ADDR_RE,
     KNOWN_CRYPTO_MAJORS,
     MAJORS,
+    TIME_WINDOW_PHRASE_RE,
     VALID_SMART_MIXES,
     VIDEO_ASK_RE,
     has_ticker_token as _shared_has_ticker_token,
 )
 
-# ── Compound asks ────────────────────────────────────────────────────────────
+# ── Compound asks & negation ─────────────────────────────────────────────────
 _CONJUNCTION_RE = re.compile(r"\b(?:and|then|also|plus|as\s+well\s+as)\b", re.I)
+_COOKING_TEMP_CONTEXT_RE = re.compile(
+    r"\b(?:bake|baking|oven|roast(?:ing)?|recipes?|dough|hydration|cake|bread|"
+    r"internal|cook(?:ing)?|grill(?:ing)?|broil(?:ing)?|smoker?|preheat)\b",
+    re.I,
+)
+_WEATHER_STRICT_RE = re.compile(r"\b(?:weather|forecast)\b", re.I)
+_NEGATED_TARGET = (
+    r"(?:(?:a|an|the|any|more|another|me|us|my|stock|crypto|price|market|top|latest)\s+){0,3}"
+    r"(?:charts?|graphs?|plots?|recipes?|news|headlines?)"
+)
+_NEGATION_RE = re.compile(
+    rf"(?:"
+    rf"(?:^|\b(?:i|we|please)\s+)(?:don'?t|do\s+not|never|stop)\b"
+    rf"|\b(?:don'?t|do\s+not|not)\s+(?:show|give|make|open|pull|display|want|need|play|send|fetch|load|bring|create|build)\b"
+    rf"|\bstop\s+(?:showing|giving|making|opening|pulling|displaying|playing|sending|the\s+(?:charts?|recipes?|news)|charts?|recipes?|news)\b"
+    rf"|\b(?:no|not|without)\s+{_NEGATED_TARGET}\b"
+    rf")",
+    re.I,
+)
+
+
+def is_negated_request(text: str) -> bool:
+    """True when the utterance explicitly refuses or negates a fast-path widget."""
+    return bool(_NEGATION_RE.search((text or "").strip()))
 _ACTION_DOMAIN_PATTERNS = {
     "music": re.compile(
         r"\b(?:play(?:ing)?|listen(?:ing)?(?:\s+to)?|music|songs?|tracks?|"
@@ -62,11 +87,15 @@ def _has_finance_domain(segment: str) -> bool:
     )
 
 
-def _action_domains(segment: str) -> set:
+def _action_domains(segment: str, *, full_text: str = "") -> set:
     domains = {
         name for name, pattern in _ACTION_DOMAIN_PATTERNS.items()
         if pattern.search(segment)
     }
+    if ("weather" in domains
+            and not _WEATHER_STRICT_RE.search(segment)
+            and _COOKING_TEMP_CONTEXT_RE.search(full_text or segment)):
+        domains.discard("weather")
     if _has_finance_domain(segment):
         domains.add("finance")
     return domains
@@ -76,8 +105,8 @@ def is_compound_request(text: str) -> bool:
     """True when a conjunction joins two distinct requested action domains."""
     value = text or ""
     for match in _CONJUNCTION_RE.finditer(value):
-        left = _action_domains(value[:match.start()])
-        right = _action_domains(value[match.end():])
+        left = _action_domains(value[:match.start()], full_text=value)
+        right = _action_domains(value[match.end():], full_text=value)
         if left and right and left != right:
             return True
     return False
@@ -100,6 +129,7 @@ def is_recipe_prompt(text: str) -> bool:
     value = (text or "").strip()
     return bool(
         value
+        and not is_negated_request(value)
         and not is_compound_request(value)
         and not VIDEO_ASK_RE.search(value)
         and _text_is_explicit_cooking_request(value)
@@ -122,6 +152,7 @@ def is_news_prompt(text: str) -> bool:
     value = text or ""
     return bool(
         NEWS_WORD_RE.search(value)
+        and not is_negated_request(value)
         and not NEWS_EXCLUDE_RE.search(value)
         and not FINANCE_NEWS_RE.search(value)
         and not is_compound_request(value)
@@ -446,10 +477,34 @@ def _equity_symbols(text: str) -> set:
     return symbols
 
 
+_FINANCE_ANALYTICAL_RE = re.compile(
+    r"\b(?:why|should\s+i|worth\s+(?:buying|holding|investing)|analyst|"
+    r"price\s+target|explain|news|crashing|crash|drop|dropped|falling|fell|"
+    r"surge|surged|rally|moving|buy|sell|invest|valuation|earnings|"
+    r"forecast|predict|outlook)\b",
+    re.I,
+)
+
+
+def _is_bare_asset_window_ask(value: str) -> bool:
+    """True for compact '<ticker> <window>' asks like 'MSFT 10 years'."""
+    if not TIME_WINDOW_PHRASE_RE.search(value):
+        return False
+    residual = TIME_WINDOW_PHRASE_RE.sub(" ", value)
+    tokens = re.findall(r"\$?[A-Za-z0-9]+", residual)
+    return len(tokens) == 1 and (
+        bool(_equity_symbols(residual)) or bool(_crypto_asset_ids(residual))
+    )
+
+
 def chart_asset_kind(text: str) -> Optional[str]:
     """Return ``stock``/``crypto`` for a finance chart ask, else None."""
     value = text or ""
-    if not (CHART_WORD_RE.search(value) or PRICE_WORD_RE.search(value)):
+    if is_negated_request(value) or _FINANCE_ANALYTICAL_RE.search(value):
+        return None
+    if not (CHART_WORD_RE.search(value)
+            or PRICE_WORD_RE.search(value)
+            or _is_bare_asset_window_ask(value)):
         return None
     if CHART_EDIT_RE.search(value) or NONFIN_CHART_RE.search(value):
         return None

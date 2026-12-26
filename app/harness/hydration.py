@@ -50,6 +50,7 @@ from app.recipe_text import (  # noqa: F401 — re-exported for existing callers
     _text_is_explicit_cooking_request,
 )
 from app.widgets.factory import WIDGET_RENDERERS, generate_widget_html
+from app.widgets.versus_normalize import normalize_versus_card_config
 
 logger = logging.getLogger("html_notes.harness.hydration")
 
@@ -88,7 +89,7 @@ WIDGET_CATALOG: Tuple[Dict[str, Any], ...] = (
     {"type": "scoreboard", "description": "Live sports scores card", "is_singleton": False},
     {"type": "image", "description": "Visual image gallery (ONLY when pictures are requested or paired with an answer)", "is_singleton": False},
     {"type": "timeline", "description": "Chronological timeline card (title, events[])", "is_singleton": False},
-    {"type": "versus_card", "description": "Side-by-side comparison card", "is_singleton": False},
+    {"type": "versus_card", "description": "Side-by-side comparison card (title, subtitle?, entities:[{name, caption?, image?}], rows:[{label, values:[...], winner?: 0|1|null}], verdict?)", "is_singleton": False},
     {"type": "profile_card", "description": "Entity or person profile summary card", "is_singleton": False},
     {"type": "progress", "description": "Progress bar / tracker card", "is_singleton": False},
     {"type": "notes", "description": "Editable note viewer/editor card", "is_singleton": False},
@@ -198,6 +199,10 @@ async def _hydrate_weather(cfg: Dict[str, Any], main: Any) -> Dict[str, Any]:
     except Exception as e:
         logger.warning("weather hydration failed: %s", e)
     return cfg
+
+
+def _hydrate_versus_card(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    return normalize_versus_card_config(cfg)
 
 
 def _hydrate_checklist(cfg: Dict[str, Any]) -> Dict[str, Any]:
@@ -331,10 +336,9 @@ async def _hydrate_data_card(cfg: Dict[str, Any], query_hint: str, main: Any) ->
             synthesized = await _synthesize_recipe_card(cfg, hint, main)
             if synthesized is None:
                 raise ValueError(
-                    "Incomplete recipe data_card rejected: a recipe request must commit a "
-                    "substantive `answer` containing ingredients and numbered steps. "
-                    "`items`/`sources` are supporting links only — write "
-                    "the full recipe into `answer` and retry."
+                    "Recipe data_card requires '## Ingredients' (with measurements) and "
+                    "'## Steps' (with numbered instructions and bake temperature if baked) "
+                    "inside config.answer."
                 )
             return synthesized
         # Normalize prose carried in summary/overview so the quality floor and
@@ -376,6 +380,8 @@ async def hydrate_widget_config(
         cfg = await async_hydrators[wtype](cfg, main)
     elif wtype == "checklist":
         cfg = _hydrate_checklist(cfg)
+    elif wtype == "versus_card":
+        cfg = _hydrate_versus_card(cfg)
     elif wtype == "mini_music_player":
         cfg.setdefault("autoplay", True)
     elif wtype == "data_card":

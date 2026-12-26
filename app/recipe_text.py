@@ -120,9 +120,65 @@ _CALORIE_CONSTRAINT_RE = re.compile(
     re.I)
 
 
+_EXPLANATORY_QUESTION_RE = re.compile(
+    r"^\s*(?:why\s+(?:do|does|did|is|are|should|would|can)\b"
+    r"|explain\s+(?:why|the\s+(?:science|reason|difference))\b"
+    r"|what\s+(?:is\s+the\s+(?:science|reason|purpose|role|difference)\b|"
+    r"does\s+.{1,40}\s+do\s+in\b))",
+    re.I,
+)
+_SUBSTITUTION_QUESTION_RE = re.compile(
+    r"\b(?:good\s+)?(?:substitut(?:e|es|ion)|replacement)\s+for\b"
+    r"|\bwhat\s+(?:can|could|should)\s+i\s+(?:use|substitute)\s+(?:instead\s+of|for)\b",
+    re.I,
+)
+_NEGATED_RECIPE_RE = re.compile(
+    r"(?:^|\b(?:i|we|please)\s+)(?:don'?t|do\s+not|never|stop)\b"
+    r"|\b(?:don'?t|do\s+not)\s+(?:want|need|give|show|make)\b"
+    r"|\b(?:no|not|without)\s+(?:a\s+|an\s+|the\s+|any\s+)?recipes?\b",
+    re.I,
+)
+_COMPONENT_HEADING_RE = re.compile(
+    r"(?i)^\s*(?:>\s*)?(?:#{1,6}\s*)?[*_]*"
+    r"(?:for\s+the\s+[a-z][a-z\s/&'-]{1,30}"
+    r"|(?:dough|sauce|toppings?|crust|filling|marinade|batter|glaze|"
+    r"dressing|garnish|base|frosting)(?:\s+[a-z/&'-]+){0,2})"
+    r"[*_]*\s*(?:\([^)]*\))?[*_]*\s*:?\s*$"
+)
+_STEP_PREFIX_LINE_RE = re.compile(
+    r"(?i)^\s*(?:[*_]*)(?:step\s+(\d+)\s*[:.)\-]|(\d+)[.)])\s*(?:[*_]*)\s*(.*)$"
+)
+_INNER_STEP_PREFIX_RE = re.compile(r"(?i)^step\s+\d+\s*[:.)\-]\s*")
+_UNIT_RE = re.compile(
+    r"(?i)\b(?:cups?|tbsp|tablespoons?|tsp|teaspoons?|oz|ounces?|lbs?|pounds?|"
+    r"g|grams?|kg|ml|milliliters?|liters?|pinch(?:es)?|cloves?|cans?|"
+    r"slices?|stalks?|sprigs?|bunches?|handfuls?|packages?|sticks?|dash(?:es)?)\b"
+)
+_FALLBACK_STEP_VERB_RE = re.compile(
+    r"(?i)\b(?:brown|simmer|fry|saut[eé]|add|mix|stir|combine|bake|cook|"
+    r"boil|heat|whisk|beat|blend|chop|dice|mince|slice|peel|season|drain|"
+    r"rinse|preheat|roast|grill|serve|garnish|cover|cool|melt|fold|knead|"
+    r"pour|place|transfer|bring|reduce|toss|stretch|shape|spread|top|roll|"
+    r"press|let|allow|divide|brush|drizzle|sprinkle|assemble|layer|warm|"
+    r"dissolve|bloom|rest|chill|refrigerate|slide|remove|crush|mash|grate|"
+    r"shred|cut|trim|pat|coat|sear|braise|broil|steam|poach|whip|cream|"
+    r"sift|line|grease)\b"
+)
+_NON_VERB_FOOD_PHRASE_RE = re.compile(
+    r"(?i)\b(?:brown\s+sugar|baking\s+(?:powder|soda|chocolate|cocoa|mix|sheet|dish|pan|tray|paper)|"
+    r"whipping\s+cream|heavy\s+cream|sour\s+cream|cream\s+cheese|olive\s+oil|"
+    r"melted\s+butter|chopped\s+\w+|diced\s+\w+|minced\s+\w+|sliced\s+\w+|"
+    r"grated\s+\w+|shredded\s+\w+|crushed\s+\w+)\b"
+)
+
+
 def _text_is_explicit_cooking_request(text: str) -> bool:
     text = (text or "").strip()
     if not text or _FALSE_RECIPE_RE.search(text):
+        return False
+    if (_NEGATED_RECIPE_RE.search(text)
+            or _EXPLANATORY_QUESTION_RE.search(text)
+            or _SUBSTITUTION_QUESTION_RE.search(text)):
         return False
     if _DIRECT_NUTRITION_QUESTION_RE.search(text) or _text_has_non_cooking_intent(text):
         return False
@@ -183,6 +239,8 @@ def _recipe_heading_matches(raw: str, state: str) -> tuple:
     if ing and _STEP_VERB_RE.match(_strip_ingredient_heading_prefix(raw)):
         ing = None
     stp = _STEP_HEADING_RE.match(raw)
+    if stp and _STEP_PREFIX_LINE_RE.match(raw):
+        stp = None
     # Bare numbered lines inside steps are instructions (e.g.
     # "1. Gather Ingredients"), never a heading rollback. Explicit
     # headings (#, bold/italic, quote) do not match this pattern.
@@ -235,6 +293,61 @@ def _consume_ingredient_line(raw: str, state: str, ingredients: list,
     return state, numbered_ingredients
 
 
+def _is_fallback_cooking_step(body: str) -> bool:
+    cleaned = _NON_VERB_FOOD_PHRASE_RE.sub("", body or "").strip("*_ ")
+    if not cleaned or _ADVISORY_STEP_RE.match(cleaned) or _PLACEHOLDER_RE.search(cleaned):
+        return False
+    if _STEP_VERB_RE.match(cleaned):
+        return True
+    words = re.findall(r"[A-Za-z]{2,}", cleaned)
+    return len(words) >= 3 and bool(_FALLBACK_STEP_VERB_RE.search(cleaned))
+
+
+def _structural_recipe_fallback(
+    lines: list, need_ingredients: bool, need_steps: bool
+) -> tuple[list, list]:
+    """Recover ingredients/steps from component-headed or headingless recipes."""
+    fb_ingredients: list = []
+    fb_steps: list = []
+    in_other = False
+    in_steps = False
+    for raw in lines:
+        if _OTHER_SECTION_RE.match(raw):
+            in_other = True
+            in_steps = False
+            continue
+        if _STEP_HEADING_RE.match(raw) and not _STEP_PREFIX_LINE_RE.match(raw):
+            in_other = False
+            in_steps = True
+            continue
+        if _INGREDIENT_HEADING_RE.match(raw) or _COMPONENT_HEADING_RE.match(raw):
+            in_other = False
+            in_steps = False
+            continue
+        if _MARKDOWN_HEADING_RE.match(raw):
+            in_other = False
+            in_steps = False
+            continue
+        if in_other or not raw.strip():
+            continue
+        if need_ingredients and not in_steps and _BULLET_LINE_RE.match(raw):
+            cleaned = _clean_recipe_entry(raw)
+            if (cleaned and not _is_ingredient_metadata(cleaned)
+                    and not _ADVISORY_STEP_RE.match(cleaned)
+                    and not _PLACEHOLDER_RE.search(cleaned)
+                    and (_QUANTITY_RE.search(cleaned) or _UNIT_RE.search(cleaned))):
+                fb_ingredients.append(raw.strip())
+                continue
+        if need_steps:
+            match = _STEP_PREFIX_LINE_RE.match(raw)
+            if match:
+                num = match.group(1) or match.group(2)
+                body = _INNER_STEP_PREFIX_RE.sub("", match.group(3).strip()).strip("*_ ")
+                if _is_fallback_cooking_step(body):
+                    fb_steps.append(f"{num}. {body}")
+    return fb_ingredients, fb_steps
+
+
 def _recipe_sections(text: str) -> tuple[list, list]:
     lines = text.splitlines()
     has_step_heading = any(_STEP_HEADING_RE.match(line) for line in lines)
@@ -260,6 +373,13 @@ def _recipe_sections(text: str) -> tuple[list, list]:
                 has_step_heading)
         else:
             steps.append(raw.strip())
+    if not ingredients or not steps:
+        fb_ingredients, fb_steps = _structural_recipe_fallback(
+            lines, need_ingredients=not ingredients, need_steps=not steps)
+        if not ingredients:
+            ingredients = fb_ingredients
+        if not steps:
+            steps = fb_steps
     return ingredients, steps
 
 
@@ -275,9 +395,15 @@ def _substantive_ingredients(body: list) -> list:
             and not _is_ingredient_metadata(entry)]
 
 
+def _extract_numbered_step(line: str) -> str:
+    match = _STEP_PREFIX_LINE_RE.match(line)
+    if not match:
+        return ""
+    return _INNER_STEP_PREFIX_RE.sub("", match.group(3).strip()).strip("*_ ")
+
+
 def _substantive_steps(body: list) -> list:
-    numbered = [m.group(1).strip() for line in body
-                if (m := _NUMBERED_STEP_LINE_RE.match(line))]
+    numbered = [step for line in body if (step := _extract_numbered_step(line))]
     bullets = [m.group(1).strip() for line in body
                if (m := _BULLET_LINE_RE.match(line))]
     valid = lambda entries: [

@@ -168,8 +168,31 @@ class HookPipeline:
         not None, execution is skipped and `rejection_dict` is handed back to the
         model as the tool result.
         """
-        # 1. Total call budget
-        if ctx.total_tool_calls >= ctx.max_tool_calls:
+        # 1. Total call budget: reserve final research slot for canvas commit and grant
+        # canvas_upsert_widget dedicated commit/retry slots unaffected by errored research calls.
+        if tool_name == "canvas_upsert_widget":
+            errored_research = sum(
+                1 for rec in ctx.tool_history if rec.is_error and rec.tool != "canvas_upsert_widget"
+            )
+            effective_calls = max(0, ctx.total_tool_calls - errored_research)
+            if effective_calls >= (ctx.max_tool_calls + 2):
+                return None, None, {
+                    "is_error": True,
+                    "error": (
+                        f"Tool call budget reached ({ctx.max_tool_calls}). "
+                        "Synthesize your final response now from the data already collected."
+                    ),
+                }
+        elif not ctx.canvas_mutated and ctx.max_tool_calls >= 2 and ctx.total_tool_calls >= (ctx.max_tool_calls - 1):
+            return None, None, {
+                "is_error": True,
+                "error": (
+                    f"Research tool budget reached ({ctx.total_tool_calls}/{ctx.max_tool_calls}); "
+                    "remaining slots are reserved for rendering. Call `canvas_upsert_widget` now "
+                    "from the data already collected."
+                ),
+            }
+        elif ctx.total_tool_calls >= ctx.max_tool_calls:
             return None, None, {
                 "is_error": True,
                 "error": (

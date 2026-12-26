@@ -145,9 +145,11 @@ async def test_snippet_only_recipe_card_is_rejected_with_actionable_feedback(pat
         )
 
     message = str(excinfo.value)
-    assert "ingredients" in message.lower()
-    assert "steps" in message.lower()
-    assert "answer" in message.lower(), "feedback must tell the model what to fix"
+    assert "## Ingredients" in message
+    assert "## Steps" in message
+    assert "measurements" in message.lower()
+    assert "bake temperature" in message.lower()
+    assert "config.answer" in message, "feedback must tell the model what to fix"
 
 
 @pytest.mark.parametrize("answer", [

@@ -48,6 +48,7 @@ class CanvasUpsertWidgetArgs(BaseModel):
         description=(
             "Widget payload JSON object (hydrated server-side). Common shapes: "
             "data_card={title, overview, answer, items:[{title,url,description}]}; "
+            "versus_card={title, subtitle?, entities:[{name, caption?, image?}], rows:[{label, values:[...], winner?: 0|1|null}], verdict?}; "
             "checklist={title, items:[str]}; table={title, columns:[str], rows:[[...]]}; "
             "stock_card={symbol}; youtube_player={video_id, title, query}."
         ),

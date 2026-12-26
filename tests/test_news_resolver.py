@@ -167,5 +167,77 @@ def test_stalled_stub_consumes_one_budget_through_whole_news_pipeline(
     assert calls.count(GOOGLE_FAST) == 1
     assert calls.count(GOOGLE_SLOW) == 1
     assert urls["Fast primary story"] == FAST
-    assert urls["Stalled primary story"] == GOOGLE_SLOW
+    assert urls["Stalled primary story"] == ""
+    stalled_item = next(it for it in cfg["items"] if it["title"] == "Stalled primary story")
+    assert stalled_item["description"] == "Stalled summary."
     assert elapsed < 1.0
+
+
+def test_unresolved_google_news_stub_replaced_from_backup_pool(monkeypatch):
+    from app import content_quality as cq
+
+    rows = [
+        {"title": f"Story {i}", "url": f"https://ex.com/{i}", "image": "",
+         "meta": "Example", "snippet": f"Snippet {i}", "date": "", "category": "us"}
+        for i in range(9)
+    ]
+    rows[1]["url"] = GOOGLE_SLOW
+    rows[1]["meta"] = "news.google.com"
+    rows[8]["title"] = "Clean Backup Story"
+    rows[8]["url"] = "https://bbc.com/clean-backup"
+    rows[8]["meta"] = "bbc.com"
+
+    async def fake_news(topic, limit=8, category="", country=""):
+        return [dict(r) for r in rows]
+
+    async def noop_resolve(items, timeout=8.0):
+        return None
+
+    async def fake_llm(prompt, **kw):
+        return {
+            "overview": "Story 0 and Clean Backup Story happened.",
+            "items": [
+                {"index": i, "title": f"Story {i}" if i != 1 else "Clean Backup Story",
+                 "summary": f"Summary {i}."}
+                for i in range(8)
+            ],
+        }
+
+    monkeypatch.setattr(m, "news_search", fake_news, raising=False)
+    monkeypatch.setattr(cq, "rank_and_filter_content_items", lambda items: items)
+    monkeypatch.setattr(cb, "resolve_google_news_links", noop_resolve)
+    monkeypatch.setattr(m, "fast_llm_json", fake_llm, raising=False)
+
+    cfg = asyncio.run(cb.build_news_card("top stories", finance=False, general=True))
+    urls = [it["url"] for it in cfg["items"]]
+    assert all("news.google.com/" not in u for u in urls)
+    assert "https://bbc.com/clean-backup" in urls
+    assert len(cfg["items"]) == 8
+
+
+def test_unresolved_google_news_stub_resolves_backup_pool_within_budget():
+    from app.news_builder_helpers import replace_or_strip_google_news_stubs
+
+    items = [
+        {"title": "Clean", "url": FAST, "description": "Clean summary."},
+        {"title": "Stalled", "url": GOOGLE_SLOW, "description": "Stalled summary."},
+    ]
+    backup_pool = [
+        {"title": "Backup Stub", "url": GOOGLE_FAST, "description": "Backup summary."},
+    ]
+    resolved_batches = []
+
+    async def fake_resolve(pool):
+        resolved_batches.append([it["url"] for it in pool])
+        for it in pool:
+            if it["url"] == GOOGLE_FAST:
+                it["url"] = SLOW
+
+    replaced = asyncio.run(replace_or_strip_google_news_stubs(
+        items, backup_pool, resolve_fn=fake_resolve,
+    ))
+    assert replaced == 1
+    assert resolved_batches == [[GOOGLE_FAST]]
+    assert items[1]["url"] == SLOW
+    assert items[1]["title"] == "Backup Stub"
+

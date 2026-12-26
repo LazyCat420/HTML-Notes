@@ -173,3 +173,42 @@ def test_retailer_acquisition_and_tech_ma_headlines_not_filtered_as_shopping():
         "Tech deals rebound in Q4",
     ):
         assert nbh.is_shopping_deals_story({"title": headline}) is False, headline
+
+
+def test_apply_news_editor_strips_unresolved_google_stub_when_backup_exhausted():
+    from app import news_builder_helpers as nbh
+
+    items = [
+        {
+            "title": "Stalled Google Story",
+            "url": "https://news.google.com/rss/articles/CBMiDeadStub",
+            "image": "",
+            "meta": "AP",
+            "snippet": "Fallback snippet.",
+            "date": "",
+            "category": "us",
+        }
+    ]
+    data = {
+        "overview": "Stalled Google Story happened.",
+        "items": [{"index": 0, "title": "Stalled Google Story", "summary": "Clean editor summary."}],
+    }
+
+    async def noop_summarize(missing, display, deadline=None):
+        return ["" for _ in missing]
+
+    out_items, overview = asyncio.run(nbh.apply_news_editor_and_backfill(
+        items, [], data,
+        general=True, finance=False, gated=False,
+        topic="", display="Top Stories",
+        summarize_fn=noop_summarize,
+        backfill_budget_s=1.0,
+        strip_cites=lambda s: s,
+        grounded_fn=lambda o, its: bool(o),
+        section_label={"us": "US"},
+    ))
+    assert out_items[0]["url"] == ""
+    assert out_items[0]["title"] == "Stalled Google Story"
+    assert out_items[0]["description"] == "Clean editor summary."
+    assert overview == "Stalled Google Story happened."
+

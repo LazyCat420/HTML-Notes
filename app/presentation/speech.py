@@ -69,18 +69,33 @@ def split_sentences(text: Any) -> List[str]:
     return parts
 
 
+_DANGLING_TAIL_WORDS = frozenset({
+    "and", "or", "but", "a", "an", "the", "to", "of", "for", "with", "in",
+    "on", "at", "by", "as", "is", "are", "was", "were", "your", "its",
+    "their", "this", "that", "from", "into",
+})
+
+
 def trim_spoken_summary(
         text: Any, max_sentences: int = 2, max_words: int = 25) -> str:
     """Clamp spoken text to sentence and word limits on word boundaries."""
     if max_sentences <= 0 or max_words <= 0:
         return ""
-    clipped = " ".join(split_sentences(text)[:max_sentences]).strip()
+    sentences = split_sentences(text)[:max_sentences]
+    clipped = " ".join(sentences).strip()
     if not clipped:
         return ""
     words = clipped.split()
     if len(words) <= max_words:
         return clipped
-    short = " ".join(words[:max_words]).rstrip(",;:-")
+    if len(sentences) > 1:
+        first_words = sentences[0].split()
+        if 6 <= len(first_words) <= max_words:
+            return sentences[0]
+    clamped = words[:max_words]
+    while len(clamped) > 1 and clamped[-1].rstrip(",;:-").lower() in _DANGLING_TAIL_WORDS:
+        clamped.pop()
+    short = " ".join(clamped).rstrip(",;:-")
     return short if short.endswith((".", "!", "?")) else f"{short}…"
 
 

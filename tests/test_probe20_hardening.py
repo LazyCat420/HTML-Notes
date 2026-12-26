@@ -496,4 +496,231 @@ def test_closing_check_regressions():
     assert _widget_fallback_summary(w_open, ctx=ctx) == "Seattle is rainy today."
 
 
+def _patch_httpx(handler):
+    real_client = httpx.AsyncClient
+    transport = httpx.MockTransport(handler)
+    return patch(
+        "httpx.AsyncClient",
+        side_effect=lambda *a, **kw: real_client(transport=transport, **{k: v for k, v in kw.items() if k != "transport"}),
+    )
+
+
+@pytest.mark.asyncio
+async def test_harmony_tool_recovery_detection_and_failover():
+    from app.harness.json_repair import extract_inline_tool_calls
+    from app.harness.llm_gateway import reset_caches
+
+    harmony = 'to=functions.web_search  (commentary)  code:\n{"query":"NVDA Nvidia stock news December 26 2026","limit":8}'
+    assert looks_like_tool_markup(harmony) is True
+    assert looks_like_tool_markup('to=tool.stock_analysis {"symbol": "NVDA"}') is True
+    assert looks_like_tool_markup('(commentary) code:\n{"query":"nvda"}') is True
+    assert strip_dangling_tool_markup(f"Checking now. {harmony}") == "Checking now."
+    assert strip_dangling_tool_markup("Checking now. to=func") == "Checking now."
+
+    cleaned, calls = extract_inline_tool_calls(harmony, allowed_names={"web_search"})
+    assert cleaned == "" and len(calls) == 1
+    assert calls[0]["function"]["name"] == "web_search"
+    assert '"limit": 8' in calls[0]["function"]["arguments"]
+
+    # Disallowed or fenced Harmony call must not execute
+    _, disallowed = extract_inline_tool_calls(harmony, allowed_names={"canvas_read"})
+    assert disallowed == []
+    _, fenced = extract_inline_tool_calls(f"```\n{harmony}\n```", allowed_names={"web_search"})
+    assert fenced == []
+
+    # Gateway recovers split Harmony call across SSE deltas
+    reset_caches()
+    split_sse = (
+        'data: {"choices":[{"delta":{"content":"to=func"}}]}\n\n'
+        'data: {"choices":[{"delta":{"content":"tions.web_search  (commentary)  code:\\n"}}]}\n\n'
+        'data: {"choices":[{"delta":{"content":"{\\"query\\":\\"NVDA\\",\\"limit\\":4}"},"finish_reason":"stop"}]}\n\n'
+        'data: [DONE]\n\n'
+    )
+    bad_sse = 'data: {"choices":[{"delta":{"content":"to=functions.web_search (commentary) code: {broken"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+    ok_sse = 'data: {"choices":[{"delta":{"content":"NVDA is trading higher today."},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+    dell_body = {"text": split_sse}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        url = str(req.url)
+        if url == "http://dell2.test:8000/vllm-shim/qwen/v1/models":
+            return httpx.Response(200, json={"data": [{"id": "DeepSeek"}]})
+        if url == "http://jetson.test:8000/v1/models":
+            return httpx.Response(200, json={"data": [{"id": "Qwen4"}]})
+        if url == "http://dell2.test:8000/vllm-shim/qwen/v1/chat/completions":
+            return httpx.Response(200, text=dell_body["text"])
+        if url == "http://jetson.test:8000/v1/chat/completions":
+            return httpx.Response(200, text=ok_sse)
+        return httpx.Response(404)
+
+    gw = LLMGateway(las_url="http://dell2.test:8000", fallback_endpoints=["http://jetson.test:8000"])
+    tools = [{"type": "function", "function": {"name": "web_search", "parameters": {"type": "object"}}}]
+    with _patch_httpx(handler):
+        evs = [ev async for ev in gw.stream_chat([{"role": "user", "content": "NVDA news"}], tools=tools)]
+        tc_evs = [ev for ev in evs if ev.kind == "tool_call"]
+        assert len(tc_evs) == 1 and tc_evs[0].tool_calls[0]["function"]["name"] == "web_search"
+
+        # Malformed Harmony markup fails over to backup vLLM
+        dell_body["text"] = bad_sse
+        evs_fb = [ev async for ev in gw.stream_chat([{"role": "user", "content": "NVDA news"}], tools=tools)]
+        assert "".join(ev.text for ev in evs_fb if ev.kind == "text_delta") == "NVDA is trading higher today."
+
+
+@pytest.mark.asyncio
+async def test_streaming_inline_backticks_and_fenced_json_false_positive_fix():
+    import json
+    from app.harness.json_repair import is_position_in_open_code_span
+    from app.harness.llm_gateway import reset_caches
+
+    assert is_position_in_open_code_span("Use `<tool_call>", 5) is True
+    assert is_position_in_open_code_span("Use \\`<tool_call>", 6) is False
+    assert is_position_in_open_code_span("Use `x` <tool_call>", 8) is False
+
+    # User JSON examples with "name" alone must not be classified as tool markup
+    assert looks_like_tool_markup('```json\n{"name": "Alice", "email": "a@b.com"}\n```') is False
+    assert looks_like_tool_markup('{"name": "Alice", "email": "a@b.com"}') is False
+    assert looks_like_tool_markup('{"name": "web_search", "arguments": {"query": "nvda"}}') is True
+    assert looks_like_tool_markup('```json\n{"widget_type": "data_card", "config": {"title": "Hi"}}\n```') is True
+
+    reset_caches()
+    deltas = ["Use ", "`", "<tool_call>", "`", " to invoke a tool."]
+    closed_sse = "".join(
+        f'data: {json.dumps({"choices": [{"delta": {"content": d}}]})}\n\n' for d in deltas
+    ) + 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+    unclosed_sse = (
+        'data: {"choices":[{"delta":{"content":"Here is a stray "}}]}\n\n'
+        'data: {"choices":[{"delta":{"content":"`"}}]}\n\n'
+        'data: {"choices":[{"delta":{"content":"<tool_call>{\\"name\\":\\"web_search\\"}"}}]}\n\n'
+        'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+    )
+    chat_body = {"text": closed_sse}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if str(req.url).endswith("/v1/models"):
+            return httpx.Response(200, json={"data": [{"id": "Local-Model"}]})
+        return httpx.Response(200, text=chat_body["text"])
+
+    gw = LLMGateway(las_url="http://las.test:5591", fallback_endpoints=[])
+    tools = [{"type": "function", "function": {"name": "web_search", "parameters": {"type": "object"}}}]
+    with _patch_httpx(handler):
+        evs = [ev async for ev in gw.stream_chat([{"role": "user", "content": "how to invoke"}], tools=tools)]
+        assert "".join(ev.text for ev in evs if ev.kind == "text_delta") == "Use `<tool_call>` to invoke a tool."
+
+        # Genuinely unclosed stray backtick + <tool_call> still gets stripped on tool-less pass
+        chat_body["text"] = unclosed_sse
+        evs_unc = [ev async for ev in gw.stream_chat([{"role": "user", "content": "hi"}], tools=None)]
+        out_unc = "".join(ev.text for ev in evs_unc if ev.kind == "text_delta")
+        assert "<tool_call" not in out_unc
+
+
+def test_degenerate_echo_html_meta_and_search_query_fragments():
+    for bad in ("</br>", "<br>", "<br/>", "continue", "top-level answer", "answer", "response", "summary"):
+        assert is_degenerate_prompt_echo(bad, "Explain how sourdough works") is True
+    assert is_degenerate_prompt_echo(
+        "does cold fermentation make pizza dough better? science",
+        "why does a recipe for pizza dough need cold fermentation?",
+    ) is True
+    # Genuine clarifications & answers remain allowed
+    assert is_degenerate_prompt_echo("Which city are you in?", "Show me local weather") is False
+    assert is_degenerate_prompt_echo("What ticker symbol?", "Show me a stock chart") is False
+    assert is_degenerate_prompt_echo(
+        "Cold fermentation improves pizza dough flavor and gluten structure.",
+        "why does a recipe for pizza dough need cold fermentation?",
+    ) is False
+
+
+@pytest.mark.asyncio
+async def test_two_widget_cap_notice_quoted_fast_finish_and_tool_json_guard():
+    import json
+    from app import database
+    from app.harness.loop import AgentHarness
+    from app.harness.prompt import build_system_prompt
+    from app.harness.tools.trading_tools import StockAnalysisArgs
+
+    class _StubGateway:
+        def __init__(self, turns):
+            self._turns = list(turns)
+            self.calls = []
+
+        async def stream_chat(self, messages, **kwargs):
+            self.calls.append({"messages": list(messages), **kwargs})
+            for ev in (self._turns.pop(0) if self._turns else []):
+                yield ev
+
+        async def complete_text(self, messages, **kwargs):
+            return "NVDA is $140 and AMD is $120."
+
+    # Quoted bare-title summary must not trigger _fast_finish_spoken
+    ctx_q = HarnessTurnContext(session_id="s-q", user_message="NVDA stock")
+    ctx_q.record_committed_widget(
+        CommittedWidget(widget_id="stock-nvda", widget_type="stock_card", title="NVDA", spoken_summary='"NVDA"', turn_complete=True)
+    )
+    ctx_q.tool_history.append(ToolExecutionRecord(tool="canvas_upsert_widget", args={}, result={"widget_id": "stock-nvda"}))
+    assert _fast_finish_spoken(ctx_q, [{"function": {"name": "canvas_upsert_widget"}}], 0) == ""
+
+    # Prompt and tool schemas steer multi-asset comparisons toward place_card=false + versus_card
+    prompt_text = build_system_prompt(ctx_q)
+    assert "place_card=false" in prompt_text and "versus_card" in prompt_text
+    assert "versus_card" in StockAnalysisArgs.model_fields["place_card"].description
+    assert "versus_card" in CryptoQuoteArgs.model_fields["place_card"].description
+
+    # 2-widget cap appends role="user" synthesis note (never a second role="system")
+    sid = "sess-2w-cap"
+    database.create_chat_session(sid, "Two Widget Cap")
+    reg = register_all_tools()
+    raw_tool_json = '{"name": "canvas_upsert_widget", "arguments": {"widget_type": "data_card", "config": {"title": "Extra", "answer": "' + ("x" * 200) + '"}}}'
+    gw = _StubGateway([[
+        LLMStreamEvent(kind="text_delta", text=raw_tool_json),
+        LLMStreamEvent(kind="finish", finish_reason="stop"),
+    ]])
+    ctx = HarnessTurnContext(session_id=sid, user_message="Compare NVDA and AMD")
+    ctx.canvas_mutated = True
+    ctx.committed_widgets = [
+        CommittedWidget(widget_id="w1", widget_type="stock_card", title="NVDA", config={"overview": "NVDA is $140."}),
+        CommittedWidget(widget_id="w2", widget_type="stock_card", title="AMD", config={"overview": "AMD is $120."}),
+    ]
+    frames = [json.loads(raw[6:]) async for raw in AgentHarness(registry=reg, gateway=gw).run_turn(ctx) if raw.startswith("data: ")]
+    sent_msgs = gw.calls[0]["messages"]
+    assert sum(1 for m in sent_msgs if m.get("role") == "system") == 1
+    assert sent_msgs[-1]["role"] == "user" and "2-widget canvas limit" in sent_msgs[-1]["content"]
+    # Raw tool JSON >160 chars was NOT live-flushed to chat chunks
+    chunks = [f["content"] for f in frames if f.get("type") == "chunk"]
+    assert all('"name": "canvas_upsert_widget"' not in c for c in chunks)
+
+
+@pytest.mark.asyncio
+async def test_budget_reservation_for_canvas_upsert_and_stale_fast_model_eviction():
+    from app import llm as llm_mod
+    from app.harness.hooks import HookPipeline
+
+    reg = register_all_tools()
+    hooks = HookPipeline(reg)
+    ctx = HarnessTurnContext(session_id="s-budget", user_message="research topic", max_tool_calls=6)
+    ctx.total_tool_calls = 5  # max_tool_calls - 1, canvas not yet mutated
+    _, _, rej = await hooks.pre_tool(ctx, "web_search", {"query": "extra query"})
+    assert rej is not None and "canvas_upsert_widget" in rej["error"]
+
+    # max_tool_calls=1 still allows the first research call
+    ctx_one = HarnessTurnContext(session_id="s-one", user_message="quick lookup", max_tool_calls=1)
+    spec_one, _, rej_one = await hooks.pre_tool(ctx_one, "web_search", {"query": "quick"})
+    assert rej_one is None and spec_one is not None
+
+    # canvas_upsert_widget still allowed (and errored research calls do not starve it)
+    ctx.total_tool_calls = 7
+    ctx.tool_history = [ToolExecutionRecord(tool="read_web_page", args={}, result={"is_error": True}, is_error=True) for _ in range(3)]
+    spec, validated, rej_canvas = await hooks.pre_tool(
+        ctx, "canvas_upsert_widget", {"widget_type": "data_card", "config": {"title": "Summary", "answer": "Done."}}
+    )
+    assert rej_canvas is None and spec is not None and validated is not None
+
+    # fast_llm_json evicts stale cached model on non-200 response
+    stale_url = "http://stale-vllm.test:8000"
+    with (
+        patch.dict(llm_mod._fast_model, {stale_url: "Old-Model"}, clear=False),
+        _patch_httpx(lambda req: httpx.Response(404, text="model not found")),
+    ):
+        res = await llm_mod._fast_llm_json_one("return json", stale_url, 128, 5.0)
+        assert res is None
+        assert stale_url not in llm_mod._fast_model
+
+
 

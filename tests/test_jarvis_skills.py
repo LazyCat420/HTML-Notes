@@ -161,7 +161,7 @@ def test_classify_chart_requested_range():
     # 6mo has no crypto_card tab, so explicit unsupported ranges still defer.
     assert js.classify("chart of bitcoin 6mo") is None
     # Explicit windows we do not recognize must defer, not fetch a wrong default.
-    assert js.classify("show me a chart of NVDA over the last five years") is None
+    assert js.classify("show me a chart of NVDA over the last two years") is None
     assert js.classify("show me a chart of bitcoin over the last 5 years") is None
 
 
@@ -702,7 +702,7 @@ async def test_try_handle_unrecognized_explicit_range_defers_without_fetch(monke
 
     monkeypatch.setattr(main, "build_router_widget", fail_router)
     resp = await js.try_handle_jarvis_skill(
-        _req("show me a chart of NVDA over the last five years"), req_seq=14)
+        _req("show me a chart of NVDA over the last two years"), req_seq=14)
     assert resp is None
     assert called == []
 

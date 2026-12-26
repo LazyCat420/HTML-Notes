@@ -126,8 +126,8 @@ def test_compare_chart_is_never_coerced_to_stock_card():
 
 
 def test_router_builder_guards_the_converter_type():
-    start = BUILDERS_SRC.index('if wtype == "converter":')
-    branch = BUILDERS_SRC[start:BUILDERS_SRC.index('if wtype == "reminder":', start)]
+    start = BUILDERS_SRC.index('if widget_type == "converter":')
+    branch = BUILDERS_SRC[start:BUILDERS_SRC.index('if widget_type == "reminder":', start)]
     assert "is_conversion_ask" in branch
     assert "build_answer_config" in branch
 

@@ -3,7 +3,8 @@ import asyncio
 import logging
 import re
 
-from app import main
+from app.fast_prompts import is_google_news_stub
+from app.presentation.speech import first_sentences
 
 logger = logging.getLogger("app.main")
 
@@ -67,12 +68,14 @@ def stock_range_key(range_, valid_ranges=None) -> str:
         return None
     if valid_ranges is None:
         from app import config_builders as cb
+        from app import main
         valid_ranges = (getattr(main, "STOCK_RANGES", None)
                         or getattr(cb, "STOCK_RANGES", ()))
     return key if key in (valid_ranges or ()) else None
 
 
 def _main_or_cb(name: str):
+    from app import main
     fn = getattr(main, name, None)
     if fn is not None:
         return fn
@@ -284,11 +287,75 @@ async def _backfill_news_summaries(items: list, backup_pool: list, summaries: di
                 f"{len(missing)} summaries the editor skipped for {topic!r}")
 
 
+def _pop_clean_backup(backup_pool: list):
+    """Pop the first backup story whose URL is not an unresolved Google News stub."""
+    while backup_pool:
+        cand = backup_pool.pop(0)
+        if not is_google_news_stub(cand.get("url") or ""):
+            return cand
+    return None
+
+
+async def replace_or_strip_google_news_stubs(
+    items: list,
+    backup_pool: list,
+    *,
+    resolve_fn=None,
+    render_fn=None,
+) -> int:
+    """Replace unresolved Google News redirect stubs from backup_pool, or strip stub URLs."""
+    stub_idxs = [i for i, it in enumerate(items) if is_google_news_stub(it.get("url") or "")]
+    if not stub_idxs:
+        return 0
+    if backup_pool and resolve_fn is not None and any(
+        is_google_news_stub(it.get("url") or "") for it in backup_pool
+    ):
+        try:
+            await resolve_fn(backup_pool)
+        except Exception as e:
+            logger.info(f"[NEWS] backup pool link resolution skipped: {e}")
+    replaced = 0
+    for i in stub_idxs:
+        replacement = _pop_clean_backup(backup_pool)
+        if replacement is not None:
+            items[i] = render_fn(i, replacement) if render_fn is not None else replacement
+            replaced += 1
+        else:
+            items[i]["url"] = ""
+    return replaced
+
+
+def attach_overview_subtitle(result: dict, raw_overview) -> dict:
+    """Clamp overview to a word-boundary subtitle and preserve non-empty overview."""
+    strip_cites = _main_or_cb("_strip_citation_markers")
+    overview = strip_cites((raw_overview or "").strip())
+    result["subtitle"] = first_sentences(overview, count=1, limit=140)
+    if overview:
+        result["overview"] = overview
+    return result
+
+
+async def select_news_pool_and_clean_stubs(
+    items: list,
+    *,
+    general: bool,
+    finance: bool,
+    resolve_fn=None,
+) -> tuple[list, list]:
+    """Slice active stories + backup pool and replace/strip unresolved Google News stubs."""
+    item_pool = list(items)
+    selected = item_pool[:8 if (general and not finance) else 6]
+    backup_pool = item_pool[len(selected):]
+    await replace_or_strip_google_news_stubs(selected, backup_pool, resolve_fn=resolve_fn)
+    return selected, backup_pool
+
+
 async def apply_news_editor_and_backfill(items: list, backup_pool: list, data: dict, *,
                                          general: bool, finance: bool, gated: bool,
                                          topic: str, display: str, summarize_fn,
                                          backfill_budget_s: float, strip_cites,
-                                         grounded_fn, section_label: dict):
+                                         grounded_fn, section_label: dict,
+                                         resolve_fn=None):
     summaries = {}
     titles = {}
     replaced = set()
@@ -310,6 +377,15 @@ async def apply_news_editor_and_backfill(items: list, backup_pool: list, data: d
         display=display, summarize_fn=summarize_fn,
         backfill_budget_s=backfill_budget_s, section_label=section_label,
         editor_failed=editor_failed)
+    await replace_or_strip_google_news_stubs(
+        out_items,
+        backup_pool,
+        resolve_fn=resolve_fn,
+        render_fn=lambda i, it: render_news_item(
+            i, it, None, None, finance=finance, general=general,
+            section_label=section_label,
+        ),
+    )
     overview = ""
     if isinstance(data, dict) and data:
         overview = strip_cites((data.get("overview") or "").strip())

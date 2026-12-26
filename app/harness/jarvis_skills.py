@@ -222,7 +222,7 @@ async def _prepare_canvas_skill(
 _first_sentences = first_sentences
 def _sentence(text: str) -> str:
     text = (text or "").strip()
-    return text + "." if text and text[-1] not in ".!?" else text
+    return text + "." if text and text[-1] not in ".!?…" else text
 def _chart_title(cfg: Dict[str, Any]) -> str:
     return str(cfg.get("title") or cfg.get("name") or cfg.get("symbol") or "").strip()
 def _currency_symbol(code: Any) -> str:
@@ -264,7 +264,7 @@ def _canvas_reply(
 ) -> str:
     name = skill["skill"]
     if name == "recipe":
-        overview = str(cfg.get("subtitle") or cfg.get("overview") or "").strip()
+        overview = str(cfg.get("overview") or cfg.get("subtitle") or "").strip()
         if overview:
             spoken = trim_spoken_summary(overview)
             if spoken:

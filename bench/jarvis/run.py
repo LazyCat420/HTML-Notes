@@ -27,7 +27,7 @@ import sys
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional
 
 import httpx
 
@@ -40,6 +40,7 @@ try:  # imported as package (tests / python -m)
         score_quality,
         summarize_timings,
     )
+    from .suites import BenchCase, BenchTurn, FULL_SUITE, SWEET_SUITE, get_suite
 except ImportError:  # direct script execution: python bench/jarvis/run.py
     from core import (  # type: ignore[import-not-found] — direct script execution
         STANDARD_PROMPTS,
@@ -48,6 +49,13 @@ except ImportError:  # direct script execution: python bench/jarvis/run.py
         parse_sse_stream,
         score_quality,
         summarize_timings,
+    )
+    from suites import (  # type: ignore[import-not-found] — direct script execution
+        BenchCase,
+        BenchTurn,
+        FULL_SUITE,
+        SWEET_SUITE,
+        get_suite,
     )
 
 DEFAULT_BASE_URL = "http://10.0.0.16:8035"
@@ -110,15 +118,22 @@ def run_prompt(
     *,
     timeout: float = DEFAULT_TIMEOUT,
     client: Optional[httpx.Client] = None,
+    session_id: Optional[str] = None,
+    current_canvas: str = DEFAULT_CANVAS,
+    canvas_version: int = 0,
+    expected_kind: Optional[str] = None,
+    expected_entities: Optional[Iterable[str]] = None,
+    forbidden_widgets: Optional[Iterable[str]] = None,
+    forbid_bare_widgets: Optional[Iterable[str]] = None,
 ) -> Dict[str, Any]:
-    """Run one prompt against the live SSE endpoint in a fresh session."""
-    sid = f"bench-{uuid.uuid4().hex[:8]}"
+    """Run one prompt against the live SSE endpoint (fresh or shared session)."""
+    sid = session_id or f"bench-{uuid.uuid4().hex[:8]}"
     url = base_url.rstrip("/") + "/session/message"
     payload = {
         "session_id": sid,
         "message": prompt,
-        "current_canvas": DEFAULT_CANVAS,
-        "canvas_version": 0,
+        "current_canvas": current_canvas,
+        "canvas_version": canvas_version,
     }
     timed_lines: List[Any] = []
     status_code: Optional[int] = None
@@ -158,7 +173,15 @@ def run_prompt(
     if not collected["has_done"] and not error:
         error = "stream ended without done event"
     parsed = parse_component_html(component_html)
-    quality = score_quality(prompt, component_html, chat_text)
+    quality = score_quality(
+        prompt,
+        component_html,
+        chat_text,
+        expected_kind=expected_kind,
+        expected_entities=expected_entities,
+        forbidden_widgets=forbidden_widgets,
+        forbid_bare_widgets=forbid_bare_widgets,
+    )
     if error:
         quality["passed"] = False
     timings = summarize_timings(events, t0, t_end=t_end)
@@ -177,10 +200,44 @@ def run_prompt(
         "component_text": parsed["text"],
         "component_text_chars": len(parsed["text"]),
         "component_html_chars": len(component_html),
+        "component_html": component_html,
         "timings": timings,
         "event_count": len(events),
         "event_timeline": [_event_brief(ev, t0) for ev in events],
     }
+
+
+def run_case(
+    base_url: str,
+    case: BenchCase,
+    *,
+    timeout: float = DEFAULT_TIMEOUT,
+    client: Optional[httpx.Client] = None,
+) -> List[Dict[str, Any]]:
+    """Run all turns of a benchmark case on a single session."""
+    sid = f"bench-{uuid.uuid4().hex[:8]}"
+    canvas = DEFAULT_CANVAS
+    results: List[Dict[str, Any]] = []
+    for turn_idx, turn in enumerate(case.turns):
+        res = run_prompt(
+            base_url,
+            turn.prompt,
+            timeout=timeout,
+            client=client,
+            session_id=sid,
+            current_canvas=canvas,
+            canvas_version=turn_idx,
+            expected_kind=turn.expected_kind,
+            expected_entities=turn.expected_entities,
+            forbidden_widgets=turn.forbidden_widgets,
+            forbid_bare_widgets=turn.forbid_bare_widgets,
+        )
+        res["case_id"] = case.id
+        res["turn_index"] = turn_idx
+        if res.get("component_html"):
+            canvas = res["component_html"]
+        results.append(res)
+    return results
 
 
 TIMING_KEYS = (
@@ -222,7 +279,7 @@ def summarize_runs(runs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                     check_passes[check["name"]] = check_passes.get(check["name"], 0) + 1
         summary.append({
             "prompt": prompt,
-            "kind": classify_prompt(prompt),
+            "kind": items[0].get("kind") or classify_prompt(prompt),
             "runs": len(items),
             "quality_passed": sum(1 for r in items if r["quality"]["passed"]),
             "errors": sum(1 for r in items if r.get("error")),
@@ -293,33 +350,42 @@ def _print_summary_table(summary: List[Dict[str, Any]]) -> None:
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="JARVIS latency + quality sweet test")
     parser.add_argument("--base-url", default=DEFAULT_BASE_URL)
+    parser.add_argument("--suite", choices=("sweet", "full"), default="sweet",
+                        help="benchmark suite to run (default: sweet)")
     parser.add_argument("--prompts", nargs="+", default=None,
-                        help="prompts to run (default: standard 5-prompt set)")
+                        help="explicit prompts to run (overrides --suite)")
     parser.add_argument("--json-out", default=None, help="write full results JSON here")
     parser.add_argument("--repeat", type=int, default=1, help="repeat the prompt set N times")
     parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT)
     args = parser.parse_args(argv)
     if args.repeat < 1:
         parser.error("--repeat must be >= 1")
-    prompts = args.prompts or STANDARD_PROMPTS
+    if args.prompts:
+        cases: List[BenchCase] = [
+            BenchCase(id=f"custom_{i}", turns=(BenchTurn(p, expected_kind=""),))
+            for i, p in enumerate(args.prompts, 1)
+        ]
+    else:
+        cases = list(get_suite(args.suite))
+    prompts = [turn.prompt for case in cases for turn in case.turns]
 
     runs: List[Dict[str, Any]] = []
     with httpx.Client(timeout=httpx.Timeout(args.timeout)) as client:
         total = args.repeat * len(prompts)
         for rep in range(1, args.repeat + 1):
-            for prompt in prompts:
-                idx = len(runs) + 1
-                print(f"[{idx}/{total}] {prompt}", file=sys.stderr, flush=True)
-                result = run_prompt(args.base_url, prompt, timeout=args.timeout, client=client)
-                result["repeat_index"] = rep
-                runs.append(result)
-                qual = "PASS" if result["quality"]["passed"] else "FAIL"
-                t = result["timings"]
-                print(
-                    f"  -> {qual} total={_fmt_ms(t['total_ms'])}ms "
-                    f"ttfc={_fmt_ms(t['first_chunk_ms'])}ms widgets={_widgets_label(result)}",
-                    file=sys.stderr, flush=True,
-                )
+            for case in cases:
+                for turn_res in run_case(args.base_url, case, timeout=args.timeout, client=client):
+                    idx = len(runs) + 1
+                    print(f"[{idx}/{total}] {turn_res['prompt']}", file=sys.stderr, flush=True)
+                    turn_res["repeat_index"] = rep
+                    runs.append(turn_res)
+                    qual = "PASS" if turn_res["quality"]["passed"] else "FAIL"
+                    t = turn_res["timings"]
+                    print(
+                        f"  -> {qual} total={_fmt_ms(t['total_ms'])}ms "
+                        f"ttfc={_fmt_ms(t['first_chunk_ms'])}ms widgets={_widgets_label(turn_res)}",
+                        file=sys.stderr, flush=True,
+                    )
 
     print()
     _print_runs_table(runs)
@@ -335,7 +401,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     print(f"\n{len(runs) - len(failed)}/{len(runs)} runs passed quality")
     payload = {
         "benchmark": "jarvis-sweet-test",
-        "schema_version": 1,
+        "suite": "custom" if args.prompts else args.suite,
+        "schema_version": 2,
         "base_url": args.base_url,
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "environment": {"python": platform.python_version(), "platform": sys.platform},

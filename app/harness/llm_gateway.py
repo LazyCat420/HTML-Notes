@@ -26,6 +26,7 @@ from app.harness.json_repair import (
     extract_inline_tool_calls,
     is_degenerate_prompt_echo,
     is_position_in_code_span,
+    is_position_in_open_code_span,
     offered_tool_names,
     strip_dangling_tool_markup,
 )
@@ -36,7 +37,9 @@ logger = logging.getLogger("html_notes.harness.llm_gateway")
 _REAL_ASYNC_CLIENT = httpx.AsyncClient
 _DEFAULT_CONNECT_TIMEOUT_S = 3.0
 _DEFAULT_READ_TIMEOUT_S = 30.0
-_TOOL_TAG_PREFIXES = ("<tool_call", "<｜dsml｜", "</｜dsml｜", "<|dsml|", "</|dsml|")
+_TOOL_TAG_PREFIXES = (
+    "<tool_call", "<｜dsml｜", "</｜dsml｜", "<|dsml|", "</|dsml|", "to=functions.", "to=tool.",
+)
 
 _MODEL_CACHE: Dict[str, Tuple[float, List[str]]] = {}
 _ENDPOINT_LAST_FAILURE: Dict[str, float] = {}
@@ -104,20 +107,12 @@ def _parse_config_models(models_map: Dict[str, Any]) -> List[Dict[str, str]]:
 
 
 def _build_chat_payload(
-    *,
-    resolved_model: str,
-    messages: List[Dict[str, Any]],
-    tools: Optional[List[Dict[str, Any]]],
-    temperature: float,
-    max_tokens: int,
-    thinking: bool,
+    *, resolved_model: str, messages: List[Dict[str, Any]], tools: Optional[List[Dict[str, Any]]],
+    temperature: float, max_tokens: int, thinking: bool,
 ) -> Dict[str, Any]:
     payload: Dict[str, Any] = {
-        "model": resolved_model,
-        "messages": messages,
-        "temperature": temperature,
-        "max_tokens": max_tokens,
-        "stream": True,
+        "model": resolved_model, "messages": messages, "temperature": temperature,
+        "max_tokens": max_tokens, "stream": True,
         "chat_template_kwargs": {"enable_thinking": thinking, "thinking": thinking},
     }
     if tools:
@@ -126,16 +121,10 @@ def _build_chat_payload(
     return payload
 
 
-def _accumulate_tool_deltas(
-    tool_builders: Dict[int, Dict[str, Any]],
-    deltas: List[Dict[str, Any]],
-) -> None:
+def _accumulate_tool_deltas(tool_builders: Dict[int, Dict[str, Any]], deltas: List[Dict[str, Any]]) -> None:
     for tc in deltas:
         idx = int(tc.get("index", 0))
-        slot = tool_builders.setdefault(
-            idx,
-            {"id": "", "type": "function", "function": {"name": "", "arguments": ""}},
-        )
+        slot = tool_builders.setdefault(idx, {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
         if tc.get("id"):
             slot["id"] = str(tc["id"])
         fn = tc.get("function") or {}
@@ -161,20 +150,30 @@ def _parse_sse_chunk(raw_line: str) -> Optional[Dict[str, Any]]:
 
 
 def _split_safe_streaming_prefix(pending: str) -> Tuple[str, str]:
-    """Split `pending` into `(safe_to_emit, keep_tail)` so split `<tool_call` or DSML tags never leak."""
+    """Split `pending` into `(safe_to_emit, keep_tail)` so split tool, Harmony, or DSML tags never leak."""
     low = pending.lower()
     earliest = -1
     for prefix in _TOOL_TAG_PREFIXES:
-        idx = low.find(prefix)
-        if idx >= 0 and (earliest < 0 or idx < earliest):
-            earliest = idx
+        start = 0
+        while True:
+            idx = low.find(prefix, start)
+            if idx < 0:
+                break
+            if prefix.startswith("to=") and idx > 0 and low[idx - 1].isalnum():
+                start = idx + 1
+                continue
+            if earliest < 0 or idx < earliest:
+                earliest = idx
+            break
     if earliest >= 0:
         return pending[:earliest], pending[earliest:]
-    # Retain any trailing suffix that could be the start of a tool/DSML tag.
+    # Retain any trailing suffix that could be the start of a tool/Harmony/DSML tag.
     max_hold = min(len(pending), max(len(p) for p in _TOOL_TAG_PREFIXES) - 1)
     for k in range(max_hold, 0, -1):
         suffix = low[-k:]
         if any(p.startswith(suffix) for p in _TOOL_TAG_PREFIXES):
+            if suffix.startswith("t") and len(pending) > k and low[-k - 1].isalnum():
+                continue
             return pending[:-k], pending[-k:]
     return pending, ""
 
@@ -394,11 +393,7 @@ class LLMGateway:
         return advertised[0] if advertised else None
 
     def _consume_content_delta(
-        self,
-        content: str,
-        state: Dict[str, Any],
-        resolved_model: str,
-        base: str,
+        self, content: str, state: Dict[str, Any], resolved_model: str, base: str,
     ) -> List[LLMStreamEvent]:
         if state["holding_markup"]:
             state["held_parts"].append(content)
@@ -408,13 +403,16 @@ class LLMGateway:
         if any(low_tail.startswith(p) for p in _TOOL_TAG_PREFIXES):
             prefix_so_far = state["emitted_text"] + safe
             if is_position_in_code_span(prefix_so_far + tail, len(prefix_so_far)):
-                # Inside a fenced (``` or ~~~) or inline backtick code span: emit verbatim.
                 state["pending_tail"] = ""
                 state["emitted_text"] = prefix_so_far + tail
                 return self._emit_non_ws_delta(safe + tail, state, resolved_model, base)
+            in_open_code = is_position_in_open_code_span(prefix_so_far + tail, len(prefix_so_far))
             state["holding_markup"] = True
-            if "dsml" in low_tail:
-                state["saw_dsml"] = True
+            if not in_open_code:
+                if "dsml" in low_tail:
+                    state["saw_dsml"] = True
+                if low_tail.startswith(("to=functions.", "to=tool.")):
+                    state["saw_harmony"] = True
             state["pending_tail"] = ""
             state["held_parts"].append(tail)
             if safe:
@@ -428,12 +426,8 @@ class LLMGateway:
         return []
 
     async def _consume_sse_response(
-        self,
-        resp: httpx.Response,
-        base: str,
-        resolved_model: str,
-        tool_builders: Dict[int, Dict[str, Any]],
-        state: Dict[str, Any],
+        self, resp: httpx.Response, base: str, resolved_model: str,
+        tool_builders: Dict[int, Dict[str, Any]], state: Dict[str, Any],
     ) -> AsyncIterator[LLMStreamEvent]:
         async for raw_line in resp.aiter_lines():
             reason, content, tc_deltas, reasoning = _extract_choice_delta(_parse_sse_chunk(raw_line))
@@ -447,13 +441,7 @@ class LLMGateway:
             if tc_deltas:
                 _accumulate_tool_deltas(tool_builders, tc_deltas)
 
-    def _emit_non_ws_delta(
-        self,
-        text: str,
-        state: Dict[str, Any],
-        resolved_model: str,
-        base: str,
-    ) -> List[LLMStreamEvent]:
+    def _emit_non_ws_delta(self, text: str, state: Dict[str, Any], resolved_model: str, base: str) -> List[LLMStreamEvent]:
         """Buffer leading whitespace until substantive text arrives so whitespace-only streams fail over."""
         if not state["emitted_any"]:
             state["leading_ws"] += text
@@ -464,26 +452,68 @@ class LLMGateway:
         state["emitted_any"] = True
         return [LLMStreamEvent(kind="text_delta", text=text, model=resolved_model, endpoint=base)]
 
-    async def _stream_single_base(
+    def _flush_eof_buffers(
         self,
-        client: httpx.AsyncClient,
-        base: str,
+        state: Dict[str, Any],
+        assembled: List[Dict[str, Any]],
+        allowed_tools: set[str],
         resolved_model: str,
-        payload: Dict[str, Any],
+        base: str,
+    ) -> Tuple[List[LLMStreamEvent], List[Dict[str, Any]]]:
+        """Flush buffered tail/held markup at EOF, honoring closed inline code spans."""
+        events: List[LLMStreamEvent] = []
+        if state["pending_tail"]:
+            tail_text = state["pending_tail"]
+            prefix = state["emitted_text"]
+            full_tail = prefix + tail_text
+            if not is_position_in_code_span(full_tail, len(prefix)):
+                stripped_full = strip_dangling_tool_markup(full_tail)
+                stripped_tail = stripped_full[len(prefix) :] if stripped_full.startswith(prefix) else ""
+                if stripped_tail != tail_text:
+                    low_t = tail_text.lower()
+                    if any(tok in low_t for tok in ("dsml", "｜", "<|", "</|")):
+                        state["saw_dsml"] = True
+                    if "to=" in low_t:
+                        state["saw_harmony"] = True
+                tail_text = stripped_tail
+            if tail_text:
+                state["emitted_text"] += tail_text
+                events.extend(self._emit_non_ws_delta(tail_text, state, resolved_model, base))
+        if state["held_parts"]:
+            held_text = "".join(state["held_parts"])
+            prefix = state["emitted_text"]
+            full_text = prefix + held_text
+            in_closed_code = is_position_in_code_span(full_text, len(prefix))
+            if not in_closed_code:
+                low_held = held_text.lower()
+                if any(tok in low_held for tok in ("dsml", "｜dsml｜", "<|dsml|", "</|dsml|")):
+                    state["saw_dsml"] = True
+                if "to=functions." in low_held or "to=tool." in low_held:
+                    state["saw_harmony"] = True
+            recovered: List[Dict[str, Any]] = []
+            if not in_closed_code and not assembled and allowed_tools:
+                cleaned_full, recovered = extract_inline_tool_calls(full_text, allowed_names=allowed_tools)
+            else:
+                cleaned_full = full_text
+            if recovered:
+                assembled = recovered
+            cleaned_full = strip_dangling_tool_markup(cleaned_full)
+            remaining = cleaned_full[len(prefix) :] if cleaned_full.startswith(prefix) else cleaned_full
+            if remaining.strip() or (in_closed_code and remaining):
+                state["emitted_text"] += remaining
+                events.extend(self._emit_non_ws_delta(remaining, state, resolved_model, base))
+        return events, assembled
+
+    async def _stream_single_base(
+        self, client: httpx.AsyncClient, base: str, resolved_model: str, payload: Dict[str, Any],
     ) -> AsyncIterator[LLMStreamEvent]:
         """Stream one OpenAI `/v1/chat/completions` attempt; never fails over after emitting output."""
         url = f"{base.rstrip('/')}/v1/chat/completions"
         tool_builders: Dict[int, Dict[str, Any]] = {}
         state: Dict[str, Any] = {
-            "emitted_any": False,
-            "finish_reason": "",
-            "saw_reasoning": False,
-            "holding_markup": False,
-            "saw_dsml": False,
-            "held_parts": [],
-            "pending_tail": "",
-            "leading_ws": "",
-            "emitted_text": "",
+            "emitted_any": False, "finish_reason": "", "saw_reasoning": False,
+            "holding_markup": False, "saw_dsml": False, "saw_harmony": False,
+            "held_parts": [], "pending_tail": "", "leading_ws": "", "emitted_text": "",
         }
         allowed_tools = offered_tool_names(payload.get("tools"))
         try:
@@ -493,58 +523,31 @@ class LLMGateway:
                     _ENDPOINT_LAST_FAILURE[base] = time.time()
                     _MODEL_CACHE.pop(base, None)
                     raise _RetryableEndpointError(f"{base} HTTP {resp.status_code}: {body}")
-                async for ev in self._consume_sse_response(
-                    resp,
-                    base,
-                    resolved_model,
-                    tool_builders,
-                    state,
-                ):
+                async for ev in self._consume_sse_response(resp, base, resolved_model, tool_builders, state):
                     yield ev
 
-            if state["pending_tail"]:
-                tail_text = state["pending_tail"]
-                prefix = state["emitted_text"]
-                if not is_position_in_code_span(prefix + tail_text, len(prefix)):
-                    stripped_tail = strip_dangling_tool_markup(tail_text)
-                    if stripped_tail != tail_text and any(tok in tail_text.lower() for tok in ("dsml", "｜", "<|", "</|")):
-                        state["saw_dsml"] = True
-                    tail_text = stripped_tail
-                if tail_text:
-                    state["emitted_text"] += tail_text
-                    for ev in self._emit_non_ws_delta(tail_text, state, resolved_model, base):
-                        yield ev
             assembled = _finalize_tool_calls(tool_builders)
-            if state["held_parts"]:
-                held_text = "".join(state["held_parts"])
-                cleaned_text, recovered = (
-                    extract_inline_tool_calls(held_text, allowed_names=allowed_tools)
-                    if (not assembled and allowed_tools)
-                    else (held_text, [])
-                )
-                if recovered:
-                    assembled = recovered
-                cleaned_text = strip_dangling_tool_markup(cleaned_text)
-                if cleaned_text.strip():
-                    for ev in self._emit_non_ws_delta(cleaned_text, state, resolved_model, base):
-                        yield ev
+            eof_events, assembled = self._flush_eof_buffers(state, assembled, allowed_tools, resolved_model, base)
+            for ev in eof_events:
+                yield ev
             if assembled:
                 state["emitted_any"] = True
                 yield LLMStreamEvent(
                     kind="tool_call", tool_calls=assembled,
                     finish_reason=state["finish_reason"] or "tool_calls", model=resolved_model, endpoint=base,
                 )
-            if state["saw_dsml"] and not assembled and allowed_tools:
+            leaked_markup = state["saw_dsml"] or state["saw_harmony"]
+            if leaked_markup and not assembled and (allowed_tools or not state["emitted_any"]):
+                kind = "Harmony" if state["saw_harmony"] else "DSML"
                 raise _RetryableEndpointError(
-                    f"{base} ({resolved_model}) leaked raw DSML tool markup without executing a valid tool call"
+                    f"{base} ({resolved_model}) leaked raw {kind} tool markup without executing a valid tool call"
                 )
             if not state["emitted_any"]:
                 reason = state["finish_reason"] or "none"
                 note = " (reasoning exhausted budget)" if state["saw_reasoning"] else ""
                 raise _RetryableEndpointError(f"{base} returned no content or tool calls (finish_reason={reason}){note}")
             yield LLMStreamEvent(
-                kind="finish",
-                finish_reason=state["finish_reason"] or ("tool_calls" if assembled else "stop"),
+                kind="finish", finish_reason=state["finish_reason"] or ("tool_calls" if assembled else "stop"),
                 model=resolved_model, endpoint=base,
             )
         except (_RetryableEndpointError, asyncio.CancelledError):
@@ -557,18 +560,12 @@ class LLMGateway:
             raise _RetryableEndpointError(f"{base} transport error: {type(e).__name__}: {e}") from e
 
     async def _ordered_attempts(
-        self,
-        bases: List[str],
-        explicit_model: Optional[str],
-        client: httpx.AsyncClient,
+        self, bases: List[str], explicit_model: Optional[str], client: httpx.AsyncClient,
     ) -> List[Tuple[str, str]]:
         """Build `(base, model)` attempts from a single concurrent discovery pass, promoting a distinct backup model."""
         discovered: Dict[str, List[str]] = {}
         if len(bases) > 1:
-            results = await asyncio.gather(
-                *(self.discover_models(b, client=client) for b in bases),
-                return_exceptions=True,
-            )
+            results = await asyncio.gather(*(self.discover_models(b, client=client) for b in bases), return_exceptions=True)
             for base, res in zip(bases, results):
                 discovered[base] = res if isinstance(res, list) else []
         elif len(bases) == 1:
@@ -578,23 +575,18 @@ class LLMGateway:
         seen_bases: set[str] = set()
         if explicit_model:
             for base in bases:
-                mid = await self._resolve_endpoint_model(
-                    base, explicit_model, client, strict_explicit=True, advertised=discovered.get(base, [])
-                )
+                mid = await self._resolve_endpoint_model(base, explicit_model, client, strict_explicit=True, advertised=discovered.get(base, []))
                 if mid:
                     attempts.append((base, mid))
                     seen_bases.add(base)
         for base in bases:
             if base in seen_bases:
                 continue
-            mid = await self._resolve_endpoint_model(
-                base, explicit_model, client, strict_explicit=False, advertised=discovered.get(base, [])
-            )
+            mid = await self._resolve_endpoint_model(base, explicit_model, client, strict_explicit=False, advertised=discovered.get(base, []))
             if mid:
                 attempts.append((base, mid))
                 seen_bases.add(base)
-        # When hedging without an explicit model pin, promote the first distinct model to index 1
-        # so the hedge races two different backends/models (e.g. DeepSeek on dell2 vs Qwen4 on jetson).
+        # Promote the first distinct model to index 1 so hedging races two different backends/models.
         if not explicit_model and len(attempts) >= 3:
             primary_model = attempts[0][1]
             if attempts[1][1] == primary_model:
@@ -605,12 +597,7 @@ class LLMGateway:
         return attempts
 
     async def _collect_validated_attempt(
-        self,
-        client: httpx.AsyncClient,
-        base: str,
-        resolved_model: str,
-        payload: Dict[str, Any],
-        user_message: str,
+        self, client: httpx.AsyncClient, base: str, resolved_model: str, payload: Dict[str, Any], user_message: str,
     ) -> List[LLMStreamEvent]:
         """Collect one buffered tool-enabled attempt; any stream failure or echo is safely retryable."""
         events: List[LLMStreamEvent] = []
@@ -624,14 +611,11 @@ class LLMGateway:
                 elif ev.kind == "tool_call" and ev.tool_calls:
                     has_tools = True
         except LLMGatewayError as e:
-            # Output was buffered privately and never delivered to the caller, so failover is safe.
             raise _RetryableEndpointError(str(e)) from e
         if not has_tools and payload.get("tools"):
             joined = "".join(text_parts).strip()
             if is_degenerate_prompt_echo(joined, user_message):
-                raise _RetryableEndpointError(
-                    f"{base} ({resolved_model}) returned degenerate prompt-echo/markup without tool calls: {joined[:80]!r}"
-                )
+                raise _RetryableEndpointError(f"{base} ({resolved_model}) returned degenerate prompt-echo/markup without tool calls: {joined[:80]!r}")
         return events
 
     async def stream_chat(
@@ -657,22 +641,14 @@ class LLMGateway:
             if tools and attempts:
                 async def _run_one(base: str, resolved_model: str) -> List[LLMStreamEvent]:
                     payload = _build_chat_payload(
-                        resolved_model=resolved_model,
-                        messages=messages,
-                        tools=tools,
-                        temperature=temperature,
-                        max_tokens=max_tokens,
-                        thinking=thinking,
+                        resolved_model=resolved_model, messages=messages, tools=tools,
+                        temperature=temperature, max_tokens=max_tokens, thinking=thinking,
                     )
                     return await self._collect_validated_attempt(client, base, resolved_model, payload, user_msg)
 
                 try:
-                    # Hedge only when no explicit model is pinned and 2+ endpoints are live;
-                    # otherwise single/sequential attempts still get echo/DSML validation + failover.
                     hedge_delay = None if (not explicit_model and len(attempts) >= 2) else 3600.0
-                    outcome = await run_hedged_attempts(
-                        attempts, _run_one, _RetryableEndpointError, hedge_delay_s=hedge_delay
-                    )
+                    outcome = await run_hedged_attempts(attempts, _run_one, _RetryableEndpointError, hedge_delay_s=hedge_delay)
                     for ev in outcome.events:
                         if ev.kind == "finish":
                             ev.hedged = outcome.hedged
@@ -680,17 +656,12 @@ class LLMGateway:
                         yield ev
                     return
                 except _RetryableEndpointError as e:
-                    last_error = str(e)
-                    raise LLMGatewayError(last_error) from e
+                    raise LLMGatewayError(str(e)) from e
 
             for base, resolved_model in attempts:
                 payload = _build_chat_payload(
-                    resolved_model=resolved_model,
-                    messages=messages,
-                    tools=tools,
-                    temperature=temperature,
-                    max_tokens=max_tokens,
-                    thinking=thinking,
+                    resolved_model=resolved_model, messages=messages, tools=tools,
+                    temperature=temperature, max_tokens=max_tokens, thinking=thinking,
                 )
                 try:
                     async for ev in self._stream_single_base(client, base, resolved_model, payload):

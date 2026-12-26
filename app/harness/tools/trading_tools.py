@@ -24,7 +24,13 @@ class MarketBriefingArgs(BaseModel):
 class StockAnalysisArgs(BaseModel):
     symbol: str = Field(..., description="Stock ticker symbol (e.g. NVDA, AAPL, MSFT, SPY).")
     range_: str = Field(default="1mo", alias="range", description="Chart range: 1d, 5d, 1mo, 3mo, 6mo, 1y, 5y, max.")
-    place_card: bool = Field(default=True, description="Place an interactive stock_card on the canvas.")
+    place_card: bool = Field(
+        default=True,
+        description=(
+            "Place an interactive stock_card on the canvas. Pass false when comparing multiple stocks "
+            "so you can mount a single versus_card or multi_chart summarizing the comparison instead."
+        ),
+    )
 
     model_config = {"populate_by_name": True}
 
@@ -58,7 +64,10 @@ class CryptoQuoteArgs(BaseModel):
     range_: str = Field(default="30d", alias="range", description="Chart range: 1d, 7d, 30d, 1y, max.")
     place_card: bool = Field(
         default=True,
-        description="Mount live crypto_card widgets for up to 2 coins (for 3+ coins, returns data for a summary table/data_card).",
+        description=(
+            "Mount live crypto_card widgets for up to 2 coins (for 3+ coins, returns data for a summary table/data_card). "
+            "Pass false when comparing multiple coins so you can mount a single versus_card or multi_chart instead."
+        ),
     )
 
     model_config = {"populate_by_name": True}

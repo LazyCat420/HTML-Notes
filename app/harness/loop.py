@@ -172,8 +172,9 @@ def _fast_finish_spoken(
         (w.spoken_summary for w in reversed(candidates) if w.turn_complete and w.spoken_summary),
         "",
     )
-    if spoken and not _needs_fallback_synthesis(spoken, ctx):
-        return clean_spoken_reply(spoken)
+    cleaned = clean_spoken_reply(spoken)
+    if cleaned and not _needs_fallback_synthesis(cleaned, ctx):
+        return cleaned
     return ""
 
 
@@ -254,7 +255,7 @@ class AgentHarness:
                     continue
                 state.buffer.append(ev.text)
                 joined_buf = "".join(state.buffer)
-                if len(joined_buf) > threshold:
+                if len(joined_buf) > threshold and not looks_like_tool_markup(joined_buf):
                     state.buffer_flushed = True
                     state.streamed_live = True
                     state.buffer.clear()
@@ -388,6 +389,16 @@ class AgentHarness:
             for iteration in range(ctx.max_iterations):
                 state = _IterationState()
                 iter_tools = self._select_iter_tools(ctx, openai_tools, iteration)
+                if iter_tools is None and len(ctx.committed_widgets) >= 2 and iteration < (ctx.max_iterations - 1):
+                    # Use role="user" rather than a second role="system" message so vLLM Jinja templates accept it.
+                    messages.append({
+                        "role": "user",
+                        "content": (
+                            "The 2-widget canvas limit for this turn is reached and tools are now disabled. "
+                            "Write a concise final comparison or summary directly in 1-2 short sentences "
+                            "without announcing or attempting to create another card."
+                        ),
+                    })
                 async for line in self._stream_iteration(ctx, messages, iter_tools, state):
                     yield line
 

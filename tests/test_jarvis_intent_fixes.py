@@ -155,3 +155,88 @@ async def test_three_way_mixed_stock_comparison_defers_and_greeting_comma_resolv
         prepared = await js._prepare_canvas_skill(skill, req)
         assert prepared is not None, single
     assert [s["query"] for s in seen] == ["NVDA", "NVDA"]
+
+
+@pytest.mark.parametrize("prompt", [
+    "Don't show me the AAPL stock chart",
+    "do not show me a chart of NVDA",
+    "stop showing charts of BTC",
+    "no chart for AAPL please",
+    "explain bitcoin price without a chart",
+])
+def test_negated_chart_requests_defer(prompt):
+    assert ji.is_negated_request(prompt)
+    assert ji.chart_asset_kind(prompt) is None
+    assert ji.classify_prompt_bucket(prompt) == "other"
+
+
+@pytest.mark.parametrize("prompt", [
+    "I don't want a recipe, just tell me how long to boil eggs",
+    "not a recipe, just explain sourdough starter",
+    "no recipe please, just tips for boiling eggs",
+    "don't give me a pizza recipe",
+    "tell me how long to bake chicken without a recipe",
+])
+def test_negated_recipe_requests_defer(prompt):
+    assert ji.is_negated_request(prompt)
+    assert not ji.is_recipe_prompt(prompt)
+    assert ji.classify_prompt_bucket(prompt) == "other"
+
+
+@pytest.mark.parametrize("prompt", [
+    "don't show me news today",
+    "do not give me top headlines",
+    "stop the news",
+    "no news today",
+    "no headlines please",
+    "summarize my day without news",
+])
+def test_negated_news_requests_defer(prompt):
+    assert ji.is_negated_request(prompt)
+    assert not ji.is_news_prompt(prompt)
+    assert ji.classify_prompt_bucket(prompt) == "other"
+
+
+@pytest.mark.parametrize("prompt", [
+    "Why did NVDA stock price drop today?",
+    "Should I buy AAPL at this price?",
+    "Why is Bitcoin price crashing?",
+    "What is the analyst price target for TSLA?",
+    "Is MSFT stock worth buying at this price?",
+    "Explain why ETH price surged today",
+    "NVDA earnings and stock price outlook",
+])
+def test_analytical_and_advisory_finance_questions_defer(prompt):
+    assert ji.chart_asset_kind(prompt) is None
+    assert not ji.is_finance_chart_prompt(prompt)
+    assert ji.classify_prompt_bucket(prompt) == "other"
+
+
+@pytest.mark.parametrize("prompt,kind", [
+    ("show me a chart of bitcoin price", "crypto"),
+    ("NVDA 5d chart", "stock"),
+    ("AAPL 5y chart", "stock"),
+    ("MSFT 10 years", "stock"),
+    ("bitcoin price over the last 30 days", "crypto"),
+    ("BTC price", "crypto"),
+])
+def test_valid_chart_asks_remain_classified(prompt, kind):
+    assert ji.chart_asset_kind(prompt) == kind
+    assert ji.is_finance_chart_prompt(prompt)
+
+
+@pytest.mark.parametrize("prompt", [
+    "sourdough recipe with hydration ratios and baking temps",
+    "sourdough recipe with hydration ratios and baking temperatures",
+    "How do I bake a cake and what temperature?",
+    "chocolate cake recipe without eggs",
+])
+def test_cooking_temperature_and_ingredient_exclusions_stay_single_recipe(prompt):
+    assert not ji.is_compound_request(prompt)
+    assert ji.is_recipe_prompt(prompt)
+    assert ji.classify_prompt_bucket(prompt) == "recipe"
+
+
+def test_real_recipe_plus_weather_stays_compound():
+    assert ji.is_compound_request("bake a cake and check the weather forecast")
+    assert ji.is_compound_request("play jazz and show me the temperature outside")
