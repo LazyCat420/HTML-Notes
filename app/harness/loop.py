@@ -194,7 +194,7 @@ class AgentHarness:
             if ev.kind == "text_delta" and ev.text:
                 state.text_parts.append(ev.text)
                 if state.buffer_flushed:
-                    if iter_tools is not None and looks_like_tool_markup(ev.text):
+                    if iter_tools is not None and looks_like_tool_markup("".join(state.text_parts)):
                         continue
                     state.streamed_live = True
                     yield SSEFormatter.chunk_frame(ev.text)

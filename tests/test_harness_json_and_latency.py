@@ -347,6 +347,54 @@ async def test_fenced_tool_examples_are_never_executed_or_stripped_and_incomplet
 
 
 @pytest.mark.asyncio
+@respx.mock
+async def test_closing_check_edge_cases_for_inline_backticks_tilde_fences_live_flush_and_prefixed_arrays():
+    from app import database
+
+    # Prose-prefixed JSON array must be rejected instead of collapsing to first object (R4-F3)
+    parsed, err = parse_llm_json_object('Here is the config: [{"title":"Milk"},{"title":"Bread"},]', allow_truncated_strings=False)
+    assert parsed is None and err is not None
+
+    # Gateway preserves inline-backtick and tilde-fenced examples and strips `<tool_` at EOF (R4-F1, R4-F4)
+    reset_caches()
+    respx.get("http://las.test:5591/vllm-shim/qwen/v1/models").mock(
+        return_value=httpx.Response(200, json={"data": [{"id": "Local-Model"}]})
+    )
+    gw = LLMGateway(las_url="http://las.test:5591", fallback_endpoints=[])
+    rm_tools = [{"type": "function", "function": {"name": "canvas_remove_widget", "parameters": {"type": "object"}}}]
+
+    for sample in (
+        'Example: `<tool_call>{"name":"canvas_remove_widget","arguments":{"widget_id":"groceries"}}</tool_call>`',
+        '~~~xml\n<tool_call>{"name":"canvas_remove_widget","arguments":{"widget_id":"groceries"}}</tool_call>\n~~~',
+    ):
+        sse = f'data: {json.dumps({"choices": [{"delta": {"content": sample}, "finish_reason": "stop"}]})}\n\ndata: [DONE]\n\n'
+        respx.post("http://las.test:5591/vllm-shim/qwen/v1/chat/completions").mock(return_value=httpx.Response(200, text=sse))
+        evs = [ev async for ev in gw.stream_chat([{"role": "user", "content": "example"}], tools=rm_tools)]
+        assert not any(ev.kind == "tool_call" for ev in evs)
+
+    short_trunc_sse = 'data: {"choices":[{"delta":{"content":"Done. <tool_"},"finish_reason":"length"}]}\n\ndata: [DONE]\n\n'
+    respx.post("http://las.test:5591/vllm-shim/qwen/v1/chat/completions").mock(return_value=httpx.Response(200, text=short_trunc_sse))
+    short_evs = [ev async for ev in gw.stream_chat([{"role": "user", "content": "hi"}], tools=rm_tools)]
+    assert "".join(ev.text for ev in short_evs if ev.kind == "text_delta").strip() == "Done."
+
+    # Live streaming across buffer-flush threshold preserves fenced <tool_call> example (R4-F2)
+    sid = "sess-live-flush-fence"
+    database.create_chat_session(sid, "Live Flush Fence")
+    reg = register_all_tools()
+    intro = ("Introductory explanation sentence. " * 7) + "\n```xml\n"
+    tag_chunk = '<tool_call>{"name":"canvas_remove_widget","arguments":{"widget_id":"groceries"}}</tool_call>\n```'
+    gw_live = _FakeGateway([[
+        LLMStreamEvent(kind="text_delta", text=intro),
+        LLMStreamEvent(kind="text_delta", text=tag_chunk),
+        LLMStreamEvent(kind="finish", finish_reason="stop"),
+    ]])
+    ctx_live = HarnessTurnContext(session_id=sid, user_message="show long fenced example")
+    frames_live = [json.loads(raw[6:]) async for raw in AgentHarness(registry=reg, gateway=gw_live).run_turn(ctx_live) if raw.startswith("data: ")]
+    streamed_text = "".join(f["content"] for f in frames_live if f.get("type") == "chunk")
+    assert tag_chunk in streamed_text
+
+
+@pytest.mark.asyncio
 async def test_loop_recovers_inline_tool_call_using_shared_fake_gateway():
     from app import database
 

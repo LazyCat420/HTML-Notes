@@ -12,10 +12,10 @@ import re
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
-_CODE_SPAN_RE = re.compile(r"```[\s\S]*?(?:```|$)|`[^`\n]+`")
+_CODE_SPAN_RE = re.compile(r"```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]+`")
 _TOOL_CALL_TAG_RE = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.IGNORECASE | re.DOTALL)
 _UNCLOSED_TOOL_TAG_RE = re.compile(r"<tool_call\b[\s\S]*$", re.IGNORECASE)
-_TRAILING_TOOL_PREFIX_RE = re.compile(r"<tool_c(?:a(?:l(?:l)?)?)?\s*$", re.IGNORECASE)
+_TRAILING_TOOL_PREFIX_RE = re.compile(r"<tool_(?:c(?:a(?:l(?:l)?)?)?)?\s*$", re.IGNORECASE)
 _TOOL_MARKUP_PREFIX_RE = re.compile(
     r"^\s*(?:<tool_call\b|```(?:json)?\s*\{\s*\"(?:name|widget_type)\"|\{\s*\"(?:name|widget_type)\")",
     re.IGNORECASE,
@@ -203,10 +203,12 @@ def parse_llm_json_object(
         return direct, None
 
     cleaned = _strip_fences(stripped)
-    # Reject array-shaped input (valid, trailing-comma, or truncated) and other
-    # valid non-object JSON containers before span extraction so an array of
-    # objects never silently collapses to its first item.
-    if cleaned.lstrip().startswith("["):
+    # Reject array-shaped input (bare, prose-prefixed, trailing-comma, or truncated)
+    # and other valid non-object JSON containers before span extraction so an array
+    # of objects never silently collapses to its first item.
+    first_bracket = cleaned.find("[")
+    first_brace = cleaned.find("{")
+    if first_bracket >= 0 and (first_brace < 0 or first_bracket < first_brace):
         return None, "Arguments must be a JSON object."
     try:
         already_valid = json.loads(cleaned)
@@ -284,6 +286,11 @@ def _normalize_inline_tool_payload(payload: Dict[str, Any], idx: int) -> Optiona
         "type": "function",
         "function": {"name": name, "arguments": args_str},
     }
+
+
+def is_position_in_code_span(text: str, pos: int) -> bool:
+    """True when `pos` inside `text` falls within a protected fenced or inline code span."""
+    return _inside_any_span(pos, _protected_code_spans(text))
 
 
 def _inside_any_span(pos: int, spans: List[Tuple[int, int]]) -> bool:

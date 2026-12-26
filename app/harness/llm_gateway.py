@@ -23,6 +23,7 @@ import httpx
 
 from app.harness.json_repair import (
     extract_inline_tool_calls,
+    is_position_in_code_span,
     offered_tool_names,
     strip_dangling_tool_markup,
 )
@@ -175,16 +176,6 @@ def _split_safe_streaming_prefix(pending: str) -> Tuple[str, str]:
         if _TOOL_TAG_PREFIX.startswith(low[-k:]):
             return pending[:-k], pending[-k:]
     return pending, ""
-
-
-def _update_fence_state(text: str, state: Dict[str, Any]) -> None:
-    """Track whether emitted prose is currently inside a fenced Markdown code block."""
-    combined = state["fence_tail"] + text
-    count = combined.count("```")
-    if count % 2 == 1:
-        state["in_code_fence"] = not state["in_code_fence"]
-    rem = combined.split("```")[-1]
-    state["fence_tail"] = rem[-2:] if rem.endswith("`") else ""
 def _extract_choice_delta(chunk: Optional[Dict[str, Any]]) -> Tuple[str, str, list, str]:
     if not chunk:
         return "", "", [], ""
@@ -402,21 +393,24 @@ class LLMGateway:
             return []
         safe, tail = _split_safe_streaming_prefix(state["pending_tail"] + content)
         if tail.lower().startswith(_TOOL_TAG_PREFIX):
-            if safe:
-                _update_fence_state(safe, state)
-            if state["in_code_fence"]:
-                # Inside a fenced Markdown example: emit verbatim, never treat as a live tool call.
-                _update_fence_state(tail, state)
+            prefix_so_far = state["emitted_text"] + safe
+            if is_position_in_code_span(prefix_so_far + tail, len(prefix_so_far)):
+                # Inside a fenced (``` or ~~~) or inline backtick code span: emit verbatim.
                 state["pending_tail"] = ""
+                state["emitted_text"] = prefix_so_far + tail
                 return self._emit_non_ws_delta(safe + tail, state, resolved_model, base)
             state["holding_markup"] = True
             state["pending_tail"] = ""
             state["held_parts"].append(tail)
-            return self._emit_non_ws_delta(safe, state, resolved_model, base) if safe else []
-        if safe:
-            _update_fence_state(safe, state)
+            if safe:
+                state["emitted_text"] = prefix_so_far
+                return self._emit_non_ws_delta(safe, state, resolved_model, base)
+            return []
         state["pending_tail"] = tail
-        return self._emit_non_ws_delta(safe, state, resolved_model, base) if safe else []
+        if safe:
+            state["emitted_text"] += safe
+            return self._emit_non_ws_delta(safe, state, resolved_model, base)
+        return []
 
     async def _consume_sse_response(
         self,
@@ -473,8 +467,7 @@ class LLMGateway:
             "held_parts": [],
             "pending_tail": "",
             "leading_ws": "",
-            "in_code_fence": False,
-            "fence_tail": "",
+            "emitted_text": "",
         }
         allowed_tools = offered_tool_names(payload.get("tools"))
         try:
@@ -495,9 +488,11 @@ class LLMGateway:
 
             if state["pending_tail"]:
                 tail_text = state["pending_tail"]
-                if not state["in_code_fence"]:
+                prefix = state["emitted_text"]
+                if not is_position_in_code_span(prefix + tail_text, len(prefix)):
                     tail_text = strip_dangling_tool_markup(tail_text)
                 if tail_text:
+                    state["emitted_text"] += tail_text
                     for ev in self._emit_non_ws_delta(tail_text, state, resolved_model, base):
                         yield ev
             assembled = _finalize_tool_calls(tool_builders)
