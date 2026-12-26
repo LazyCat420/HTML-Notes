@@ -202,6 +202,15 @@ def _side_has_metrics(side: object) -> bool:
     return any(k not in ("name", "title", "caption", "subtitle", "image", "icon") and side.get(k) not in (None, "", [], {}) for k in side)
 
 
+def _has_overall_winner_row(rows: list) -> bool:
+    return any(
+        isinstance(r, dict)
+        and str(r.get("label") or "").strip().lower() == "overall"
+        and r.get("winner") is not None
+        for r in rows
+    )
+
+
 def normalize_versus_card_config(config: dict) -> dict:
     """Normalize alternative comparison shapes into canonical versus_card entities + rows."""
     cfg = dict(config or {})
@@ -210,8 +219,7 @@ def normalize_versus_card_config(config: dict) -> dict:
     has_side_metrics = any(_side_has_metrics(s) for s in raw_sides)
     has_list_aliases = any(isinstance(cfg.get(k), list) and cfg.get(k) for k in ("items", "criteria", "points", "comparisons"))
     has_unresolved_winner = (
-        cfg.get("winner") is not None
-        and not any(isinstance(r, dict) and r.get("winner") is not None for r in raw_rows_all)
+        cfg.get("winner") is not None and not _has_overall_winner_row(raw_rows_all)
     )
     if (
         len(entities) >= 2
@@ -240,7 +248,7 @@ def normalize_versus_card_config(config: dict) -> dict:
     rows.extend(_versus_rows_from_lists(cfg, entities))
 
     top_winner = _versus_resolve_winner(cfg.get("winner"), entities)
-    if top_winner is not None and rows and not any(r.get("winner") is not None for r in rows):
+    if top_winner is not None and rows and not _has_overall_winner_row(rows):
         rows.append({
             "label": "Overall",
             "values": ["Winner" if i == top_winner else "—" for i in range(len(entities))],

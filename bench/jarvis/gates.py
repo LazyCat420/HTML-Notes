@@ -104,7 +104,8 @@ def check_widget_restrictions(
 
 
 _SERVINGS_RE = re.compile(
-    r"(?i)\b(?:serves|yields?|makes)\s+(\d+(?:\.\d+)?)\b|\b(\d+(?:\.\d+)?)\s+servings?\b"
+    r"(?i)\b(?:serves|servings|yields?|makes)\s*[:=-]?\s*(\d+(?:\.\d+)?)\b"
+    r"|\b(\d+(?:\.\d+)?)\s+servings?\b"
 )
 _LEADING_QTY_RE = re.compile(
     r"^\s*(?:[-*•]\s*)?(\d+\s+\d+\s*/\s*\d+|\d+\s*/\s*\d+|\d+\s*[½¼¾⅓⅔]|[½¼¾⅓⅔]|\d+(?:\.\d+)?)"
@@ -113,10 +114,12 @@ _FRAC_MAP = {"½": 0.5, "¼": 0.25, "¾": 0.75, "⅓": 1 / 3, "⅔": 2 / 3}
 
 
 def _track_has_resource(track: Any) -> bool:
-    """Align with widgets.js asTrack: local needs path/id; YouTube needs id/youtubeId/youtube:// track_id."""
+    """Align with widgets.js asTrack: isYoutube=False uses path/id; YouTube uses id/youtubeId/youtube:// track_id."""
     if not isinstance(track, dict):
         return False
-    if any(isinstance(track.get(k), str) and track[k].strip() for k in ("path", "id", "youtubeId", "video_id")):
+    if track.get("isYoutube") is False:
+        return any(isinstance(track.get(k), str) and track[k].strip() for k in ("path", "id"))
+    if any(isinstance(track.get(k), str) and track[k].strip() for k in ("id", "youtubeId")):
         return True
     tid = track.get("track_id")
     return isinstance(tid, str) and tid.strip().lower().startswith("youtube://") and len(tid.strip()) > len("youtube://")
@@ -317,12 +320,13 @@ def _parse_qty_token(tok: str) -> Optional[float]:
             except ValueError:
                 return None
     if "/" in t:
-        parts = t.split()
+        norm = re.sub(r"\s*/\s*", "/", t)
+        parts = norm.split()
         try:
             if len(parts) == 2 and "/" in parts[1]:
                 num, den = parts[1].split("/", 1)
                 return float(parts[0]) + (float(num) / float(den) if float(den) else 0.0)
-            num, den = t.replace(" ", "").split("/", 1)
+            num, den = norm.split("/", 1)
             return float(num) / float(den) if float(den) else None
         except ValueError:
             return None
@@ -365,9 +369,11 @@ def check_followup_gates(
         prev_serv, prev_qty = _extract_yield_signals(prev_parsed)
         cur_serv, cur_qty = _extract_yield_signals(parsed)
         if prev_serv and cur_serv:
-            doubled = cur_serv >= prev_serv * 1.8
+            ratio = cur_serv / prev_serv
+            doubled = 1.8 <= ratio <= 2.25
         else:
-            doubled = bool(prev_qty > 0 and cur_qty >= prev_qty * 1.8)
+            ratio = (cur_qty / prev_qty) if prev_qty > 0 else 0.0
+            doubled = 1.8 <= ratio <= 2.25
         add("doubled_yield", doubled,
             f"servings {prev_serv}->{cur_serv}, qty_sum {prev_qty:.2f}->{cur_qty:.2f}")
 

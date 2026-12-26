@@ -26,7 +26,8 @@ from app.intent_lexicon import (
 _CONJUNCTION_RE = re.compile(r"\b(?:and|then|also|plus|as\s+well\s+as)\b", re.I)
 _COOKING_TEMP_CONTEXT_RE = re.compile(
     r"\b(?:bake|baking|oven|roast(?:ing)?|recipes?|dough|hydration|cake|bread|"
-    r"internal|cook(?:ing)?|grill(?:ing)?|broil(?:ing)?|smoker?|preheat)\b",
+    r"internal|safe\s+temp(?:erature)?s?|cook(?:ing)?|grill(?:ing)?|broil(?:ing)?|"
+    r"smoker?|preheat|chicken|beef|pork|turkey|steak|salmon|fish|meat|poultry)\b",
     re.I,
 )
 _WEATHER_STRICT_RE = re.compile(
