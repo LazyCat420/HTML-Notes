@@ -28,6 +28,10 @@ def _link_resolution_turn():
         _RESOLUTION_STATE.reset(token)
 
 
+# Public scope for callers that must keep their own function's code object.
+news_link_resolution_scope = _link_resolution_turn
+
+
 def news_link_resolution_turn(fn):
     """Run one news turn under a single shared link-resolution deadline/cache."""
     @functools.wraps(fn)

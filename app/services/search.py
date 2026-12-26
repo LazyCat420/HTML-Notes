@@ -3,7 +3,7 @@ import app.main as main
 sys.modules[__name__].__dict__.update(main.__dict__)
 from app.utils import _fetch_secret
 from app.config import execute_post_kwargs, scraper_headers
-from app.fast_prompts import news_link_resolution_turn
+from app.fast_prompts import news_link_resolution_scope
 from app.fast_prompts import resolve_google_news_links as _resolve_news_links
 from app.services.page_fetch import fetch_top_result_page_texts as fetch_top_result_page_texts
 
@@ -512,9 +512,39 @@ async def _shared_news_search(topic: str, limit: int, category: str = "",
     return items
 
 
-@news_link_resolution_turn
 async def news_search(topic: str, limit: int = 6, category: str = "",
                       country: str = "") -> list:
+    """Current headlines with real photos and summaries. Returns
+    [{title, url, image, meta, snippet, date, category?, consensus?, stub?}].
+
+    An EMPTY topic means "today's top headlines" and is a valid request, not a
+    missing argument. `category` narrows that to a section (world, business,
+    technology...) and is meaningless for a keyword search.
+
+    Order for a TOPIC:
+    1. The SHARED news_search tool in lazy-agent-service (~1s).
+    2. Google News RSS (~0.1s, reliable, keyless).
+    3. scraper-service news/DDG collector.
+    4. GDELT (keyless).
+    5. Generic web search.
+
+    Order for the TOP STORIES: tiers 1 and 2 only. Tiers 3-5 have no concept of
+    a headline — they are keyword searches, and the only way to use them for a
+    general ask is to invent a query. That is precisely the defect this path
+    was fixed for once already: the scraper tier searched the literal words
+    "news top stories" and the web tier "top news headlines", both of which
+    keyword-match roundup pages CONTAINING the phrase rather than returning the
+    news. They were fixed in tier 1 and left in place here, where they fire
+    only in the degraded state — the moment quality matters most. An empty
+    result is now the honest answer.
+    """
+    with news_link_resolution_scope():
+        return await _news_search_impl(
+            topic, limit, category=category, country=country)
+
+
+async def _news_search_impl(topic: str, limit: int = 6, category: str = "",
+                            country: str = "") -> list:
     """Current headlines with real photos and summaries. Returns
     [{title, url, image, meta, snippet, date, category?, consensus?, stub?}].
 

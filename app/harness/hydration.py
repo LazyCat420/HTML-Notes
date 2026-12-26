@@ -260,6 +260,9 @@ async def _synthesize_recipe_card(cfg: Dict[str, Any], query_hint: str,
                                   main: Any) -> Optional[Dict[str, Any]]:
     q = (query_hint or cfg.get("title") or "").strip()
     builder = getattr(main, "build_answer_config", None)
+    if not callable(builder):
+        from app import config_builders as _builders
+        builder = getattr(_builders, "build_answer_config", None)
     if not q or not callable(builder):
         return None
     try:
