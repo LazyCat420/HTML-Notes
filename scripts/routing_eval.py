@@ -47,6 +47,40 @@ PREFIX_TO_TYPE = {
     "music": "music", "video": "video", "youtube": "video", "live": "video",
     "news": "news", "stock-news": "stock_news", "stock-report": "stock_news",
 }
+_JARVIS_SKILL_TO_TYPE = {
+    "news": "news", "stock_news": "stock_news",
+    "music": "music", "recipe": "data_card",
+}
+_JARVIS_WIDGET_TO_TYPE = {
+    "mini_music_player": "music", "data_card": "data_card",
+}
+
+
+def _jarvis_skill_type(debug):
+    skill = str(debug.get("skill") or "").strip()
+    widget_type = str(debug.get("widget_type") or "").strip()
+    if skill in _JARVIS_SKILL_TO_TYPE:
+        return _JARVIS_SKILL_TO_TYPE[skill]
+    return _JARVIS_WIDGET_TO_TYPE.get(
+        widget_type, widget_type or skill or "jarvis-skill")
+
+
+def route_from_debug(debug):
+    """Map a first debug frame to (widget type, query, live) for scoring."""
+    debug = debug or {}
+    path = debug.get("path")
+    if path == "fast-path":
+        got_type = ("open_app" if debug.get("widget_type") == "open_app" else
+                    PREFIX_TO_TYPE.get(debug.get("id_prefix"), debug.get("id_prefix")))
+        return got_type, debug.get("query") or "", None
+    if path == "router":
+        got_type = (debug.get("widgets") or [None])[0]
+        got_query = (debug.get("queries") or [""])[0] or ""
+        got_live = ((debug.get("modifiers") or [{}])[0] or {}).get("live")
+        return got_type, got_query, got_live
+    if path == "jarvis-skill":
+        return _jarvis_skill_type(debug), debug.get("query") or "", None
+    return path or "agent", "", None
 
 
 def score(row, got_type, got_kind, got_query, got_live=None):
@@ -137,18 +171,8 @@ def run_system(rows):
                 if ev.get("type") == "done":
                     break
         debug = debug or {}
-        if debug.get("path") == "fast-path":
-            got_type = ("open_app" if debug.get("widget_type") == "open_app" else
-                        PREFIX_TO_TYPE.get(debug.get("id_prefix"), debug.get("id_prefix")))
-            got_query = debug.get("query") or ""
-            got_live = None
-        elif debug.get("path") == "router":
-            got_type = (debug.get("widgets") or [None])[0]
-            got_query = (debug.get("queries") or [""])[0] or ""
-            got_live = ((debug.get("modifiers") or [{}])[0] or {}).get("live")
-        else:
-            got_type, got_query, got_live = debug.get("path") or "agent", "", None
-        got_kind = (cfg or {}).get("kind", "")
+        got_type, got_query, got_live = route_from_debug(debug)
+        got_kind = (cfg or {}).get("kind", "") or (debug.get("kind") or "")
         if cfg and cfg.get("genre"):
             got_query = cfg["genre"]
         ok, parts = score(row, got_type, got_kind, got_query, got_live)

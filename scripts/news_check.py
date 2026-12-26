@@ -34,6 +34,15 @@ os.environ.setdefault("DATABASE_URL", "data/news_check.db")
 from app import main as m  # noqa: E402
 
 
+def _is_news_debug(dbg: dict) -> bool:
+    """Accept legacy news fast-path frames and the newer jarvis-skill frame."""
+    if dbg.get("id_prefix") in ("news", "stock-news"):
+        return True
+    return (dbg.get("path") == "jarvis-skill"
+            and dbg.get("skill") in ("news", "stock_news")
+            and dbg.get("widget_type") == "data_card")
+
+
 def turn(host, ask, timeout):
     sid = f"newscheck-{uuid.uuid4().hex[:8]}"
     t0 = time.time(); html = ""; dbg = {}; chunks = []
@@ -98,7 +107,7 @@ def main():
             match = sorted(m._entity_tokens(answer) & m._entity_tokens(rest))[:5]
             checks += [
                 ("exactly 1 widget", len(cards) == 1),
-                ("news id_prefix", prefix in ("news", "stock-news")),
+                ("news id_prefix", _is_news_debug(dbg)),
                 ("subtitle is provenance", bool(re.match(r"^\d+ stories", subtitle))),
                 ("subtitle != answer", subtitle != answer and bool(answer)),
                 ("no PR-spam signature", not spam),

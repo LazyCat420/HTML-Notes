@@ -6,8 +6,37 @@ from app.list_config import build_list_config
 sys.modules[__name__].__dict__.update(main.__dict__)
 from app.config import scraper_request_kwargs
 from app.fast_prompts import answer_request as _answer_request
+from app.fast_prompts import LINK_RESOLUTION_ATTEMPTED, news_link_resolution_turn
 from app.fast_prompts import news_instruction as _news_instruction
 from app.services.page_fetch import fetch_top_result_page_texts
+from app.services.search import resolve_google_news_links
+
+# Stock-style asks that have an equivalent CoinGecko window. 6mo is deferred
+# because _CRYPTO_RANGES has no 180-day key.
+_CRYPTO_RANGE_ALIASES = {"5d": "7d", "1mo": "30d", "3mo": "90d"}
+
+
+def _stock_range_key(range_) -> Optional[str]:
+    if range_ is None:
+        return None
+    key = str(range_).strip()
+    if not key:
+        return None
+    valid = getattr(main, "STOCK_RANGES", None) or globals().get("STOCK_RANGES", ())
+    return key if key in valid else None
+
+
+def _crypto_range_key(range_) -> Optional[str]:
+    if range_ is None:
+        return None
+    key = str(range_).strip()
+    if not key:
+        return None
+    valid = getattr(main, "_CRYPTO_RANGES", None) or globals().get("_CRYPTO_RANGES", {})
+    if key in valid:
+        return key
+    return _CRYPTO_RANGE_ALIASES.get(key)
+
 
 async def build_stock_compare_config(symbols: list, range_: str = "6mo") -> Optional[dict]:
     """N tickers → ONE multi-series Chart.js config for the chart widget.
@@ -486,6 +515,18 @@ async def _summarize_sources_individually(items: list, topic: str,
     return list(await asyncio.gather(*(summarize_single_article(article) for article in items)))
 
 
+def _normalise_news_preserving_links(raw_items: list, norm_fn) -> list:
+    """Normalise provider rows while keeping the resolver's attempt marker."""
+    out = []
+    for raw in raw_items or []:
+        item = norm_fn(raw)
+        if isinstance(raw, dict) and raw.get(LINK_RESOLUTION_ATTEMPTED):
+            item[LINK_RESOLUTION_ATTEMPTED] = True
+        out.append(item)
+    return out
+
+
+@news_link_resolution_turn
 async def build_news_card(message: str, *, finance: bool = False,
                           general: Optional[bool] = None,
                           depth: str = "card",
@@ -633,11 +674,11 @@ async def build_news_card(message: str, *, finance: bool = False,
 
     # 4. NORMALISE — one item shape regardless of which provider served it.
     norm_fn = getattr(main, "_normalise_news_item", None) or _normalise_news_item
-    items = [norm_fn(n) for n in raw]
+    items = _normalise_news_preserving_links(raw, norm_fn)
     items = [it for it in items if it["title"] and it["url"]]
     # Resolve any surviving Google News stubs before enrichment, gating or scraping.
     if any("news.google.com/" in (it.get("url") or "") for it in items):
-        await _resolve_google_news_links(items)
+        await resolve_google_news_links(items)
 
     # 5. AD FILTER — once, here, for whichever tier served the stories. The old
     #    stock-news builder had this inside its Yahoo `else`, so the primary
@@ -662,8 +703,10 @@ async def build_news_card(message: str, *, finance: bool = False,
                 hits = await search_fn(f"{subject} news", 6)
             except Exception:
                 hits = []
-            retry = spam_fn([norm_fn(r) for r in (hits or [])])
+            retry = spam_fn(_normalise_news_preserving_links(hits, norm_fn))
             retry = [it for it in retry if it["title"] and it["url"]]
+            if any("news.google.com/" in (it.get("url") or "") for it in retry):
+                await resolve_google_news_links(retry)
             if retry:
                 vetted = await gate(subject, g.get("negatives") or [], retry,
                                     min_keep=0, hyde=g.get("hyde") or "")
@@ -1166,15 +1209,20 @@ async def build_stock_report_config(message: str) -> dict:
     }
 
 
-async def build_crypto_card_config(message: str) -> Optional[dict]:
+async def build_crypto_card_config(message: str,
+                                   range_: Optional[str] = None) -> Optional[dict]:
     """Resolve a token from free text / symbol / contract → its price+chart card.
     Works for canonical coins (CoinGecko) AND unlisted microcaps (DexScreener +
     GeckoTerminal chart). None when nothing resolves anywhere (caller degrades)."""
+    explicit = str(range_).strip() if range_ is not None else ""
+    selected = _crypto_range_key(explicit) if explicit else None
+    if explicit and selected is None:
+        return None
     ident = await cryptolib.resolve_crypto(message)
     ref = (ident or {}).get("ref") or (ident or {}).get("coin_id")
     if not ref:
         return None
-    snap = await _crypto_snapshot(ref)
+    snap = await _crypto_snapshot(ref, selected or "30d")
     return None if snap.get("is_error") else snap
 
 
@@ -1971,6 +2019,8 @@ async def build_router_widget(spec: dict, session_id: str, message: str,
     widget_type = spec.get("type", "")
     query = (spec.get("query") or "").strip()
     mods = spec.get("modifiers") or {}
+    raw_range = spec.get("range")
+    range_text = str(raw_range).strip() if raw_range is not None else ""
     id_prefix = ROUTER_WIDGETS.get(widget_type, (widget_type, ""))[0]
     try:
         turn_defaults = defaults or {}
@@ -2003,7 +2053,11 @@ async def build_router_widget(spec: dict, session_id: str, message: str,
             return ("data_card", "stock-report", await build_stock_report_config(query or message))
 
         if widget_type == "crypto":
-            c_cfg = await build_crypto_card_config(query or message)
+            crypto_range = _crypto_range_key(range_text) if range_text else None
+            if range_text and crypto_range is None:
+                return None
+            c_cfg = (await build_crypto_card_config(query or message, range_=crypto_range)
+                     if crypto_range else await build_crypto_card_config(query or message))
             return ("crypto_card", "crypto", c_cfg) if c_cfg else None
 
         if widget_type == "crypto_report":
@@ -2033,6 +2087,9 @@ async def build_router_widget(spec: dict, session_id: str, message: str,
 
         if widget_type == "stock":
             stock_query = query or message
+            stock_range = _stock_range_key(range_text) if range_text else None
+            if range_text and stock_range is None:
+                return None
             # DISCOVERY-shaped ("top trending stocks", "biggest gainers") — there
             # is no ticker in the text, so symbol-searching the phrase returns
             # nothing and the whole turn used to degrade to an answer card. Route
@@ -2059,13 +2116,15 @@ async def build_router_widget(spec: dict, session_id: str, message: str,
                             *[_resolve_ticker(part) for part in parts])
                         tickers = [ticker for ticker in resolved if ticker]
                 if len(tickers) >= 2:
-                    cmp_cfg = await build_stock_compare_config(tickers)
+                    cmp_cfg = (await build_stock_compare_config(tickers, stock_range)
+                               if stock_range else await build_stock_compare_config(tickers))
                     if cmp_cfg:
                         return ("chart", "stock-compare", cmp_cfg)
             sym = await _resolve_ticker(stock_query)
             if not sym:
                 return None
-            snap = await stock_snapshot(sym)
+            snap = (await stock_snapshot(sym, stock_range)
+                    if stock_range else await stock_snapshot(sym))
             return None if snap.get("is_error") else ("stock_card", "stock", snap)
 
         if widget_type == "sports":

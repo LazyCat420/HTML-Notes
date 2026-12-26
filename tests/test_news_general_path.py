@@ -455,8 +455,8 @@ def test_general_card_resolves_stub_and_fills_partial_editor_summaries(monkeypat
         return {"overview": "Story 0 happened today.",
                 "items": [{"index": 0, "title": "Story 0", "summary": "written"}]}
 
-    monkeypatch.setattr(cb, "_resolve_google_news_links", resolver, raising=False)
-    monkeypatch.setattr(m, "_resolve_google_news_links", resolver, raising=False)
+    monkeypatch.setattr(cb, "resolve_google_news_links", resolver, raising=False)
+    monkeypatch.setattr(m, "resolve_google_news_links", resolver, raising=False)
     monkeypatch.setattr(m, "news_search", fake_news, raising=False)
     monkeypatch.setattr(m, "fast_llm_json", fake_llm, raising=False)
 
@@ -467,3 +467,51 @@ def test_general_card_resolves_stub_and_fills_partial_editor_summaries(monkeypat
     assert cfg["items"][0]["description"] == "written"
     assert cfg["items"][1]["description"] == "Filled summary from the article text."
     assert cfg["items"][7]["description"] == "Provider snippet 7"
+
+
+def test_relevance_fallback_resolves_google_link_before_gate_and_body_fetch(monkeypatch):
+    google = "https://news.google.com/rss/articles/CBMiFallback"
+    real = "https://www.reuters.com/fallback-story"
+    gate_calls = []
+    body_calls = []
+
+    async def fake_news(topic, limit=6, category="", country=""):
+        return [{"title": "Off topic story", "url": "https://ex.com/off",
+                 "image": "", "meta": "Example", "snippet": "off", "date": ""}]
+
+    async def fake_ground(message):
+        return {"subject": "topic", "negatives": [], "hyde": ""}
+
+    async def fake_gate(subject, negatives, items, **kw):
+        gate_calls.append([it["url"] for it in items])
+        return [] if len(gate_calls) == 1 else items
+
+    async def fake_web(query, limit=6):
+        return [{"title": "Fallback topic story", "url": google,
+                 "snippet": "body"}]
+
+    async def fake_decode(client, url):
+        return real
+
+    async def fake_body(items, max_items=6, **kw):
+        body_calls.append([it["url"] for it in items])
+        return items
+
+    async def fake_llm(prompt, **kw):
+        return {"overview": "Fallback topic story happened.",
+                "items": [{"index": 0, "title": "Fallback topic story",
+                           "summary": "s"}]}
+
+    monkeypatch.setattr(m, "news_search", fake_news, raising=False)
+    monkeypatch.setattr(m, "ground_query", fake_ground, raising=False)
+    monkeypatch.setattr(m, "filter_items_by_relevance", fake_gate, raising=False)
+    monkeypatch.setattr(m, "web_search", fake_web, raising=False)
+    monkeypatch.setattr(m, "fast_llm_json", fake_llm, raising=False)
+    monkeypatch.setattr(S, "_decode_google_news_link", fake_decode)
+    monkeypatch.setattr(cb, "_attach_article_bodies", fake_body, raising=False)
+
+    cfg = run(cb.build_news_card("news about fallback topic",
+                                 finance=False, general=False))
+    assert gate_calls[1] == [real]
+    assert body_calls and body_calls[0][0] == real
+    assert cfg["items"][0]["url"] == real

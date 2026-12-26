@@ -14,6 +14,8 @@ from bench.jarvis.run import (
     score_quality,
     summarize_timings,
 )
+from app.presentation.sse.formatter import SSEFormatter
+from app.widgets.factory import render_data_card
 
 
 def test_classify_standard_prompts():
@@ -37,11 +39,14 @@ def test_classify_supported_matrix_and_rejects_non_skill_prompts():
     supported = {
         "top news today": "news",
         "latest news": "news",
+        "top stories": "news",
         "what happened in the news about technology": "news",
+        "make me a pizza recipe": "recipe",
         "show me a chart of ethereum": "chart",
         "chart of chainlink": "chart",
         "chart of SOL": "chart",
         "chart of LINK": "chart",
+        "chart of coin": "chart",
         "COIN stock price": "chart",
         "play liked songs": "music",
         "play my workout playlist": "music",
@@ -60,7 +65,6 @@ def test_classify_supported_matrix_and_rejects_non_skill_prompts():
         "chart bitcoin and play jazz",
         "chart of my expenses",
         "chart of GDP",
-        "chart of coin",
         "chart of link",
         "chart of sol",
         "play playlist",
@@ -69,6 +73,20 @@ def test_classify_supported_matrix_and_rejects_non_skill_prompts():
         "play smart mix",
     ]:
         assert classify_prompt(prompt) == "other", prompt
+
+
+def test_classify_prompt_delegates_to_shared_intent_bucket():
+    from app.jarvis_intent import classify_prompt_bucket
+
+    for prompt in (
+        "make me a pizza recipe",
+        "top stories",
+        "news for the day please",
+        "play some jazz",
+        "show me a chart of bitcoin price",
+        "what time is it",
+    ):
+        assert classify_prompt(prompt) == classify_prompt_bucket(prompt), prompt
 
 
 def test_parse_sse_stream_filters_noise_and_stamps_timestamps():
@@ -178,6 +196,51 @@ def test_summarize_timings_uses_explicit_rendering_status():
     assert t["hydration_render_ms"] == 100.0
     assert t["compose_ms"] == 250.0
     assert t["stream_ms"] == 100.0
+
+
+def test_summarize_timings_charges_each_tool_batch_once():
+    t0 = 0.0
+    events = [
+        {"type": "chunk", "t": 1.0},
+        {"type": "tool_call", "tool": "web_search", "t": 2.0},
+        {"type": "status", "phase": "composing", "t": 3.0},
+        {"type": "tool_call", "tool": "web_search", "t": 4.0},
+        {"type": "status", "phase": "composing", "t": 9.0},
+        {"type": "chunk", "t": 10.0},
+        {"type": "done", "t": 11.0},
+    ]
+    t = summarize_timings(events, t0)
+    assert t["planning_ms"] == 1000.0
+    assert t["first_chunk_ms"] == 1000.0
+    assert t["first_tool_call_ms"] == 2000.0
+    assert t["tool_exec_ms"] == 6000.0
+    assert t["compose_ms"] == 2000.0
+    assert t["stream_ms"] == 1000.0
+    assert t["total_ms"] == 11000.0
+
+
+def test_summarize_timings_chunk_before_tool_uses_earliest_planning_marker():
+    t0 = 100.0
+    events = [
+        {"type": "status", "phase": "routing", "t": t0 + 0.1},
+        {"type": "chunk", "t": t0 + 0.2},
+        {"type": "tool_call", "tool": "web_search", "t": t0 + 0.5},
+        {"type": "status", "phase": "composing", "t": t0 + 0.9},
+        {"type": "chunk", "t": t0 + 1.2},
+        {"type": "done", "t": t0 + 1.3},
+    ]
+    t = summarize_timings(events, t0)
+    assert t["planning_ms"] == 200.0
+    assert t["first_chunk_ms"] == 200.0
+    assert t["first_tool_call_ms"] == 500.0
+    assert t["tool_exec_ms"] == 400.0
+    assert t["compose_ms"] == 300.0
+    assert t["stream_ms"] == 100.0
+
+    error_first = summarize_timings(
+        [{"type": "error", "t": t0 + 0.1}, {"type": "done", "t": t0 + 0.5}], t0
+    )
+    assert error_first["planning_ms"] == 100.0
 
 
 def test_parse_component_html_extracts_widgets_links_prose_and_chart():
@@ -340,9 +403,57 @@ def test_score_recipe_rejects_placeholders_from_shared_validator():
     assert not _check(result, "steps")["passed"]
 
 
-def _news_html(summary="", links=3, wtype="data_card"):
+def test_score_recipe_ignores_source_rows_when_ingredients_are_missing():
+    card = render_data_card("pizza", {
+        "answer": (
+            "## Instructions\n"
+            "1. Preheat the oven to 450 degrees Fahrenheit.\n"
+            "2. Shape the dough on a floured surface.\n"
+            "3. Bake the pizza until golden brown."
+        ),
+        "items": [
+            {"title": "Serious Eats Pizza Guide", "url": "https://example.com/1"},
+            {"title": "King Arthur Baking Recipe", "url": "https://example.com/2"},
+        ],
+    })
+    result = score_quality("give me a pizza recipe", card)
+    assert result["passed"] is False
+    assert result["metrics"]["recipe"]["ingredients"] == 0
+    assert result["metrics"]["recipe"]["steps"] == 3
+    assert not _check(result, "ingredients")["passed"]
+
+
+def test_score_recipe_counts_rendered_bulleted_instructions_as_steps():
+    card = render_data_card("pizza", {
+        "answer": (
+            "## Ingredients\n"
+            "- 2 cups bread flour\n"
+            "- 1 cup warm water\n"
+            "## Instructions\n"
+            "- Mix the dough in a large bowl.\n"
+            "- Roll the dough out flat.\n"
+            "- Bake the pizza until golden."
+        ),
+        "items": [
+            {"title": "Pizza Guide", "url": "https://example.com/pizza"},
+            {"title": "Baking Notes", "url": "https://example.com/baking"},
+        ],
+    })
+    result = score_quality("give me a pizza recipe", card)
+    assert result["passed"] is True
+    assert result["metrics"]["recipe"] == {"ingredients": 2, "steps": 3}
+    assert _check(result, "ingredients")["passed"]
+    assert _check(result, "steps")["passed"]
+
+
+def _news_html(summary="", links=3, wtype="data_card", stubs=0):
+    def url(i):
+        if i <= stubs:
+            return f"https://news.google.com/rss/articles/CBMi{i}"
+        return f"https://news.example/{i}"
+
     items = "".join(
-        f'<li><a href="https://news.example/{i}">Story {i}</a>'
+        f'<li><a href="{url(i)}">Story {i}</a>'
         f"<p>Details for story {i}.</p></li>"
         for i in range(1, links + 1)
     )
@@ -391,12 +502,44 @@ def test_score_news_pass_and_failures():
     assert _check(list_only, "links_3")["passed"]
 
 
-def _chart_html(points=True, wtype="chart"):
+def test_score_news_distinguishes_publisher_links_from_google_stubs():
+    long_summary = (
+        "Today's top stories cover markets, technology and world events in detail. " * 2
+    ).strip()
+
+    mixed_ok = score_quality(
+        "news for the day please", _news_html(long_summary, links=4, stubs=1)
+    )
+    assert mixed_ok["passed"] is True
+    assert _check(mixed_ok, "links_3")["passed"]
+    assert mixed_ok["metrics"]["publisher_link_count"] == 3
+    assert mixed_ok["metrics"]["stub_link_count"] == 1
+
+    partial = score_quality(
+        "news for the day please", _news_html(long_summary, links=3, stubs=1)
+    )
+    assert partial["passed"] is False
+    assert not _check(partial, "links_3")["passed"]
+    assert partial["metrics"]["publisher_link_count"] == 2
+    assert partial["metrics"]["stub_link_count"] == 1
+
+    all_stub = score_quality(
+        "news for the day please", _news_html(long_summary, links=3, stubs=3)
+    )
+    assert all_stub["passed"] is False
+    assert not _check(all_stub, "links_3")["passed"]
+    assert all_stub["metrics"]["publisher_link_count"] == 0
+    assert all_stub["metrics"]["stub_link_count"] == 3
+
+
+def _chart_html(points=True, wtype="chart", values=None, labels=None, datasets=None):
+    if datasets is None:
+        datasets = [{"label": "BTC", "data": values if values is not None else ([1, 2] if points else [])}]
     cfg = {
         "type": "line",
         "data": {
-            "labels": ["a", "b"] if points else [],
-            "datasets": [{"label": "BTC", "data": [1, 2] if points else []}],
+            "labels": labels if labels is not None else (["a", "b"] if points else []),
+            "datasets": datasets,
         },
     }
     return f"""
@@ -427,6 +570,49 @@ def test_score_chart_requires_widget_with_data():
     assert text_only["passed"] is False
     assert not _check(text_only, "chart_widget")["passed"]
     assert text_only["metrics"]["chart_data"] is False
+
+
+def test_score_chart_requires_usable_numeric_observation_per_dataset():
+    all_null = score_quality(
+        "show me a chart of bitcoin price",
+        _chart_html(values=[None, None], labels=["a", "b"]),
+    )
+    assert all_null["passed"] is False
+    assert not _check(all_null, "chart_has_data")["passed"]
+    assert all_null["metrics"]["chart_data"] is False
+
+    gaps_and_zero = score_quality(
+        "show me a chart of bitcoin price",
+        _chart_html(values=[None, 0, 1.5], labels=["a", "b", "c"]),
+    )
+    assert gaps_and_zero["passed"] is True
+    assert gaps_and_zero["metrics"]["chart_data"] is True
+
+    zero_only = score_quality(
+        "show me a chart of bitcoin price",
+        _chart_html(values=[0], labels=["a"]),
+    )
+    assert zero_only["passed"] is True
+    assert zero_only["metrics"]["chart_data"] is True
+
+    mixed_datasets = score_quality(
+        "show me a chart of bitcoin price",
+        _chart_html(
+            labels=["a", "b"],
+            datasets=[{"label": "BTC", "data": [1, 2]}, {"label": "ETH", "data": [None, None]}],
+        ),
+    )
+    assert mixed_datasets["passed"] is False
+    assert mixed_datasets["metrics"]["chart_data"] is False
+
+    legacy_null = score_quality(
+        "show me a chart of bitcoin price",
+        '<div id="chart-2" class="widget-container chart-widget" data-widget-type="chart">'
+        '<pre style="display:none"><code class="language-chart">'
+        f'{json.dumps({"labels": ["a", "b"], "values": [None, None]})}</code></pre></div>',
+    )
+    assert legacy_null["passed"] is False
+    assert legacy_null["metrics"]["chart_data"] is False
 
 
 def test_score_chart_accepts_html_escaped_crypto_card_x_data():
@@ -485,7 +671,7 @@ def test_score_unknown_prompt_never_passes():
 
 
 def _sse_body(events):
-    return "".join(f"data: {json.dumps(ev)}\n\n" for ev in events)
+    return "".join(SSEFormatter.format_event(ev) for ev in events)
 
 
 def _mock_client(body=None, status=200):

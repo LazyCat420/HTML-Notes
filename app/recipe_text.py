@@ -50,7 +50,15 @@ _STEP_VERB_RE = re.compile(
     r"rinse|preheat|roast|grill|serve|garnish|cover|cool|melt|fold|knead|"
     r"pour|place|transfer|bring|reduce|toss)\b")
 _INGREDIENT_HEADING_RE = re.compile(
-    r"(?i)^\s*(?:>\s*)?(?:#{1,6}\s*)?[*_]*(?:\d+[.)]\s*)?(?:(?-i:(?:[A-Z][A-Za-z/&'-]*\s+){1,3}))?ingredients?[*_]*\s*(?:\([^)]*\))?[*_]*\s*(?::\s*(.*)|\s*)$")
+    r"(?i)^\s*(?:>\s*)?(?:#{1,6}\s*)?[*_]*(?:\d+[.)]\s*)?"
+    r"(?:(?-i:(?:[A-Z][A-Za-z/&'-]*\s+){1,3}))?"
+    r"ingredients?[*_]*\s*(?:\([^)]*\))?[*_]*"
+    r"(?:[^:]*)?(?::\s*(.*))?$")
+_SERVING_INFO_RE = re.compile(
+    r"(?i)^\s*\(?\s*(?:serves?|servings?|serving\s+size|yield|makes?|"
+    r"enough\s+for|sufficient\s+for)\b|"
+    r"^\s*\(?\s*(?:\d+|one|two|three|four|six|eight|twelve)\s+"
+    r"(?:pizzas?|servings?|portions?|cookies?|cakes?|people)\b")
 _STEP_HEADING_RE = re.compile(
     r"(?i)^\s*(?:>\s*)?(?:#{1,6}\s*)?[*_]*(?:steps?|method|instructions?|"
     r"directions?|preparation)[*_]*\s*:?\s*(.*)$")
@@ -190,7 +198,8 @@ def _substantive_ingredients(body: list) -> list:
     return [entry for line in body
             if (entry := _clean_recipe_entry(line))
             and len(entry) >= 3 and re.search(r"[A-Za-z]", entry)
-            and not _PLACEHOLDER_RE.search(entry)]
+            and not _PLACEHOLDER_RE.search(entry)
+            and not _SERVING_INFO_RE.match(entry)]
 
 
 def _substantive_steps(body: list) -> list:

@@ -1,7 +1,9 @@
 """News link resolution: primary stubs and partial-timeout success."""
 import asyncio
+import time
 
 from app import main  # noqa: F401 — load main before namespace-copying service modules
+from app import config_builders as cb
 from app.services import search as S
 
 GOOGLE = "https://news.google.com/rss/articles/CBMiPrimaryStub"
@@ -69,10 +71,106 @@ def test_shared_news_search_resolves_primary_stub_before_return(monkeypatch):
             it["meta"] = "reuters.com"
 
     monkeypatch.setattr(S.httpx, "AsyncClient", FakeClient)
-    monkeypatch.setattr(S, "_resolve_google_news_links", fake_resolve)
+    monkeypatch.setattr(S, "resolve_google_news_links", fake_resolve)
     items = asyncio.run(S._shared_news_search("", limit=5))
 
     assert called and GOOGLE in called[0]
     assert items[0]["url"] == FAST
     assert items[0]["stub"] is False
     assert items[0]["meta"] == "reuters.com"
+
+
+GOOGLE_FAST = "https://news.google.com/rss/articles/CBMiPrimaryFast"
+GOOGLE_SLOW = "https://news.google.com/rss/articles/CBMiPrimarySlow"
+
+
+class _SharedClient:
+    def __init__(self, *a, **k):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+    async def post(self, url, json=None, **kw):
+        return _Resp({"items": [
+            {"title": "Fast primary story", "url": GOOGLE_FAST,
+             "source": "", "snippet": "A real summary for the fast story.",
+             "stub": True},
+            {"title": "Stalled primary story", "url": GOOGLE_SLOW,
+             "source": "", "snippet": "A real summary for the stalled story.",
+             "stub": True},
+        ]})
+
+
+def test_primary_stubs_resolve_completed_and_mark_stalled(monkeypatch):
+    calls = []
+    real_resolve = S.resolve_google_news_links
+
+    async def fake_decode(client, url):
+        calls.append(url)
+        if "Slow" in url:
+            await asyncio.sleep(5)
+            return SLOW
+        return FAST
+
+    async def fast_resolve(items, timeout=8.0):
+        await real_resolve(items, timeout=0.05)
+
+    monkeypatch.setattr(S.httpx, "AsyncClient", _SharedClient)
+    monkeypatch.setattr(S, "resolve_google_news_links", fast_resolve)
+    monkeypatch.setattr(S, "_decode_google_news_link", fake_decode)
+    items = asyncio.run(S._shared_news_search("", limit=5))
+    by_title = {it["title"]: it for it in items}
+
+    assert by_title["Fast primary story"]["url"] == FAST
+    assert by_title["Stalled primary story"]["url"] == GOOGLE_SLOW
+    assert calls.count(GOOGLE_FAST) == 1
+    assert calls.count(GOOGLE_SLOW) == 1
+    # Another pass over the same items must not retry the stalled stub.
+    asyncio.run(S._resolve_google_news_links(items))
+    assert calls.count(GOOGLE_SLOW) == 1
+
+
+def test_stalled_stub_consumes_one_budget_through_whole_news_pipeline(monkeypatch):
+    calls = []
+    real_resolve = S.resolve_google_news_links
+
+    async def fake_decode(client, url):
+        calls.append(url)
+        if "Slow" in url:
+            await asyncio.sleep(5)
+            return SLOW
+        return FAST
+
+    async def fast_resolve(items, timeout=8.0):
+        await real_resolve(items, timeout=0.05)
+
+    async def noop_enrich(items, timeout=5.0):
+        return None
+
+    async def fake_llm(prompt, **kw):
+        return {"overview": "Fast primary story happened.",
+                "items": [{"index": 0, "title": "Fast primary story",
+                           "summary": "Fast summary."},
+                          {"index": 1, "title": "Stalled primary story",
+                           "summary": "Stalled summary."}]}
+
+    monkeypatch.setattr(S.httpx, "AsyncClient", _SharedClient)
+    monkeypatch.setattr(S, "resolve_google_news_links", fast_resolve)
+    monkeypatch.setattr(cb, "resolve_google_news_links", fast_resolve)
+    monkeypatch.setattr(S, "_decode_google_news_link", fake_decode)
+    monkeypatch.setattr(S, "_enrich_news", noop_enrich)
+    monkeypatch.setattr(main, "fast_llm_json", fake_llm, raising=False)
+    started = time.monotonic()
+    cfg = asyncio.run(cb.build_news_card("top stories", finance=False, general=True))
+    elapsed = time.monotonic() - started
+    urls = {it["title"]: it["url"] for it in cfg["items"]}
+
+    assert calls.count(GOOGLE_FAST) == 1
+    assert calls.count(GOOGLE_SLOW) == 1
+    assert urls["Fast primary story"] == FAST
+    assert urls["Stalled primary story"] == GOOGLE_SLOW
+    assert elapsed < 1.0

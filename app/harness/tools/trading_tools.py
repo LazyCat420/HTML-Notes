@@ -75,24 +75,59 @@ def _format_briefing_subtitle(brief: Dict[str, Any]) -> str:
     return combined or f"Market Briefing ({brief.get('session_date')})"
 
 
-def _pick_briefing_overview(brief: Dict[str, Any]) -> str:
+def _headline_overview_line(h: Dict[str, Any]) -> str:
+    title = (h.get("title") or "").strip()
+    publisher = (h.get("publisher") or "").strip()
+    if not title:
+        return ""
+    return f"{title} ({publisher})" if publisher else title
+
+
+def _synthesize_briefing_overview(
+    market_heads: List[Dict[str, Any]], wl_heads: List[Dict[str, Any]]
+) -> str:
+    market_lines = [line for line in (_headline_overview_line(h) for h in market_heads) if line][:3]
+    wl_lines = [line for line in (_headline_overview_line(h) for h in wl_heads) if line][:1]
+    if market_lines:
+        overview = "Top market headlines: " + "; ".join(market_lines)
+        if wl_lines:
+            overview += f". Watchlist: {wl_lines[0]}"
+        return overview[:600]
+    if wl_lines:
+        return ("Watchlist headlines: " + "; ".join(wl_lines))[:600]
+    return ""
+
+
+def _pick_briefing_overview(
+    brief: Dict[str, Any],
+    market_heads: Optional[List[Dict[str, Any]]] = None,
+    wl_heads: Optional[List[Dict[str, Any]]] = None,
+) -> str:
     for key in ("latest_flash_briefing", "latest_morning_briefing"):
         txt = ((brief.get(key) or {}).get("report_content") or "").strip()
         if txt:
             return txt[:600]
-    return ""
+    return _synthesize_briefing_overview(market_heads or [], wl_heads or [])
 
 
-def _build_briefing_card_cfg(brief: Dict[str, Any], limit: int) -> Dict[str, Any]:
-    items: List[Dict[str, Any]] = [
-        _headline_card_item(h) for h in (brief.get("market_headlines") or [])[:limit]
-    ]
-    wl_heads = ((brief.get("watchlist_highlights") or {}).get("headlines") or [])[:3]
+async def _resolve_briefing_links(headlines: List[Dict[str, Any]]) -> None:
+    if not any("news.google.com/" in (h.get("url") or "") for h in headlines):
+        return
+    from app.services.search import resolve_google_news_links
+
+    await resolve_google_news_links(headlines)
+
+
+async def _build_briefing_card_cfg(brief: Dict[str, Any], limit: int) -> Dict[str, Any]:
+    market_heads = list((brief.get("market_headlines") or [])[:limit])
+    wl_heads = list(((brief.get("watchlist_highlights") or {}).get("headlines") or [])[:3])
+    await _resolve_briefing_links(market_heads + wl_heads)
+    items: List[Dict[str, Any]] = [_headline_card_item(h) for h in market_heads]
     items.extend(_headline_card_item(h, badge="Your watchlist") for h in wl_heads)
     return {
         "title": "US Stock Market & Finance Briefing",
         "subtitle": _format_briefing_subtitle(brief),
-        "overview": _pick_briefing_overview(brief),
+        "overview": _pick_briefing_overview(brief, market_heads, wl_heads),
         "items": items,
         "provenance": {
             "source": brief.get("source", "trading_bot_db"),
@@ -108,7 +143,7 @@ async def _market_briefing(args: MarketBriefingArgs, ctx: HarnessTurnContext) ->
         limit=args.limit,
     )
     if args.place_card:
-        card_cfg = _build_briefing_card_cfg(brief, args.limit)
+        card_cfg = await _build_briefing_card_cfg(brief, args.limit)
         rid, evt, wtype, final_cfg = await commit_widget_to_canvas(
             ctx.session_id,
             "data_card",

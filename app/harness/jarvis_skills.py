@@ -14,69 +14,35 @@ from fastapi.responses import StreamingResponse
 from app.harness.hooks import HarnessTurnContext
 from app.harness.hydration import (
     _recipe_answer_is_substantive,
-    _text_is_explicit_cooking_request,
     commit_widget_to_canvas,
 )
 from app.harness.tools.music_tools import MusicPlayArgs, _music_play
 from app.harness.ui_controls import _persist_ui_reply, _wrap_stream
+from app.jarvis_intent import (
+    chart_asset_kind,
+    is_compound_request,
+    is_news_prompt,
+    is_recipe_prompt,
+    parse_music_intent,
+)
 from app.presentation.speech import first_sentences
 from app.presentation.sse.formatter import SSEFormatter
-from app.services.hub.music_hub import VALID_SMART_MIXES
 logger = logging.getLogger("html_notes.harness.jarvis_skills")
 _sse = SSEFormatter.format_event
-_MUSIC_VERB_RE = re.compile(r"^\s*(?:please\s+)?(?:play|put\s+on|listen\s+to|start)\b", re.I)
-_MUSIC_EXCLUDE_RE = re.compile(
-    r"\b(?:videos?|youtube(?!\s+likes)|watch|movies?|trailers?|clips?)\b", re.I)
-_MUSIC_FAVORITES_RE = re.compile(
-    r"\b(?:my\s+)?(?:favorites|favourites|favorite\s+songs?|favourite\s+songs?|"
-    r"liked\s+songs?|my\s+likes)\b", re.I)
-_MUSIC_RADIO_RE = re.compile(r"\b(?:radio|station)\b", re.I)
-_MUSIC_PLAYLIST_RE = re.compile(r"\bplaylists?\b", re.I)
-_MUSIC_LOCAL_RE = re.compile(
-    r"\b(?:local(?:ly)?|from\s+my\s+library|in\s+my\s+library|my\s+library)\b", re.I)
-_MUSIC_SMART_MIX_RE = re.compile(r"\b(?:smart\s*mix|smartmix)\b", re.I)
-_MUSIC_FILLER_RE = re.compile(
-    r"\b(?:some|any|my|the|a|an|please|now|all|from|of|on|songs?|tracks?|music|"
-    r"radio|stations?)\b", re.I)
-_CHART_WORD_RE = re.compile(r"\b(?:chart|charts|graph|graphs|plot|plots)\b", re.I)
-_PRICE_WORD_RE = re.compile(r"\b(?:price|prices)\b", re.I)
-_STOCK_WORD_RE = re.compile(
-    r"\b(?:stock|stocks|share|shares|share\s+price|ticker|equity|equities|"
-    r"nasdaq|nyse|dow|s&p|wall\s+street)\b", re.I)
-_CHART_EDIT_RE = re.compile(
-    r"\b(?:edit|restyle|recolor|recolour|resize|redesign|styl(?:e|ing)|colou?rs?|"
-    r"fonts?|themes?|legends?|axis|axes|labels?|titles?|tooltips?|gridlines?|"
-    r"smooth(?:ing)?|save|export|download|delete|remove|hide|rename|sort|zoom)\b"
-    r"|\b(?:update|change|fix|modify)\b[^.?!]{0,25}\b(?:chart|graph|plot|it|this|"
-    r"that|colou?r|style|title|axis|legend|label|range)\b"
-    r"|\badd\b[^.?!]{0,25}\b(?:legend|label|title|axis|colou?r|line|series|data|"
-    r"chart|graph|plot)\b", re.I)
-_CHART_COMPOUND_RE = re.compile(
-    r"\b(?:also|plus|as\s+well\s+as)\b|\b(?:and|then)\b[^.?!]{0,30}\b"
-    r"(?:play|news|weather|notes?|lists?|videos?|songs?|music|recipes?|remind\w*|"
-    r"email|scores?|calendar|search|maps?)\b", re.I)
-_NONFIN_CHART_RE = re.compile(
-    r"\b(?:expenses?|budget|spending|sales|revenue|profits?|population|temperatures?|"
-    r"weather|climate|emissions?|gdp|cpu|ram|memory|disk|bandwidth|latency|battery|"
-    r"calories|weight|fitness|workouts?|sleep|study|students?|grades?|scores?|views?|"
-    r"followers?|subscribers?|traffic|website|seo|growth|timeline|plan|schedule|"
-    r"process|workflow|hierarchy|family|tree|network|mind\s*map|org(?:anization)?|"
-    r"function|equation|math|sine|cosine|sin|cos|tan|salary|rent|debt|savings|"
-    r"income|pollution|rainfall|market\s+share|exchange\s+rate|currenc(?:y|ies)|forex)\b", re.I)
-_AMBIGUOUS_CRYPTO_SYMBOLS = frozenset({
-    "sol", "ada", "link", "uni", "dai", "dot", "atom", "near", "apt", "op",
-    "ton", "cro", "sui", "sei", "wif", "mog", "arb", "turbo", "brett", "degen",
-    "toshi",
-})
 _NEWS_HAPPENED_RE = re.compile(
     r"\bwhat\s+(?:happened|is going on|is happening)\s+in\s+the\s+news\b", re.I)
 _HAPPENED_FILLER = frozenset({"happened", "happening", "going", "on", "what", "in", "news"})
-_RECIPE_FOLLOWUP_RE = re.compile(
-    r"\b(?:this|that|these|those|it|same|previous|earlier|above|again)\b"
-    r"|\b(?:make|turn|change|adjust|modify|edit|update|fix|remove|add|reduce|cut|"
-    r"swap|replace|substitute|double|halve|use)\b[^.?!]{0,30}\b(?:the|my|that|this)\s+"
-    r"(?:recipe|dish|meal)\b"
-    r"|\buse\s+(?:less|more|half)\b", re.I)
+_RANGE_NUMBERS = {
+    "a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+    "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11,
+    "twelve": 12,
+}
+_QUANTIFIED_WINDOW_RE = re.compile(
+    r"\b(a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\d+)"
+    r"\s*[- ]?\s*(hours?|days?|weeks?|months?|quarters?|years?|decades?)\b", re.I)
+_COMPACT_WINDOW_RE = re.compile(r"\b(\d+)\s*([hdwmy])\b", re.I)
+_DAY_PHRASE_RE = re.compile(r"\b(?:today|24\s*h)\b", re.I)
+_CRYPTO_RANGE_ALIASES = {"1mo": "30d", "3mo": "90d"}
 _CURRENCY_SYMBOLS = {
     "USD": "$", "EUR": "€", "GBP": "£", "JPY": "¥", "CNY": "¥", "CAD": "C$",
     "AUD": "A$", "NZD": "NZ$", "CHF": "CHF ", "INR": "₹", "KRW": "₩", "BRL": "R$",
@@ -93,148 +59,131 @@ def _spoken_summary(widget_type, config, question=""):
 def record_turn(session_id, message, route, widgets, assistant_reply=""):
     from app.canvas_manager import record_turn as append_turn
     return append_turn(session_id, message, route, widgets, assistant_reply=assistant_reply)
-def _music_subject(text: str) -> str:
-    import app.main as main
-    return main.extract_music_genre(_MUSIC_FILLER_RE.sub(" ", text or ""))
-def _smart_mix_match(text: str) -> Optional[str]:
-    low = text.lower()
-    for key in VALID_SMART_MIXES:
-        phrase = r"[\s_-]*".join(re.escape(part) for part in key.split("-"))
-        m = re.search(r"\b" + phrase + r"\b", low)
-        if not m:
-            continue
-        residual = low[:m.start()] + " " + low[m.end():]
-        residual = re.sub(
-            r"\b(?:smart\s*mix|smartmix|mix|music|songs?|play|some|my|the|a|an|"
-            r"please|on|put|listen|to|start)\b", " ", residual)
-        if not re.sub(r"[^a-z0-9]+", " ", residual).strip():
-            return key
-    return None
-def _playlist_name(rest: str) -> str:
-    s = re.sub(r"\s+", " ", rest or "").strip(" .!?,;:")
-    s = re.sub(r"\s+(?:please|now)$", "", s, flags=re.I).strip()
-    m = re.match(r"^(?:(?:my|the|a|an)\s+)?playlists?\s+(?:named\s+|called\s+)?(.+)$", s, re.I)
-    if not m:
-        m = re.search(r"(.+?)\s+playlists?$", s, re.I)
-    if not m:
-        return ""
-    name = re.sub(r"^(?:my|the|a|an)\s+", "", m.group(1).strip(), flags=re.I).strip()
-    return "" if not name or name.lower() in {"my", "the", "a", "an", "music", "songs", "favorites"} else name
 def _parse_music(text: str) -> Optional[Dict[str, Any]]:
-    if not _MUSIC_VERB_RE.search(text) or _MUSIC_EXCLUDE_RE.search(text):
-        return None
-    rest = text[_MUSIC_VERB_RE.match(text).end():].strip(" .!?,;:")
-    if not rest:
-        return None
-    modes = []
-    if _MUSIC_FAVORITES_RE.search(rest): modes.append("favorites")
-    if _MUSIC_RADIO_RE.search(rest): modes.append("radio")
-    if _MUSIC_PLAYLIST_RE.search(rest): modes.append("playlist")
-    if _MUSIC_LOCAL_RE.search(rest): modes.append("local")
-    smart_mix = _smart_mix_match(rest)
-    if smart_mix or _MUSIC_SMART_MIX_RE.search(rest): modes.append("smart_mix")
-    if len(set(modes)) > 1:
+    parsed = parse_music_intent(text)
+    if parsed is None:
         return None
     import app.main as main
-    if "favorites" in modes:
-        residual = _MUSIC_FILLER_RE.sub(" ", _MUSIC_FAVORITES_RE.sub(" ", rest))
-        residual = re.sub(r"[^a-z0-9]+", " ", residual).strip()
-        return {"mode": "favorites", "query": "", "kind": ""} if not residual else None
-    if "playlist" in modes:
-        name = _playlist_name(rest)
-        return {"mode": "playlist", "query": name, "kind": ""} if name else None
-    if "radio" in modes:
-        query = _music_subject(_MUSIC_RADIO_RE.sub(" ", rest))
-        return ({"mode": "radio", "query": query, "kind": main.resolve_music_kind(query)}
-                if query else None)
-    if "local" in modes:
-        query = _music_subject(_MUSIC_LOCAL_RE.sub(" ", rest))
-        return ({"mode": "local", "query": query, "kind": main.resolve_music_kind(query)}
-                if query else None)
-    if "smart_mix" in modes:
-        return {"mode": "smart_mix", "query": smart_mix, "kind": ""} if smart_mix else None
-    query = main.extract_music_genre(rest)
-    if not query:
-        return None
-    return {"mode": "auto", "query": query, "kind": main.resolve_music_kind(query)}
+    query = parsed["query"]
+    kind = main.resolve_music_kind(query) if parsed["mode"] in ("auto", "radio", "local") else ""
+    return {"mode": parsed["mode"], "query": query, "kind": kind}
 _is_music_ask = lambda text: _parse_music(text) is not None
-def _crypto_match(text: str) -> bool:
+def _range_from_quantity(amount: str, unit: str) -> Optional[str]:
+    qty = int(amount) if amount.isdigit() else _RANGE_NUMBERS.get(amount.lower())
+    unit = unit.lower().rstrip("s")
+    if qty is None:
+        return None
+    if unit == "hour":
+        return "1d" if qty == 24 else None
+    if unit == "day":
+        return {1: "1d", 7: "7d", 30: "30d", 90: "90d"}.get(qty)
+    if unit == "week":
+        return "5d" if qty == 1 else None
+    if unit == "month":
+        return {1: "1mo", 3: "3mo", 6: "6mo", 12: "1y"}.get(qty)
+    if unit == "quarter":
+        return "3mo" if qty == 1 else None
+    if unit == "year":
+        return "1y" if qty == 1 else None
+    return None
+def _range_from_compact(amount: str, unit: str) -> Optional[str]:
+    names = {"h": "hour", "d": "day", "w": "week", "m": "month", "y": "year"}
+    return _range_from_quantity(amount, names.get(unit.lower(), ""))
+def _requested_range(text: str) -> Optional[str]:
+    """Return range tag, "" for none, or None for an unrecognized window."""
+    low = (text or "").lower()
+    if re.search(r"\bhalf\s+(?:a\s+)?year\b", low):
+        return "6mo"
+    for pattern, convert in (
+            (_QUANTIFIED_WINDOW_RE, _range_from_quantity),
+            (_COMPACT_WINDOW_RE, _range_from_compact)):
+        matches = list(pattern.finditer(low))
+        if matches:
+            found = set()
+            for match in matches:
+                value = convert(match.group(1), match.group(2))
+                if value is None:
+                    return None
+                found.add(value)
+            return found.pop() if len(found) == 1 else None
+    if _DAY_PHRASE_RE.search(low):
+        return "1d"
+    if re.search(r"\bweek\b", low):
+        return "5d"
+    if re.search(r"\bquarter\b", low):
+        return "3mo"
+    if re.search(r"\b(?:year|ytd|year[- ]to[- ]date)\b", low):
+        return "1y"
+    if re.search(r"\bmonth\b", low):
+        return "1mo"
+    if re.search(r"\b(?:all[- ]time|max(?:imum)?|since\s+inception|decades?)\b", low):
+        return None
+    if re.search(r"\b(?:hours|days|weeks|months|quarters|years)\b", low):
+        return None
+    return ""
+def _chart_range(text: str, spec_type: str) -> Optional[str]:
+    """Normalize a requested range; None defers unsupported/explicit windows."""
     import app.main as main
-    from app.crypto import MAJORS
-    if main.CASHTAG_RE.search(text) or main.EVM_ADDR_RE_MAIN.search(text):
-        return True
-    strong = ambiguous_hit = ambiguous_upper = False
-    for m in main.CRYPTO_WORD_RE.finditer(text):
-        token = m.group(0).lower()
-        if token in _AMBIGUOUS_CRYPTO_SYMBOLS:
-            ambiguous_hit = True
-            if m.group(0).isupper():
-                ambiguous_upper = True
-        else:
-            strong = True
-    low = text.lower()
-    for key in MAJORS:
-        if key in _AMBIGUOUS_CRYPTO_SYMBOLS:
-            if re.search(r"\b" + re.escape(key) + r"\b", low):
-                ambiguous_hit = True
-                if re.search(r"\b" + re.escape(key.upper()) + r"\b", text):
-                    ambiguous_upper = True
-        elif re.search(r"\b" + re.escape(key) + r"\b", low):
-            strong = True
-    return strong or (ambiguous_hit and ambiguous_upper)
+    requested = _requested_range(text)
+    if requested is None:
+        return None
+    if spec_type == "crypto":
+        if requested:
+            requested = _CRYPTO_RANGE_ALIASES.get(requested, requested)
+            return requested if requested in getattr(main, "_CRYPTO_RANGES", {}) else None
+        return ""
+    if requested:
+        return requested if requested in main.STOCK_RANGES else None
+    return ""
 _is_chart_ask = lambda text: _chart_skill(text) is not None
 def _chart_skill(text: str) -> Optional[Dict[str, Any]]:
-    import app.main as main
-    if not (_CHART_WORD_RE.search(text) or _PRICE_WORD_RE.search(text)):
+    spec_type = chart_asset_kind(text)
+    if spec_type not in ("stock", "crypto"):
         return None
-    if (_CHART_EDIT_RE.search(text) or _CHART_COMPOUND_RE.search(text)
-            or _NONFIN_CHART_RE.search(text)):
+    requested = _chart_range(text, spec_type)
+    if requested is None:
         return None
-    if _STOCK_WORD_RE.search(text):
-        spec_type = "stock"
-    elif _crypto_match(text):
-        spec_type = "crypto"
-    elif main._has_ticker_token(text):
-        spec_type = "stock"
-    else:
-        return None
-    from app.services.finance import _range_from_message
-    requested = _range_from_message(text, default="")
-    if requested:
-        supported = (requested in main.STOCK_RANGES if spec_type == "stock"
-                     else requested in getattr(main, "_CRYPTO_RANGES", {}))
-        if not supported:
-            return None
     out = {"skill": "chart", "query": text, "spec_type": spec_type,
            "widget_type": "crypto_card" if spec_type == "crypto" else "stock_card"}
     if requested:
         out["range"] = requested
     return out
+def _news_skill(text: str, main: Any) -> Optional[Dict[str, Any]]:
+    ask = main.classify_news_ask(text)
+    if (ask is None and is_news_prompt(text)
+            and not main.NEWS_ASK_RE.search(text.lower())
+            and main._is_general_news_ask(text)):
+        ask = main.NewsAsk(finance=False, general=True, depth="card", kind="news",
+                           subject_hint="", category=main._news_category(text) or "")
+    if not (ask is not None and ask.kind == "news" and ask.depth == "card"
+            and not ask.finance):
+        return None
+    happened = (
+        bool(_NEWS_HAPPENED_RE.search(text))
+        or str(ask.subject_hint or "").strip().lower() in {"happened", "happening", "going"}
+    )
+    if happened:
+        residual = [w for w in str(ask.subject_hint or "").lower().split()
+                    if w not in _HAPPENED_FILLER]
+        if not residual:
+            if not ask.category:
+                ask.category = main._news_category(text) or ""
+            ask.general = True
+        # An explicit subject stays a subject ask (general=False); it defers
+        # to the harness instead of being rewritten into a front page.
+    if ask.general or ask.category:
+        return {"skill": "news", "widget_type": "data_card", "query": "", "ask": ask}
+    return None
 def classify(message: str) -> Optional[Dict[str, Any]]:
     """Return a skill dict only for conservative, high-confidence asks."""
     text = (message or "").strip()
-    if not text:
+    if not text or is_compound_request(text):
         return None
     import app.main as main
-    ask = main.classify_news_ask(text)
-    if ask is not None and ask.kind == "news" and ask.depth == "card" and not ask.finance:
-        happened = (
-            bool(_NEWS_HAPPENED_RE.search(text))
-            or str(ask.subject_hint or "").strip().lower() in {"happened", "happening", "going"}
-        )
-        if happened:
-            residual = [w for w in str(ask.subject_hint or "").lower().split()
-                        if w not in _HAPPENED_FILLER]
-            if not residual:
-                if not ask.category:
-                    ask.category = main._news_category(text) or ""
-                ask.general = True
-            # An explicit subject stays a subject ask (general=False); it defers
-            # to the harness instead of being rewritten into a front page.
-        if ask.general or ask.category:
-            return {"skill": "news", "widget_type": "data_card", "query": "", "ask": ask}
-    if (_text_is_explicit_cooking_request(text)
-            and not _RECIPE_FOLLOWUP_RE.search(text)):
+    news = _news_skill(text, main)
+    if news is not None:
+        return news
+    if is_recipe_prompt(text):
         return {"skill": "recipe", "widget_type": "data_card", "query": text}
     music = _parse_music(text)
     if music is not None:
@@ -257,20 +206,15 @@ def _chart_has_data(cfg: Dict[str, Any]) -> bool:
 def _valid_cfg(cfg: Any, skill: Any = None, widget_type: str = "") -> bool:
     if not isinstance(cfg, dict) or not cfg or cfg.get("is_error"):
         return False
+    from app.utils import _data_card_prose, _items_of
     name = skill.get("skill") if isinstance(skill, dict) else (skill or "")
     if name == "recipe":
-        prose = str(cfg.get("answer") or cfg.get("content") or cfg.get("summary")
-                    or cfg.get("overview") or "")
-        return _recipe_answer_is_substantive(prose)
+        return _recipe_answer_is_substantive(_data_card_prose(cfg))
     if name == "news":
-        items = cfg.get("items")
-        if not isinstance(items, list) or not any(
-                isinstance(it, dict) and (it.get("title") or it.get("description"))
-                for it in items):
+        items = _items_of(cfg)
+        if not any(it.get("title") or it.get("description") for it in items):
             return False
-        prose = (cfg.get("answer") or cfg.get("overview") or cfg.get("summary")
-                 or cfg.get("content"))
-        return isinstance(prose, str) and bool(prose.strip())
+        return bool(_data_card_prose(cfg))
     if name == "chart":
         return _chart_has_data(cfg)
     return not (isinstance(cfg.get("items"), list) and not cfg["items"])
@@ -312,15 +256,23 @@ def _sentence(text: str) -> str:
 def _chart_title(cfg: Dict[str, Any]) -> str:
     return str(cfg.get("title") or cfg.get("name") or cfg.get("symbol") or "").strip()
 def _currency_symbol(code: Any) -> str:
-    code_text = str(code or "USD").upper()
+    raw = str(code or "USD").strip()
+    if raw == "GBp":
+        return "p"
+    code_text = raw.upper()
     return _CURRENCY_SYMBOLS.get(code_text, f"{code_text} ")
+def _format_price(value: float, code: Any) -> str:
+    raw = str(code or "USD").strip()
+    if raw == "GBp":
+        return f"{value:,.2f}p"
+    return f"{_currency_symbol(raw)}{value:,.2f}"
 def _chart_reply(cfg: Dict[str, Any]) -> str:
     title = _chart_title(cfg)
     price = cfg.get("price_str")
     if not price:
         raw_price = cfg.get("price")
         if isinstance(raw_price, (int, float)):
-            price = f"{_currency_symbol(cfg.get('currency'))}{raw_price:,.2f}"
+            price = _format_price(raw_price, cfg.get("currency"))
     if title and price:
         return f"{title}: {price}."
     return _sentence(title)
@@ -342,7 +294,8 @@ def _canvas_reply(
 ) -> str:
     name = skill["skill"]
     if name in ("news", "recipe"):
-        answer = _first_sentences(cfg.get("answer") or cfg.get("content"), count=2)
+        from app.utils import _data_card_prose
+        answer = _first_sentences(_data_card_prose(cfg), count=2)
         if answer:
             return answer
     if name == "chart":

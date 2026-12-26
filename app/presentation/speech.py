@@ -16,7 +16,14 @@ _MD_MARK_RE = re.compile(r"[*_`#>\[\]()]")
 _SPACE_PUNCT_RE = re.compile(r"\s+([.,!?;:])")
 _WS_RE = re.compile(r"\s+")
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
-_NUMBERED_STEP_RE = re.compile(r"(?<!\d)(\d{1,2}\.)\s+")
+# Numbered list markers are line-start markers, so protect them before
+# clean_for_speech collapses the line breaks. Inline markers after a sentence
+# delimiter are protected after cleaning so "Stocks gained 5. Apple led" still
+# splits at the numeric sentence ending.
+_LINE_STEP_RE = re.compile(
+    r"(?m)^([ \t]*(?:>\s*)?(?:[*_]+)?\d{1,2}\.)[ \t]+")
+_INLINE_STEP_RE = re.compile(r"(^|[.!?:]\s+)(\d{1,2}\.)\s+")
+_INITIAL_RE = re.compile(r"\b([A-Z]\.)\s+")
 _PROTECTED_DOT_RE = re.compile(
     r"\b(U\.S\.|U\.K\.|E\.U\.|U\.N\.|e\.g\.|i\.e\.|etc\.|vs\.|Mr\.|Mrs\.|Ms\.|"
     r"Dr\.|Prof\.|St\.|Jr\.|Sr\.|Inc\.|Corp\.|Ltd\.|Jan\.|Feb\.|Mar\.|Apr\.|"
@@ -24,6 +31,7 @@ _PROTECTED_DOT_RE = re.compile(
     re.I,
 )
 _SENTINEL = "__OMP_SP__"
+_PRE_SENTINEL = "\ue000"
 
 
 def clean_for_speech(text: Any) -> str:
@@ -40,17 +48,22 @@ def clean_for_speech(text: Any) -> str:
 def split_sentences(text: Any) -> List[str]:
     """Split cleaned prose into sentences without breaking abbreviations or steps.
 
-    Protects ``U.S.`` / ``U.K.`` / ``e.g.`` / ``i.e.`` and numbered list markers
-    (``1.``, ``2.``) so a leading step number stays attached to its sentence.
+    Protects ``U.S.`` / ``U.K.`` / ``e.g.`` / ``i.e.``, single-letter initials
+    (``J. R. Smith``) and numbered list markers (``1.``, ``2.``) so a leading
+    step number stays attached to its sentence.
     """
-    clean = clean_for_speech(text)
+    raw = _LINE_STEP_RE.sub(
+        lambda m: m.group(1) + _PRE_SENTINEL, str(text or ""))
+    clean = clean_for_speech(raw)
     if not clean:
         return []
     protected = _PROTECTED_DOT_RE.sub(lambda m: m.group(1) + _SENTINEL, clean)
-    protected = _NUMBERED_STEP_RE.sub(lambda m: m.group(1) + _SENTINEL, protected)
+    protected = _INITIAL_RE.sub(lambda m: m.group(1) + _SENTINEL, protected)
+    protected = _INLINE_STEP_RE.sub(
+        lambda m: m.group(1) + m.group(2) + _SENTINEL, protected)
     parts = []
     for part in _SENTENCE_SPLIT_RE.split(protected):
-        part = part.replace(_SENTINEL, " ").strip()
+        part = part.replace(_SENTINEL, " ").replace(_PRE_SENTINEL, " ").strip()
         if part:
             parts.append(part)
     return parts

@@ -9,6 +9,7 @@ import pytest
 # Import app.main before any sibling test module imports config_builders first
 # (the legacy wildcard imports are order-sensitive).
 import app.main  # noqa: F401 — preload before order-sensitive wildcard imports
+import app.jarvis_intent as ji
 import app.harness.jarvis_skills as js
 from app.harness.hooks import CommittedWidget
 from app.harness.llm_gateway import _parse_sse_chunk
@@ -65,6 +66,7 @@ async def _fake_harness(req, req_seq):
     "top news today",
     "latest news",
     "business news",
+    "top stories",
 ])
 def test_classify_standard_news_prompts(prompt):
     skill = js.classify(prompt)
@@ -77,6 +79,7 @@ def test_classify_standard_news_prompts(prompt):
     "give me a pizza recipe",
     "give me a chicken pot pie recipe",
     "how to make chicken pot pie",
+    "make me a pizza recipe",
 ])
 def test_classify_recipe_prompts(prompt):
     skill = js.classify(prompt)
@@ -150,6 +153,63 @@ def test_classify_chart_requested_range():
     assert skill["range"] == "1y"
     # 5d is not a crypto_card range, so defer instead of silently ignoring it.
     assert js.classify("show me a chart of bitcoin over the last week") is None
+    # Stock months map onto supported crypto_card tabs.
+    assert js.classify("chart of bitcoin over the last month")["range"] == "30d"
+    assert js.classify("chart of bitcoin over the last 3 months")["range"] == "90d"
+    # Explicit windows we do not recognize must defer, not fetch a wrong default.
+    assert js.classify("show me a chart of NVDA over the last five years") is None
+    assert js.classify("show me a chart of bitcoin over the last 5 years") is None
+
+
+def test_classify_chart_cashtag_identities():
+    assert js.classify("chart $NVDA")["spec_type"] == "stock"
+    assert js.classify("chart $AAPL")["spec_type"] == "stock"
+    assert js.classify("chart $BTC")["spec_type"] == "crypto"
+    assert js.classify("chart $FOO") is None
+    assert js.classify("chart $NVDA $BTC") is None
+
+
+def test_shared_intent_predicates_and_buckets():
+    assert ji.classify_prompt_bucket("make me a pizza recipe") == "recipe"
+    assert ji.classify_prompt_bucket("top stories") == "news"
+    assert ji.is_recipe_prompt("make me a pizza recipe")
+    assert not ji.is_recipe_prompt("make this recipe gluten-free")
+    assert not ji.is_news_prompt("stock news for the day please")
+    assert ji.is_music_prompt("play some jazz")
+    for prompt in ("start a timer for ten minutes", "set a reminder to call mom",
+                   "start a game of chess", "play a game", "play chess"):
+        assert not ji.is_music_prompt(prompt)
+    for prompt in ("play jazz and show me the weather",
+                   "show me the weather and play jazz",
+                   "give me a chicken curry recipe and check the weather in Tokyo",
+                   "chart bitcoin and play jazz",
+                   "play jazz and set a timer for ten minutes",
+                   "top stories and weather"):
+        assert ji.is_compound_request(prompt)
+        assert ji.classify_prompt_bucket(prompt) == "other"
+    for prompt in ("give me a chicken pot pie recipe",
+                   "show me a chart of NVDA vs SPY over the last year",
+                   "play jazz and blues",
+                   "chart of NVDA and SPY price"):
+        assert not ji.is_compound_request(prompt)
+    for prompt, bucket in (
+            ("make me a pizza recipe", "recipe"),
+            ("top stories", "news"),
+            ("play some jazz", "music"),
+            ("show me a chart of bitcoin price", "chart"),
+            ("good morning", "other"),
+            ("play jazz and show me the weather", "other"),
+            ("give me a chicken curry recipe and check the weather in Tokyo", "other"),
+            ("chart $NVDA", "chart"),
+            ("chart $FOO", "other")):
+        assert ji.classify_prompt_bucket(prompt) == bucket
+        skill = js.classify(prompt)
+        assert (skill["skill"] if skill else "other") == bucket
+
+
+def test_shared_smart_mix_keys_match_music_hub():
+    from app.services.hub.music_hub import VALID_SMART_MIXES
+    assert ji.SMART_MIX_KEYS == tuple(VALID_SMART_MIXES)
 
 
 def test_classify_happened_in_news_phrase_is_general_news():
@@ -190,6 +250,14 @@ def test_classify_happened_news_preserves_subject_and_category():
     "play radio",
     "play music",
     "play smart mix",
+    "start a timer for ten minutes",
+    "start a reminder to call mom",
+    "start a game of chess",
+    "play a game",
+    "play chess",
+    "play jazz and show me the weather",
+    "show me the weather and play jazz",
+    "give me a chicken curry recipe and check the weather in Tokyo",
 ])
 def test_classify_negative_prompts_fall_back(prompt):
     assert js.classify(prompt) is None
@@ -211,7 +279,15 @@ def test_speech_shared_cleaning_and_sentence_selection():
 def test_chart_reply_uses_cfg_currency():
     assert js._chart_reply({"title": "SAP", "price": 123.4, "currency": "EUR"}) == "SAP: €123.40."
     assert js._chart_reply({"symbol": "VOD.L", "price": 99, "currency": "GBP"}) == "VOD.L: £99.00."
+    assert js._chart_reply({"symbol": "VOD.L", "price": 117.2, "currency": "GBp"}) == "VOD.L: 117.20p."
+    assert js._chart_reply({"symbol": "VOD.L", "price": 117.2, "currency": "GBP"}) == "VOD.L: £117.20."
     assert js._chart_reply({"title": "Apple", "price": 10}) == "Apple: $10.00."
+
+
+def test_canvas_reply_uses_shared_prose_alias_selection():
+    cfg = {"answer": "   ", "summary": "Summary first. Second sentence."}
+    assert js._canvas_reply({"skill": "news"}, "data_card", cfg, "q") == (
+        "Summary first. Second sentence.")
 
 
 def test_valid_cfg_rejects_degraded_results():
@@ -222,6 +298,18 @@ def test_valid_cfg_rejects_degraded_results():
     assert js._valid_cfg({"title": "Recipe", "answer": "I couldn't find anything."},
                          "recipe") is False
     assert js._valid_cfg({"title": "Recipe", "answer": _RECIPE_ANSWER}, "recipe") is True
+    assert js._valid_cfg({"title": "Recipe", "answer": "   ", "summary": _RECIPE_ANSWER},
+                         "recipe") is True
+    assert js._valid_cfg({"title": "Recipe", "answer": "   ", "summary": "No"},
+                         "recipe") is False
+    assert js._valid_cfg({"title": "Top News", "answer": "   ",
+                          "summary": "Summary prose.", "items": _NEWS_ITEMS},
+                         "news") is True
+    assert js._valid_cfg({"title": "Top News", "answer": "   ",
+                          "summary": "Summary prose.", "sources": _NEWS_ITEMS},
+                         "news") is True
+    assert js._valid_cfg({"title": "Top News", "answer": "   ", "items": _NEWS_ITEMS},
+                         "news") is False
     assert js._valid_cfg({"title": "Chart"}, "chart") is False
     assert js._valid_cfg({"values": [1, 2]}, "chart") is True
 
@@ -561,3 +649,55 @@ async def test_try_handle_chart_range_unsupported_falls_back(monkeypatch):
     assert seen["spec"]["range"] == "1y"
     assert any(f.get("type") == "chunk" and f.get("content") == "agent fallback" for f in frames)
     assert frames[-1]["type"] == "done"
+
+
+@pytest.mark.asyncio
+async def test_try_handle_chart_crypto_range_normalized_passes_spec(monkeypatch):
+    import app.main as main
+
+    seen = {}
+    cfg = {
+        "title": "Bitcoin — 30d",
+        "range": "30d",
+        "chart": {"type": "line", "data": {"labels": ["Jan", "Feb"], "datasets": [
+            {"label": "BTC", "data": [1.0, 2.0]},
+        ]}},
+    }
+
+    async def fake_router(spec, session_id, message):
+        seen["spec"] = spec
+        return ("crypto_card", "crypto", cfg)
+
+    async def fake_commit(session_id, widget_type, config, *, req_seq=0, user_message=""):
+        seen["commit"] = (widget_type, config)
+        return ("crypto-1", 'data: {"type": "component", "widget_id": "crypto-1"}\n\n',
+                widget_type, config)
+
+    monkeypatch.setattr(main, "build_router_widget", fake_router)
+    monkeypatch.setattr(js, "commit_widget_to_canvas", fake_commit)
+    monkeypatch.setattr(js, "_persist_ui_reply", lambda *a, **k: None)
+    monkeypatch.setattr(js, "record_turn", lambda *a, **k: None)
+    message = "show me a chart of bitcoin over the last month"
+    resp = await js.try_handle_jarvis_skill(_req(message), req_seq=13)
+    assert resp is not None
+    frames = _frames(await _read_response(resp))
+    assert seen["spec"] == {"type": "crypto", "query": message, "range": "30d"}
+    assert seen["commit"] == ("crypto_card", cfg)
+    assert frames[-1]["type"] == "done"
+
+
+@pytest.mark.asyncio
+async def test_try_handle_unrecognized_explicit_range_defers_without_fetch(monkeypatch):
+    import app.main as main
+
+    called = []
+
+    async def fail_router(*args, **kwargs):
+        called.append(True)
+        return None
+
+    monkeypatch.setattr(main, "build_router_widget", fail_router)
+    resp = await js.try_handle_jarvis_skill(
+        _req("show me a chart of NVDA over the last five years"), req_seq=14)
+    assert resp is None
+    assert called == []

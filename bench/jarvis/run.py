@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import platform
 import statistics
 import sys
 import time
@@ -184,12 +185,27 @@ def run_prompt(
 
 TIMING_KEYS = (
     "total_ms", "first_chunk_ms", "planning_ms", "tool_exec_ms",
-    "hydration_render_ms", "compose_ms",
+    "hydration_render_ms", "compose_ms", "stream_ms",
 )
 
 
+def _numeric_metric_medians(items: List[Dict[str, Any]]) -> Dict[str, float]:
+    samples: Dict[str, List[float]] = {}
+    for run in items:
+        metrics = run["quality"].get("metrics") or {}
+        for key, value in metrics.items():
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                samples.setdefault(key, []).append(float(value))
+        recipe = metrics.get("recipe")
+        if isinstance(recipe, dict):
+            for key, value in recipe.items():
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    samples.setdefault(f"recipe_{key}", []).append(float(value))
+    return {key: round(statistics.median(vals), 1) for key, vals in samples.items() if vals}
+
+
 def summarize_runs(runs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Aggregate per-prompt pass rate and median timings across repeats."""
+    """Aggregate per-prompt pass rate, quality checks/metrics and median timings."""
     grouped: Dict[str, List[Dict[str, Any]]] = {}
     for run in runs:
         grouped.setdefault(run["prompt"], []).append(run)
@@ -199,12 +215,19 @@ def summarize_runs(runs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         for key in TIMING_KEYS:
             vals = [r["timings"][key] for r in items if r["timings"].get(key) is not None]
             medians[key] = round(statistics.median(vals), 1) if vals else None
+        check_passes: Dict[str, int] = {}
+        for run in items:
+            for check in run["quality"]["checks"]:
+                if check["passed"]:
+                    check_passes[check["name"]] = check_passes.get(check["name"], 0) + 1
         summary.append({
             "prompt": prompt,
             "kind": classify_prompt(prompt),
             "runs": len(items),
             "quality_passed": sum(1 for r in items if r["quality"]["passed"]),
             "errors": sum(1 for r in items if r.get("error")),
+            "check_passes": check_passes,
+            "quality_metrics": _numeric_metric_medians(items),
             "medians": medians,
         })
     return summary
@@ -311,12 +334,18 @@ def main(argv: Optional[List[str]] = None) -> int:
     ]
     print(f"\n{len(runs) - len(failed)}/{len(runs)} runs passed quality")
     payload = {
+        "benchmark": "jarvis-sweet-test",
+        "schema_version": 1,
         "base_url": args.base_url,
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "environment": {"python": platform.python_version(), "platform": sys.platform},
         "repeat": args.repeat,
         "prompts": prompts,
+        "timing_keys": list(TIMING_KEYS),
         "runs": runs,
         "summary": summary,
+        "failed_runs": len(failed),
+        "failed_prompts": [r["prompt"] for r in failed],
     }
     if args.json_out:
         out_path = Path(args.json_out)

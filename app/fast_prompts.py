@@ -2,8 +2,39 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import datetime
+import functools
+from contextlib import contextmanager
 from typing import Any, Callable, Optional
+
+# Per-item marker: once a stub has been attempted it is never retried.
+LINK_RESOLUTION_ATTEMPTED = "_link_resolution_attempted"
+_RESOLUTION_STATE: contextvars.ContextVar[Optional[dict]] = contextvars.ContextVar(
+    "_news_link_resolution_state", default=None)
+
+
+@contextmanager
+def _link_resolution_turn():
+    current = _RESOLUTION_STATE.get()
+    if current is not None:
+        yield current
+        return
+    state = {"deadline": None, "results": {}}
+    token = _RESOLUTION_STATE.set(state)
+    try:
+        yield state
+    finally:
+        _RESOLUTION_STATE.reset(token)
+
+
+def news_link_resolution_turn(fn):
+    """Run one news turn under a single shared link-resolution deadline/cache."""
+    @functools.wraps(fn)
+    async def wrapper(*args, **kwargs):
+        with _link_resolution_turn():
+            return await fn(*args, **kwargs)
+    return wrapper
 
 
 def is_recipe_query(query: str) -> bool:
@@ -13,52 +44,89 @@ def is_recipe_query(query: str) -> bool:
     return _text_is_explicit_cooking_request(query)
 
 
+def _apply_decoded_link(item: dict, real: str, host_of) -> None:
+    old_host = host_of(item.get("url") or "")
+    meta = (item.get("meta") or "").strip()
+    host = host_of(real)
+    item["url"] = real
+    item["stub"] = False
+    if "host" in item:
+        item["host"] = host
+    if host and (not meta or "google." in meta.lower() or meta == old_host):
+        item["meta"] = host
+
+
 async def resolve_google_news_links(items: list, decode, *, host_of, logger,
                                     timeout: float = 8.0) -> None:
     """Swap Google redirect stubs for publisher URLs in place.
 
-    Concurrent and fail-open: an item that can't be decoded in time keeps its
-    Google link, but every decode that DID finish is applied even when another
+    Idempotent per item (an attempted stub is never retried) and per URL inside
+    a turn-scoped state. One shared deadline spans every provider and the card
+    builder, so a stalled stub cannot consume multiple eight-second budgets.
+    Concurrent and fail-open: completed decodes are applied even when another
     stub stalls past the deadline.
     """
-    todo = [it for it in items if "news.google.com/" in (it.get("url") or "")]
-    if not todo:
+    state = _RESOLUTION_STATE.get()
+    cache = state["results"] if state is not None else {}
+    todo_by_url: dict[str, list] = {}
+    cached = 0
+    for it in items or []:
+        url = it.get("url") or ""
+        if "news.google.com/" not in url or it.get(LINK_RESOLUTION_ATTEMPTED):
+            continue
+        it[LINK_RESOLUTION_ATTEMPTED] = True
+        if url in cache:
+            if cache[url]:
+                _apply_decoded_link(it, cache[url], host_of)
+                cached += 1
+            continue
+        todo_by_url.setdefault(url, []).append(it)
+    if not todo_by_url:
+        if cached:
+            logger.info(f"google news links decoded {cached} from cache")
         return
     import httpx
 
+    if state is not None:
+        loop = asyncio.get_running_loop()
+        if state["deadline"] is None:
+            state["deadline"] = loop.time() + timeout
+        timeout = max(0.0, state["deadline"] - loop.time())
+    if timeout <= 0:
+        for url in todo_by_url:
+            cache[url] = ""
+        logger.info(f"google news link decode skipped: turn deadline reached "
+                    f"for {len(todo_by_url)} stubs")
+        return
     decoded = timed_out = 0
     try:
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
-            tasks = {asyncio.create_task(decode(client, it["url"])): it
-                     for it in todo}
+            tasks = {asyncio.create_task(decode(client, url)): url
+                     for url in todo_by_url}
             done, pending = await asyncio.wait(tasks, timeout=timeout)
             for task in done:
+                url = tasks[task]
                 try:
                     real = task.result()
                 except Exception:
                     real = ""
+                cache[url] = real or ""
                 if real:
-                    it = tasks[task]
-                    old_host = host_of(it.get("url") or "")
-                    meta = (it.get("meta") or "").strip()
-                    host = host_of(real)
-                    it["url"] = real
-                    it["stub"] = False
-                    if "host" in it:
-                        it["host"] = host
-                    if host and (not meta or "google." in meta.lower() or meta == old_host):
-                        it["meta"] = host
-                    decoded += 1
+                    for it in todo_by_url[url]:
+                        _apply_decoded_link(it, real, host_of)
+                        decoded += 1
             timed_out = len(pending)
             for task in pending:
+                cache[tasks[task]] = ""
                 task.cancel()
             if pending:
                 await asyncio.gather(*pending, return_exceptions=True)
     except Exception as e:
         logger.info(f"google news link decode gave up: {e}")
     if timed_out:
-        logger.info(f"google news link decode timed out for {timed_out}/{len(todo)} stubs")
-    logger.info(f"google news links decoded {decoded}/{len(todo)}")
+        logger.info(f"google news link decode timed out for {timed_out}/{len(todo_by_url)} stubs")
+    logger.info(f"google news links decoded {decoded}/{len(todo_by_url)} stubs"
+                + (f" (+{cached} cached)" if cached else ""))
 
 
 def news_instruction(editor: str, display: str, general: bool, finance: bool,
