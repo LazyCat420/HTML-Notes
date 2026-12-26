@@ -158,3 +158,25 @@ async def test_real_router_cleans_crypto_query_for_canonical_range(monkeypatch):
     assert calls.get("coin_id") == "bitcoin"
     assert "search" not in calls
     assert calls["snapshot"] == ("bitcoin", "90d")
+
+
+@pytest.mark.asyncio
+async def test_real_router_forwards_compact_month_ranges(monkeypatch):
+    calls = []
+
+    async def resolve_ticker(text):
+        return "NVDA"
+
+    async def snapshot(symbol, range_="1mo"):
+        calls.append((symbol, range_))
+        return {"symbol": symbol, "range": range_, "labels": ["Jan"], "values": [1.0]}
+
+    monkeypatch.setattr(cb, "_resolve_ticker", resolve_ticker)
+    monkeypatch.setattr(cb, "stock_snapshot", snapshot)
+    for compact in ("3mo", "6mo"):
+        built = await cb.build_router_widget(
+            {"type": "stock", "query": "NVDA", "range": compact},
+            "sess", f"chart NVDA {compact}")
+        assert built is not None and built[0] == "stock_card"
+        assert built[2]["range"] == compact
+    assert calls == [("NVDA", "3mo"), ("NVDA", "6mo")]
