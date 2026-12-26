@@ -133,8 +133,8 @@ def test_deepseek_preference_puts_configured_deepseek_first(monkeypatch):
     assert ordered.index("http://10.0.0.37:8888") < ordered.index("http://10.0.0.30:8000")
 
 
-@pytest.mark.asyncio
-async def test_real_router_cleans_crypto_query_for_canonical_range(monkeypatch):
+@pytest.fixture
+def canonical_bitcoin_router(monkeypatch):
     calls = {}
 
     async def cg_coin(coin_id):
@@ -152,7 +152,27 @@ async def test_real_router_cleans_crypto_query_for_canonical_range(monkeypatch):
     monkeypatch.setattr(cb.cryptolib, "cg_coin", cg_coin)
     monkeypatch.setattr(cb.cryptolib, "cg_search", cg_search)
     monkeypatch.setattr(cb, "_crypto_snapshot", snapshot)
+    return calls
+
+
+async def _assert_crypto_route(phrase, calls, expected_range, check_range):
     from app.harness import jarvis_skills as js
+    spec = js.classify(phrase)
+    assert spec is not None and spec["spec_type"] == "crypto", (phrase, spec)
+    router_spec = {"type": spec["spec_type"], "query": phrase}
+    if check_range:
+        assert spec["range"] == expected_range, (phrase, spec)
+        router_spec["range"] = spec["range"]
+    built = await cb.build_router_widget(router_spec, "sess", phrase)
+    assert built is not None and built[0] == "crypto_card", phrase
+    assert calls.get("coin_id") == "bitcoin", (phrase, calls)
+    assert "search" not in calls, (phrase, calls)
+    assert calls["snapshot"] == ("bitcoin", expected_range), (phrase, calls)
+
+
+@pytest.mark.asyncio
+async def test_real_router_cleans_crypto_query_for_canonical_range(
+        canonical_bitcoin_router):
     cases = (
         ("chart of bitcoin over the last three months", "90d"),
         ("chart of bitcoin 3-month", "90d"),
@@ -162,15 +182,9 @@ async def test_real_router_cleans_crypto_query_for_canonical_range(monkeypatch):
         ("chart bitcoin over the last day", "1d"),
     )
     for phrase, expected_range in cases:
-        calls.clear()
-        spec = js.classify(phrase)
-        assert spec is not None and spec["range"] == expected_range, (phrase, spec)
-        router_spec = {"type": spec["spec_type"], "query": phrase, "range": spec["range"]}
-        built = await cb.build_router_widget(router_spec, "sess", phrase)
-        assert built is not None and built[0] == "crypto_card", phrase
-        assert calls.get("coin_id") == "bitcoin", (phrase, calls)
-        assert "search" not in calls, (phrase, calls)
-        assert calls["snapshot"] == ("bitcoin", expected_range), (phrase, calls)
+        canonical_bitcoin_router.clear()
+        await _assert_crypto_route(
+            phrase, canonical_bitcoin_router, expected_range, check_range=True)
 
 
 @pytest.mark.asyncio
@@ -284,34 +298,10 @@ def test_clean_crypto_query_strips_articles_and_unquantified_windows():
 
 
 @pytest.mark.asyncio
-async def test_real_router_chart_cashtag_btc_resolves_canonical(monkeypatch):
-    calls = {}
-
-    async def cg_coin(coin_id):
-        calls["coin_id"] = coin_id
-        return {"id": "bitcoin", "name": "Bitcoin", "symbol": "btc", "market_cap_rank": 1}
-
-    async def cg_search(query):
-        calls["search"] = query
-        return []
-
-    async def snapshot(ref, range_="30d"):
-        calls["snapshot"] = (ref, range_)
-        return {"coin_id": ref, "range": range_, "labels": ["Jan"], "values": [1.0]}
-
-    monkeypatch.setattr(cb.cryptolib, "cg_coin", cg_coin)
-    monkeypatch.setattr(cb.cryptolib, "cg_search", cg_search)
-    monkeypatch.setattr(cb, "_crypto_snapshot", snapshot)
-    from app.harness import jarvis_skills as js
-    phrase = "chart $BTC"
-    spec = js.classify(phrase)
-    assert spec is not None and spec["spec_type"] == "crypto"
-    built = await cb.build_router_widget(
-        {"type": spec["spec_type"], "query": phrase}, "sess", phrase)
-    assert built is not None and built[0] == "crypto_card"
-    assert calls.get("coin_id") == "bitcoin", calls
-    assert "search" not in calls, calls
-    assert calls["snapshot"] == ("bitcoin", "30d"), calls
+async def test_real_router_chart_cashtag_btc_resolves_canonical(
+        canonical_bitcoin_router):
+    await _assert_crypto_route(
+        "chart $BTC", canonical_bitcoin_router, "30d", check_range=False)
 
 
 def test_year_to_date_and_unsupported_windows_defer():

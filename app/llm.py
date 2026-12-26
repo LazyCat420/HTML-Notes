@@ -89,7 +89,7 @@ def _ordered_fast_llm_urls(prefer: Optional[str] = None) -> list[str]:
     primary = str(getattr(main, "VLLM_URL", "") or "").strip()
     default_url = getattr(main, "_DEFAULT_VLLM_URL", getattr(_cfg, "_DEFAULT_VLLM_URL", ""))
     env_url = str(os.getenv("VLLM_URL") or "").strip()
-    custom = (bool(primary) and primary != default_url) or (bool(env_url) and env_url != default_url)
+    custom = _has_explicit_primary_url()
     shim = _las_shim_url()
     qwen = "http://10.0.0.30:8000"
     ordered: list[str] = []
@@ -123,18 +123,15 @@ def _ordered_fast_llm_urls(prefer: Optional[str] = None) -> list[str]:
     return ordered
 
 
-def _explicit_primary_url() -> str:
-    """Return the operator's explicit primary VLLM_URL, or an empty string."""
+def _has_explicit_primary_url() -> bool:
+    """True when the operator set VLLM_URL (env or configured) off the default."""
     from app import config as _cfg
 
     primary = str(getattr(main, "VLLM_URL", "") or "").strip()
     default_url = getattr(main, "_DEFAULT_VLLM_URL", getattr(_cfg, "_DEFAULT_VLLM_URL", ""))
     env_url = str(os.getenv("VLLM_URL") or "").strip()
-    if env_url and env_url != default_url:
-        return env_url
-    if primary and primary != default_url:
-        return primary
-    return ""
+    return ((bool(primary) and primary != default_url)
+            or (bool(env_url) and env_url != default_url))
 
 
 def _select_race_candidates(healthy: list[str]) -> list[str]:
@@ -298,7 +295,6 @@ async def fast_llm_json(instruction: str, max_tokens: int = 1024,
         endpoint_timeout = 20.0
     endpoint_timeout = max(1.0, float(endpoint_timeout))
     token_budget = max_tokens
-    primary = _explicit_primary_url()
 
     def acceptable(parsed) -> bool:
         if parsed is None:
@@ -307,7 +303,7 @@ async def fast_llm_json(instruction: str, max_tokens: int = 1024,
             return True
         return isinstance(parsed, dict) and bool(validator(parsed))
 
-    if race and len(urls) > 1 and not primary:
+    if race and len(urls) > 1 and not _has_explicit_primary_url():
         failures = _failure_cache()
         now = time.time()
         healthy = [u for u in urls

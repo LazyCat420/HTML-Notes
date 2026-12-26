@@ -43,6 +43,16 @@ def test_r1_f15_explicit_music_subjects_preserved():
     assert extract_music_genre("play rock & roll") == "rock & roll"
 
 
+@pytest.mark.parametrize("prompt,query", [
+    ("play the song called My Way by Frank Sinatra", "my way by frank sinatra"),
+    ("play the song called Song 2 by Blur", "song 2 by blur"),
+    ("play a track named My Way by Frank Sinatra", "my way by frank sinatra"),
+    ("play the song named Song 2 by Blur", "song 2 by blur"),
+])
+def test_r2_f2_explicit_title_boundary_preserves_title_words(prompt, query):
+    assert ji.parse_music_intent(prompt) == {"mode": "auto", "query": query}
+
+
 @pytest.mark.parametrize("prompt", [
     "play jazz and show BTC price",
     "play jazz and show NVDA stock price",

@@ -705,3 +705,43 @@ async def test_try_handle_unrecognized_explicit_range_defers_without_fetch(monke
         _req("show me a chart of NVDA over the last five years"), req_seq=14)
     assert resp is None
     assert called == []
+
+
+@pytest.mark.asyncio
+async def test_mixed_ticker_comparison_defers_and_lowercase_ticker_resolves(monkeypatch):
+    import app.main as main
+
+    seen = []
+
+    async def fake_router(spec, session_id, message):
+        seen.append(spec)
+        return ("stock_card", "stock", {"symbol": "NVDA", "labels": ["Jan"], "values": [100.0]})
+
+    monkeypatch.setattr(main, "build_router_widget", fake_router)
+    monkeypatch.setattr(js, "_fallback_to_harness", _fake_harness)
+    resp = await js.try_handle_jarvis_skill(_req("chart NVDA vs Apple"), req_seq=15)
+    assert resp is not None
+    frames = _frames(await _read_response(resp))
+    assert seen == []
+    assert any(f.get("content") == "agent fallback" for f in frames)
+
+    async def fake_commit(session_id, widget_type, config, *, req_seq=0, user_message=""):
+        return ("s-1", 'data: {"type": "component", "widget_id": "s-1"}\n\n', widget_type, config)
+
+    monkeypatch.setattr(js, "commit_widget_to_canvas", fake_commit)
+    monkeypatch.setattr(js, "_persist_ui_reply", lambda *a, **k: None)
+    monkeypatch.setattr(js, "record_turn", lambda *a, **k: None)
+    resp2 = await js.try_handle_jarvis_skill(_req("chart nvda"), req_seq=16)
+    assert resp2 is not None
+    _frames(await _read_response(resp2))
+    assert seen == [{"type": "stock", "query": "NVDA"}]
+
+
+def test_recipe_reply_without_overview_never_reads_ingredient_list():
+    cfg = {
+        "title": "Homemade Pizza",
+        "answer": "## Ingredients\n- 2 cups flour\n- 1 cup water\n## Steps\n1. Mix.\n2. Bake.",
+    }
+    reply = js._canvas_reply({"skill": "recipe"}, "data_card", cfg, "pizza recipe")
+    assert "cups flour" not in reply.lower()
+    assert "pizza" in reply.lower()

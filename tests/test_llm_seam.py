@@ -645,3 +645,38 @@ async def test_failure_cache_writes_use_rebound_main_cache(
     assert out is None
     assert endpoint in main_cache, main_cache
     assert llm_cache == {}
+
+
+@pytest.mark.asyncio
+async def test_explicit_primary_decision_shared_by_ordering_and_race(
+        patch_server, monkeypatch):
+    """Ordering and race selection must agree on the same explicit-primary predicate.
+
+    A configured non-default VLLM_URL with no env override counts as explicit:
+    ordering leads with it and race stays sequential. Env VLLM_URL equal to the
+    default is not an override.
+    """
+    custom = "http://10.0.0.99:8000"
+    other = "http://10.0.0.37:8888"
+    monkeypatch.delenv("VLLM_URL", raising=False)
+    monkeypatch.setattr(m, "VLLM_URL", custom)
+    monkeypatch.delenv("FAST_LLM_PREFER", raising=False)
+    patch_server("VLLM_ENDPOINTS", [custom, other])
+    patch_server("_ENDPOINT_LAST_FAILURE", {})
+    assert m._has_explicit_primary_url() is True
+    assert m._ordered_fast_llm_urls() == [custom, other]
+
+    calls = []
+
+    async def fake(instruction, url, token_budget, endpoint_timeout):
+        calls.append(url)
+        return {"ok": 1} if url != custom else None
+
+    patch_server("_fast_llm_json_one", fake)
+    out = await m.fast_llm_json("x", max_tokens=64, endpoint_timeout=5.0, race=True)
+    assert out == {"ok": 1}
+    assert calls == [custom, other], calls
+
+    monkeypatch.setattr(m, "VLLM_URL", m._DEFAULT_VLLM_URL)
+    monkeypatch.setenv("VLLM_URL", m._DEFAULT_VLLM_URL)
+    assert m._has_explicit_primary_url() is False

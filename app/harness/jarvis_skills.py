@@ -177,14 +177,23 @@ async def _prepare_canvas_skill(
     if name == "chart":
         query = req.message
         if skill["spec_type"] == "stock":
+            from app.jarvis_intent import COMPARE_RE, _equity_symbols
             from app.services.finance import _extract_compare_tickers
             tickers = _extract_compare_tickers(req.message)
-            if len(tickers) == 1:
-                query = tickers[0]
-                skill["ticker"] = tickers[0]
-            elif not tickers:
-                logger.info("jarvis-skill stock chart without an explicit ticker deferred")
-                return None
+            is_compare = bool(COMPARE_RE.search(req.message))
+            if is_compare:
+                if len(tickers) < 2:
+                    logger.info("jarvis-skill mixed stock comparison deferred")
+                    return None
+            else:
+                if not tickers:
+                    tickers = sorted(s.upper() for s in _equity_symbols(req.message))
+                if len(tickers) == 1:
+                    query = tickers[0]
+                    skill["ticker"] = tickers[0]
+                elif not tickers:
+                    logger.info("jarvis-skill stock chart without an explicit ticker deferred")
+                    return None
         spec: Dict[str, Any] = {"type": skill["spec_type"], "query": query}
         if skill.get("range"):
             spec["range"] = skill["range"]
@@ -250,7 +259,12 @@ def _canvas_reply(
             spoken = trim_spoken_summary(overview)
             if spoken:
                 return _sentence(spoken)
-    if name in ("news", "recipe"):
+        title = _chart_title(cfg)
+        if title:
+            phrase = f"Here is {title}" if "recipe" in title.lower() else f"Here is the {title} recipe"
+            return _sentence(trim_spoken_summary(phrase) or phrase)
+        return "Here is your recipe."
+    if name == "news":
         from app.utils import _data_card_prose
         answer = _first_sentences(_data_card_prose(cfg), count=2)
         if answer:

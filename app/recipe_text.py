@@ -68,7 +68,11 @@ _ADVISORY_STEP_RE = re.compile(
     r"(?i)^\s*(?:tips?|notes?|serving(?:\s+suggestions?)?|"
     r"equipment(?:\s+(?:needed|list))?|variations?|make[- ]ahead)\s*[:\-–—]")
 _QUANTITY_RE = re.compile(r"\d|[½¼¾⅓⅔]")
+_NON_BAKE_NOUN_RE = re.compile(
+    r"(?i)\b(?:baking\s+(?:powder|soda|chocolate|cocoa|mix|sheet|dish|pan|tray|paper)|"
+    r"pot\s+roast)\b")
 _BAKE_STEP_RE = re.compile(r"(?i)\b(?:bake|baking|roast|roasting|preheat)\b")
+_OVEN_STEP_RE = re.compile(r"(?i)\b(?:oven|bake|baking|roast|roasting|preheat|broil)\b")
 _OVEN_TEMP_RE = re.compile(
     r"(?i)\b\d{2,3}\s*(?:°\s*[FC]?|[FC]\b|degrees?\b|fahrenheit\b|celsius\b)")
 _BAKE_TIME_RE = re.compile(
@@ -282,11 +286,12 @@ def _substantive_steps(body: list) -> list:
 
 
 def _recipe_bake_is_complete(ingredients: list, steps: list) -> bool:
-    bake_steps = [s for s in steps if _BAKE_STEP_RE.search(s)]
+    cleaned_steps = [_NON_BAKE_NOUN_RE.sub("", s) for s in steps]
+    bake_steps = [s for s in cleaned_steps if _BAKE_STEP_RE.search(s)]
     if not bake_steps:
         return True
-    bake_text = " ".join(bake_steps)
-    if not (_OVEN_TEMP_RE.search(bake_text) and _BAKE_TIME_RE.search(bake_text)):
+    oven_text = " ".join(s for s in cleaned_steps if _OVEN_STEP_RE.search(s))
+    if not (_OVEN_TEMP_RE.search(oven_text) and _BAKE_TIME_RE.search(oven_text)):
         return False
     quantified = [e for e in ingredients if _QUANTITY_RE.search(e)]
     return len(quantified) >= 2 and len(quantified) * 2 >= len(ingredients)

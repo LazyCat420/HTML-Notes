@@ -20,7 +20,7 @@ from app.jarvis_intent import classify_prompt_bucket  # noqa: E402 — shared se
 from app.presentation.sse.parse import parse_sse_data_line  # noqa: E402 — repo root added for direct execution
 from app.recipe_text import (  # noqa: E402 — repo root added for direct execution
     _BULLET_LINE_RE, _INGREDIENT_HEADING_RE, _NUMBERED_STEP_LINE_RE, _OTHER_SECTION_RE,
-    _STEP_HEADING_RE, _recipe_sections, _substantive_ingredients, _substantive_steps)
+    _STEP_HEADING_RE, _STEP_VERB_RE, _recipe_sections, _substantive_ingredients, _substantive_steps)
 try:
     from .news_links import news_story_links, news_widget_indices
 except ImportError:  # direct script execution: python bench/jarvis/run.py
@@ -448,7 +448,10 @@ def _ordered_instruction_items(prose: str) -> List[str]:
         if _OTHER_SECTION_RE.match(line): in_other = True; continue
         if _INGREDIENT_HEADING_RE.match(line): in_other = False
         match = _NUMBERED_STEP_LINE_RE.match(line)
-        if match and not in_other: items.append(match.group(1).strip())
+        if match and not in_other:
+            item = match.group(1).strip()
+            if _STEP_VERB_RE.match(item):
+                items.append(item)
     return items
 
 def _recipe_material(parsed: Dict[str, Any],

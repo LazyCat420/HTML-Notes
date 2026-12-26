@@ -220,3 +220,42 @@ def test_accepts_complete_baked_recipe_and_usable_json():
     assert _recipe_json_is_usable({"overview": complete}) is False
     assert _recipe_json_is_usable(None) is False
     assert _recipe_json_is_usable([complete]) is False
+
+
+def test_bake_completeness_handles_split_oven_steps_prep_only_and_baking_powder():
+    split_oven = (
+        "## Ingredients\n- 2 cups flour\n- 1 cup water\n"
+        "## Steps\n1. Preheat oven to 400°F.\n2. Mix both ingredients.\n"
+        "3. Place in oven for 20 minutes."
+    )
+    assert _recipe_answer_is_substantive(split_oven) is True
+
+    prep_only_time = (
+        "## Ingredients\n- 2 cups flour\n- 1 cup water\n"
+        "## Steps\n1. Preheat oven to 400°F.\n2. Let dough rest for 30 minutes.\n"
+        "3. Bake until golden brown."
+    )
+    assert _recipe_answer_is_substantive(prep_only_time) is False
+
+    pancakes = (
+        "## Ingredients\n- 1 cup flour\n- 2 tsp baking powder\n- 1 cup milk\n"
+        "## Steps\n1. Whisk flour and baking powder in a bowl.\n"
+        "2. Stir in milk until combined.\n"
+        "3. Cook on a hot griddle for 2 minutes per side."
+    )
+    assert _recipe_answer_is_substantive(pancakes) is True
+    assert _recipe_json_is_usable({"answer": pancakes}) is True
+
+
+def test_score_quality_rejects_numbered_ingredients_without_cooking_steps():
+    from bench.jarvis.core import score_quality
+
+    ingredients_only = (
+        "<div class=data-card><div class=answer-prose>"
+        "<h2>Ingredients</h2><ul><li>2 cups flour</li><li>1 cup milk</li></ul>"
+        "<ol><li>1 tsp salt</li><li>2 tbsp sugar</li><li>1 tsp baking powder</li></ol>"
+        "</div><a href=https://a.com>A</a><a href=https://b.com>B</a></div>"
+    )
+    result = score_quality("pizza recipe", ingredients_only)
+    assert result["passed"] is False
+    assert result["metrics"]["recipe"]["steps"] == 0

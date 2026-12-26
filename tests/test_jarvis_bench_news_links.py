@@ -220,7 +220,7 @@ def test_news_top_stories_links_survive_multi_card_selection():
     for widget in (
         {"type": "data_card", "title": "Top Stories"},
         {"type": "data_card", "title": "Headlines"},
-        {"type": "data_card", "id": "stories-card", "title": ""},
+        {"type": "data_card", "id": "top-stories-card", "title": ""},
     ):
         links = news_story_links(
             [widget, {"type": "data_card", "title": "Recipe"}],
@@ -248,3 +248,19 @@ def test_news_top_stories_links_survive_multi_card_selection():
     assert result["passed"] is True
     assert _check(result, "links_3")["passed"]
     assert result["metrics"]["publisher_link_count"] == 3
+
+
+def test_score_news_ignores_unrelated_bedtime_stories_card_beside_empty_news():
+    bedtime = (
+        '<div class="data-card" id="news"></div>'
+        '<div class="data-card" data-widget-title="Bedtime Stories">'
+        '<div class="answer-prose">' + ("Read these tales before bed. " * 6) + "</div>"
+        "<ul>"
+        + "".join(f'<li><a href="https://books.example/{i}">Book</a></li>' for i in range(3))
+        + "</ul></div>"
+    )
+    result = score_quality("news for the day", bedtime)
+    assert result["passed"] is False
+    assert not _check(result, "summary_120")["passed"]
+    assert not _check(result, "links_3")["passed"]
+    assert result["metrics"]["publisher_link_count"] == 0

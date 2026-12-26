@@ -124,3 +124,37 @@ def test_individual_backfill_rejects_diagnostic_prose(monkeypatch):
     out = asyncio.run(cb._summarize_sources_individually([item], ""))
 
     assert out == [None]
+
+
+def test_real_news_deal_verb_not_treated_as_shopping():
+    from app import news_builder_helpers as nbh
+
+    real = {"title": "Top Republicans deal blow to spending bill"}
+    assert nbh.is_shopping_deals_story(real) is False
+    assert nbh.is_shopping_deals_story(
+        {"title": "Top court deals setback to merger bid"}) is False
+    assert nbh.is_shopping_deals_story(
+        {"title": "Top senators deal with looming shutdown"}) is False
+
+    for title in (
+        "The best deals on laptops this week",
+        "Top holiday deals for the whole family",
+        "Deals under $50 for home cooks",
+        "Deal of the day: noise-cancelling headphones",
+        "Black Friday deals start early",
+    ):
+        assert nbh.is_shopping_deals_story({"title": title}), title
+
+
+def test_editor_summary_with_incoherent_subject_not_discarded():
+    from app import news_builder_helpers as nbh
+
+    summary = "The candidate's incoherent answer drew criticism from allies."
+    assert nbh.is_diagnostic_summary(summary) is False
+
+    for bad in (
+        "The source text is incoherent.",
+        "This article appears incoherent and unusable.",
+        "Incoherent content was provided.",
+    ):
+        assert nbh.is_diagnostic_summary(bad), bad

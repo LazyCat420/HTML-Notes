@@ -154,6 +154,7 @@ _MUSIC_SUBJECT_FILLER = frozenset({
     "some", "any", "please", "now", "songs", "song", "tracks", "track",
     "tunes", "tune", "music", "called", "named", "by",
 })
+_MUSIC_TITLE_BOUNDARY_RE = re.compile(r"\b(?:called|named)\b\s*", re.I)
 MUSIC_FAVORITES_RE = re.compile(
     r"\b(?:my\s+)?(?:favorites|favourites|favorite\s+songs?|favourite\s+songs?|"
     r"liked\s+songs?|my\s+likes)\b", re.I)
@@ -203,11 +204,17 @@ def playlist_name(rest: str) -> str:
 def music_subject(text: str) -> str:
     """Return the requested music subject while preserving title/artist text."""
     raw = re.sub(r"\s+", " ", (text or "").strip(" .!?,;:"))
-    raw = re.sub(
-        r"^(?:please\s+)?(?:(?:the|a|an)\s+)?(?:songs?|tracks?|tunes?|music|"
-        r"playlist)\b(?:\s+(?:called|named))?\s*", "", raw, flags=re.I)
+    boundary = _MUSIC_TITLE_BOUNDARY_RE.search(raw)
+    if boundary:
+        raw = raw[boundary.end():]
+    else:
+        raw = re.sub(
+            r"^(?:please\s+)?(?:(?:the|a|an)\s+)?(?:songs?|tracks?|tunes?|music|"
+            r"playlist)\b\s*", "", raw, flags=re.I)
     raw = re.sub(r"\s+(?:please|now|for\s+me)$", "", raw, flags=re.I)
     tokens = raw.lower().split()
+    if boundary:
+        return " ".join(tokens)
     while tokens and tokens[0] in {"me", "my", "please", "now"}:
         tokens.pop(0)
     return " ".join(tok for tok in tokens if tok not in _MUSIC_SUBJECT_FILLER)

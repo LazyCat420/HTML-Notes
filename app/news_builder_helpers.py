@@ -19,16 +19,21 @@ _STOCK_QUERY_FILLER = frozenset({
     "day", "days", "week", "weeks", "month", "months", "year", "years", "ytd",
 })
 _SHOPPING_DEALS_RE = re.compile(
-    r"\b(?:best|top)\b[^.|]{0,80}\b(?:gifts?|watches|deals?|bargains?|products?|gadgets?)\b"
+    r"\b(?:best|top)\b[^.|]{0,80}\b(?:gifts?|watches|bargains?|products?|gadgets?)\b"
+    r"|\b(?:best|top)\s+deals?\b"
     r"|\bpriced\s+(?:between|under|from)\b"
     r"|\b(?:gift|shopping|buying|deal)\s+(?:guide|roundup|list)\b"
     r"|\b(?:black\s+friday|cyber\s+monday|prime\s+day)\s+deals?\b"
-    r"|\bdeal\s+of\s+the\s+day\b|\bthings\s+to\s+buy\b", re.I)
+    r"|\bdeal\s+of\s+the\s+day\b|\bdeals\s+(?:under|for|on)\b"
+    r"|\bthings\s+to\s+buy\b", re.I)
 _DIAGNOSTIC_SUMMARY_RE = re.compile(
     r"\bno factual summary\b|\bcannot\s+(?:derive|summari[sz]e|determine|extract)\b"
     r"|\b(?:unable|impossible)\s+to\s+(?:summari[sz]e|derive|determine|extract)\b"
     r"|\b(?:does|do)\s+not\s+(?:contain|include|provide)\s+(?:a\s+)?(?:coherent|"
-    r"relevant|usable|actual)?\s*news\b|\bincoherent\b|\bmismatched\s+content\b"
+    r"relevant|usable|actual)?\s*news\b"
+    r"|\b(?:source|text|article|summary|content|material)\b[^.|]{0,80}\bincoherent\b"
+    r"|\bincoherent\s+(?:source|text|article|summary|content|material)\b"
+    r"|\bmismatched\s+content\b"
     r"|\bunusable\s+(?:source|article|content|text)\b"
     r"|\bnot\s+(?:a\s+)?(?:usable|coherent|valid)\s+(?:news\s+)?(?:article|source|summary|content)\b"
     r"|\bprovided\s+text\s+does\s+not\b", re.I)
