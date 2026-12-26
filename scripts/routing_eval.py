@@ -49,11 +49,20 @@ PREFIX_TO_TYPE = {
 }
 _JARVIS_SKILL_TO_TYPE = {
     "news": "news", "stock_news": "stock_news",
-    "music": "music", "recipe": "data_card",
+    "music": "music", "recipe": "answer",
 }
 _JARVIS_WIDGET_TO_TYPE = {
     "mini_music_player": "music", "data_card": "data_card",
+    "crypto_card": "crypto", "stock_card": "stock",
 }
+
+
+def _has_music_config(cfg):
+    """True when a delivered music player carries a readable configuration."""
+    return isinstance(cfg, dict) and bool(
+        (isinstance(cfg.get("genre"), str) and cfg["genre"].strip())
+        or cfg.get("tracks") or cfg.get("queueLabel")
+    )
 
 
 def _jarvis_skill_type(debug):
@@ -83,7 +92,7 @@ def route_from_debug(debug):
     return path or "agent", "", None
 
 
-def score(row, got_type, got_kind, got_query, got_live=None):
+def score(row, got_type, got_kind, got_query, got_live=None, got_player=None):
     ok_type = got_type == row["type"]
     ok_kind = True
     if row["type"] == "music" and row.get("kind"):
@@ -98,8 +107,12 @@ def score(row, got_type, got_kind, got_query, got_live=None):
     ok_live = True
     if row.get("live") is not None and got_live is not None:
         ok_live = bool(got_live) == bool(row["live"])
-    return ok_type and ok_kind and ok_subj and ok_live, {
-        "type": ok_type, "kind": ok_kind, "subject": ok_subj, "live": ok_live}
+    ok_player = True
+    parts = {"type": ok_type, "kind": ok_kind, "subject": ok_subj, "live": ok_live}
+    if got_player is not None:
+        ok_player = bool(got_player)
+        parts["player"] = ok_player
+    return ok_type and ok_kind and ok_subj and ok_live and ok_player, parts
 
 
 async def run_router(rows):
@@ -126,6 +139,58 @@ async def run_router(rows):
     return out
 
 
+def _wants_music(ev):
+    return (ev.get("widget_type") == "mini_music_player"
+            or "music" in (ev.get("widgets") or []))
+
+
+def _component_config(body):
+    """Read a widget config from data-hn-config or the legacy x-data literal."""
+    m = re.search(r'data-hn-config=(?:"([^"]*)"|\'([^\']*)\')', body)
+    if m:
+        try:
+            return json.loads(_html.unescape(m.group(1) or m.group(2)))
+        except Exception:
+            return None
+    x = re.search(r'musicPlayerWidget\(\{([^)]*)\}\)', _html.unescape(body))
+    if not x:
+        return None
+    g = re.search(r'genre:\s*"([^"]*)"', x.group(1))
+    k = re.search(r'kind:\s*"([^"]*)"', x.group(1))
+    return {"genre": g.group(1) if g else "", "kind": k.group(1) if k else ""}
+
+
+def _collect_system_stream(lines, t0):
+    """Parse SSE lines until the first non-music debug or done frame."""
+    debug = cfg = first_debug_at = None
+    refined = stream_error = False
+    for line in lines:
+        if not line.startswith("data: "):
+            continue
+        try:
+            ev = json.loads(line[6:])
+        except Exception:
+            continue
+        kind = ev.get("type")
+        if kind == "error":
+            stream_error = True
+            continue
+        if kind == "debug" and debug is None:
+            debug, first_debug_at = ev, time.perf_counter() - t0
+            if not _wants_music(ev):
+                break
+        if kind == "component":
+            cfg = _component_config(ev.get("html") or ev.get("content") or "")
+            # Keep reading: a late router answer sends a SECOND component
+            # (path router-refine) that rebuilds the player.
+            continue
+        if kind == "debug" and ev.get("path") == "router-refine":
+            refined = True
+        if kind == "done":
+            break
+    return debug, cfg, first_debug_at, refined, stream_error
+
+
 def run_system(rows):
     from fastapi.testclient import TestClient
     from app.main import app
@@ -135,47 +200,26 @@ def run_system(rows):
     for row in rows:
         sid = f"eval-{uuid.uuid4().hex[:8]}"
         t0 = time.perf_counter()
-        debug, cfg, first_debug_at, refined = None, None, None, False
         with client.stream("POST", "/session/message", json={
                 "session_id": sid, "message": row["m"], "current_canvas": canvas}) as r:
-            for line in r.iter_lines():
-                if not line.startswith("data: "):
-                    continue
-                try:
-                    ev = json.loads(line[6:])
-                except Exception:
-                    continue
-                if ev.get("type") == "debug" and debug is None:
-                    debug, first_debug_at = ev, time.perf_counter() - t0
-                    want_music = (ev.get("widget_type") == "mini_music_player"
-                                  or "music" in (ev.get("widgets") or []))
-                    if not want_music:
-                        break
-                if ev.get("type") == "component":
-                    body = ev.get("html") or ev.get("content") or ""
-                    m = re.search(r'data-hn-config=(?:"([^"]*)"|\'([^\']*)\')', body)
-                    if m:
-                        cfg = json.loads(_html.unescape(m.group(1) or m.group(2)))
-                    else:
-                        # Builds before data-hn-config: read the x-data literal.
-                        x = re.search(r'musicPlayerWidget\(\{([^)]*)\}\)', _html.unescape(body))
-                        if x:
-                            g = re.search(r'genre:\s*"([^"]*)"', x.group(1))
-                            k = re.search(r'kind:\s*"([^"]*)"', x.group(1))
-                            cfg = {"genre": g.group(1) if g else "", "kind": k.group(1) if k else ""}
-                    # Keep reading: a late router answer sends a SECOND
-                    # component (path router-refine) that rebuilds the player.
-                    continue
-                if ev.get("type") == "debug" and ev.get("path") == "router-refine":
-                    refined = True
-                if ev.get("type") == "done":
-                    break
+            debug, cfg, first_debug_at, refined, stream_error = _collect_system_stream(
+                r.iter_lines(), t0)
         debug = debug or {}
         got_type, got_query, got_live = route_from_debug(debug)
-        got_kind = (cfg or {}).get("kind", "") or (debug.get("kind") or "")
-        if cfg and cfg.get("genre"):
-            got_query = cfg["genre"]
-        ok, parts = score(row, got_type, got_kind, got_query, got_live)
+        cfg = cfg if isinstance(cfg, dict) else None
+        player_ok = None
+        if row["type"] == "music":
+            # A debug announcement alone is not playback: require a delivered
+            # player config and no playback error frame.
+            player_ok = bool(cfg and _has_music_config(cfg) and not stream_error)
+            got_kind = str(cfg.get("kind") or "") if cfg else ""
+            got_query = str(cfg.get("genre") or cfg.get("queueLabel")
+                            or cfg.get("title") or "") if cfg else ""
+        else:
+            got_kind = (cfg or {}).get("kind", "") or (debug.get("kind") or "")
+            if cfg and cfg.get("genre"):
+                got_query = cfg["genre"]
+        ok, parts = score(row, got_type, got_kind, got_query, got_live, player_ok)
         out.append({"m": row["m"], "ok": ok, "parts": parts,
                     "path": debug.get("path") + ("+refine" if refined else "") if debug.get("path") else None,
                     "type": got_type, "kind": got_kind, "query": got_query,

@@ -2,7 +2,9 @@
 import asyncio
 import time
 
-from app import main  # noqa: F401 — load main before namespace-copying service modules
+import pytest
+
+from app import main as m  # noqa: F401 — load main before namespace-copying service modules
 from app import config_builders as cb
 from app.services import search as S
 
@@ -105,7 +107,8 @@ class _SharedClient:
         ]})
 
 
-def test_primary_stubs_resolve_completed_and_mark_stalled(monkeypatch):
+@pytest.fixture
+def stub_resolver(monkeypatch):
     calls = []
     real_resolve = S.resolve_google_news_links
 
@@ -121,7 +124,13 @@ def test_primary_stubs_resolve_completed_and_mark_stalled(monkeypatch):
 
     monkeypatch.setattr(S.httpx, "AsyncClient", _SharedClient)
     monkeypatch.setattr(S, "resolve_google_news_links", fast_resolve)
+    monkeypatch.setattr(cb, "resolve_google_news_links", fast_resolve)
     monkeypatch.setattr(S, "_decode_google_news_link", fake_decode)
+    return calls
+
+
+def test_primary_stubs_resolve_completed_and_mark_stalled(stub_resolver):
+    calls = stub_resolver
     items = asyncio.run(S._shared_news_search("", limit=5))
     by_title = {it["title"]: it for it in items}
 
@@ -134,19 +143,9 @@ def test_primary_stubs_resolve_completed_and_mark_stalled(monkeypatch):
     assert calls.count(GOOGLE_SLOW) == 1
 
 
-def test_stalled_stub_consumes_one_budget_through_whole_news_pipeline(monkeypatch):
-    calls = []
-    real_resolve = S.resolve_google_news_links
-
-    async def fake_decode(client, url):
-        calls.append(url)
-        if "Slow" in url:
-            await asyncio.sleep(5)
-            return SLOW
-        return FAST
-
-    async def fast_resolve(items, timeout=8.0):
-        await real_resolve(items, timeout=0.05)
+def test_stalled_stub_consumes_one_budget_through_whole_news_pipeline(
+        monkeypatch, stub_resolver):
+    calls = stub_resolver
 
     async def noop_enrich(items, timeout=5.0):
         return None
@@ -158,12 +157,8 @@ def test_stalled_stub_consumes_one_budget_through_whole_news_pipeline(monkeypatc
                           {"index": 1, "title": "Stalled primary story",
                            "summary": "Stalled summary."}]}
 
-    monkeypatch.setattr(S.httpx, "AsyncClient", _SharedClient)
-    monkeypatch.setattr(S, "resolve_google_news_links", fast_resolve)
-    monkeypatch.setattr(cb, "resolve_google_news_links", fast_resolve)
-    monkeypatch.setattr(S, "_decode_google_news_link", fake_decode)
     monkeypatch.setattr(S, "_enrich_news", noop_enrich)
-    monkeypatch.setattr(main, "fast_llm_json", fake_llm, raising=False)
+    monkeypatch.setattr(m, "fast_llm_json", fake_llm, raising=False)
     started = time.monotonic()
     cfg = asyncio.run(cb.build_news_card("top stories", finance=False, general=True))
     elapsed = time.monotonic() - started

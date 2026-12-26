@@ -15,16 +15,23 @@ from app.services.search import resolve_google_news_links
 # Stock-style asks that have an equivalent CoinGecko window. 6mo is deferred
 # because _CRYPTO_RANGES has no 180-day key.
 from app.intent_lexicon import CRYPTO_RANGE_ALIASES as _CRYPTO_RANGE_ALIASES
+from app.intent_lexicon import TIME_WINDOW_PHRASE_RE as _TIME_WINDOW_PHRASE_RE
+from app.news_builder_helpers import (
+    apply_news_editor_and_backfill,
+    build_news_source_lines,
+    build_trending_from_stock_query,
+    build_trending_router_config,
+    clean_stock_query as _clean_stock_query,
+    extract_stock_symbol,
+    fetch_stock_snapshot,
+    is_diagnostic_summary as _is_diagnostic_summary,
+    is_shopping_deals_story as _is_shopping_deals_story,
+    stock_range_key as _stock_range_key,
+    summarize_sources_individually as _summarize_sources_individually,
+    validate_range_text,
+)
 
-
-def _stock_range_key(range_) -> Optional[str]:
-    if range_ is None:
-        return None
-    key = str(range_).strip()
-    if not key:
-        return None
-    valid = getattr(main, "STOCK_RANGES", None) or globals().get("STOCK_RANGES", ())
-    return key if key in valid else None
+_NEWS_BACKFILL_BUDGET_S = 8.0
 
 
 def _crypto_range_key(range_) -> Optional[str]:
@@ -117,7 +124,8 @@ async def build_stock_compare_config(symbols: list, range_: str = "6mo") -> Opti
     }
 
 
-async def build_trending_compare_config(message: str) -> Optional[dict]:
+async def build_trending_compare_config(message: str,
+                                        range_: Optional[str] = None) -> Optional[dict]:
     """Discovery ask → real trending/gainer tickers → ONE normalized multi-series
     chart via build_stock_compare_config, TAGGED with provenance so a follow-up
     knows where the list came from. None when the feeds are down or too few
@@ -125,7 +133,15 @@ async def build_trending_compare_config(message: str) -> Optional[dict]:
     kind = _trend_kind(message)
     m = re.search(r'\btop\s+(\d{1,2})\b', message or "", re.I)
     count = max(2, min(int(m.group(1)) if m else 5, _COMPARE_MAX_TICKERS))
-    range_ = _range_from_message(message)
+    if range_ is not None:
+        range_ = _stock_range_key(range_)
+        if range_ is None:
+            return None
+    else:
+        parsed = _range_from_message(message)
+        range_ = _stock_range_key(parsed) if parsed else None
+        if range_ is None:
+            return None
 
     # Overfetch: snapshots for fresh small-cap tickers do intermittently fail and
     # build_stock_compare_config drops them, so extras keep the chart at the
@@ -482,40 +498,6 @@ async def _attach_article_bodies(items: list, max_items: int = 8,
     return items
 
 
-async def _summarize_sources_individually(items: list, topic: str,
-                                          concurrency: int = 3) -> list:
-    """One small grounded-summary call per source, run concurrently.
-
-    The fallback for the batch editor pass: a weak model that drops entries
-    from a long JSON list still summarises a single article faithfully.
-    Returns one string per item ("" when there is too little text, or the
-    call failed — the caller keeps the provider snippet then)."""
-    llm_fn = getattr(main, "fast_llm_json", None) or fast_llm_json
-    strip_cites = getattr(main, "_strip_citation_markers", None) or _strip_citation_markers
-    sem = asyncio.Semaphore(concurrency)
-
-    async def summarize_single_article(article: dict) -> str:
-        text = (article.get("body") or article.get("snippet") or "").strip()
-        if len(text) < 80:
-            return ""
-        prompt = (
-            "Summarise this news article in 2-3 sentences: what happened and why "
-            f"it matters{' for ' + repr(topic) if topic else ''}. Use ONLY facts "
-            "stated in the text below; never add any. Return ONLY JSON: "
-            '{"summary": "<2-3 sentences>"}\n\n'
-            f"HEADLINE: {article.get('title', '')}\nTEXT:\n{text[:1800]}")
-        async with sem:
-            try:
-                data = await llm_fn(prompt, max_tokens=300)
-            except Exception as e:
-                logger.info(f"[NEWS] single-source summary failed: {e}")
-                return ""
-        summary = (data or {}).get("summary") if isinstance(data, dict) else ""
-        return strip_cites(summary.strip()) if isinstance(summary, str) else ""
-
-    return list(await asyncio.gather(*(summarize_single_article(article) for article in items)))
-
-
 def _normalise_news_preserving_links(raw_items: list, norm_fn) -> list:
     """Normalise provider rows while keeping the resolver's attempt marker."""
     out = []
@@ -750,6 +732,8 @@ async def build_news_card(message: str, *, finance: bool = False,
     else:
         title = f"News: {display}".title()[:60]
     icon = "trending_up" if finance else "newspaper"
+    if general and not finance and items:
+        items = [it for it in items if not _is_shopping_deals_story(it)]
     if not items:
         # "No recent coverage specifically about top stories" reads as though
         # the user had asked about an obscure subject. A general ask that comes
@@ -761,38 +745,11 @@ async def build_news_card(message: str, *, finance: bool = False,
         return {"title": title, "icon": icon, "answer": answer,
                 "subtitle": "0 stories", "items": []}
 
-    # Six was the cap for every ask. The owner's complaint was a card of FOUR
-    # stories standing for a whole day's news; a front page needs room.
-    items = items[:8 if (general and not finance) else 6]
-
-    def _meta_line(it: dict) -> str:
-        return " · ".join(x for x in (it.get("meta"), it.get("date")) if x)
-
-    def raw_items(summaries: dict = None, titles: dict = None) -> list:
-        out = []
-        for i, it in enumerate(items):
-            tickers = ", ".join(it.get("related_tickers") or [])
-            desc = ((summaries or {}).get(i) or it.get("snippet") or "")[:500]
-            out.append({
-                "title": (((titles or {}).get(i) or it["title"]) or "")[:140],
-                "description": desc,
-                "url": it["url"],
-                "image": it.get("image", ""),
-                "meta": _meta_line(it),
-                # The badge carries the SECTION on a general card, so a
-                # mixed front page reads as a front page — World next to
-                # Business next to Technology — instead of eight rows all
-                # labelled "News".
-                "badge": (it.get("badge")
-                          or ((tickers[:24] or "Markets") if finance
-                              else (_SECTION_LABEL.get(it.get("category") or "", "News")
-                                    if general else "News"))),
-                "_quality_score": it.get("_quality_score", 0.0),
-                "_quality_class": it.get("_quality_class", "GENUINE"),
-                "_quality_flags": it.get("_quality_flags", []),
-            })
-        return out
-
+    # Six was the cap for every ask. A front page keeps room for eight stories
+    # and the over-fetched tail as replacements for unsuitable ones.
+    item_pool = list(items)
+    items = item_pool[:8 if (general and not finance) else 6]
+    backup_pool = item_pool[len(items):] if general and not finance else []
 
     # 7. ARTICLE BODIES — finance cards scrape top sources (step 6c); general
     #    top-story cards stay snippet-only: eight sources, and provider snippets
@@ -803,19 +760,8 @@ async def build_news_card(message: str, *, finance: bool = False,
     #    `overview` as "<one-sentence read on what is moving and why>", which a
     #    model completes, correctly, with a sentence that could be printed on
     #    any day. Pattern copied from lazycat.grounded_research.
-    source_lines = []
-    for i, it in enumerate(items):
-        head = f"[{i}] {it['title']}"
-        prov = _meta_line(it)
-        if prov:
-            head += f" ({prov})"
-        tickers = ", ".join(it.get("related_tickers") or [])
-        if tickers:
-            head += f" [tickers: {tickers}]"
-        if general and not finance and it.get("category"):
-            head += f" [section: {_SECTION_LABEL.get(it['category'], it['category'])}]"
-        body = (it.get("body") or it.get("snippet") or "")[:400 if (general and not finance) else 1800]
-        source_lines.append(head + ("\n" + body if body else ""))
+    source_lines = build_news_source_lines(
+        items, general=general, finance=finance, section_label=_SECTION_LABEL)
     editor = "financial news editor" if finance else "news editor"
     llm_fn = getattr(main, "fast_llm_json", None) or fast_llm_json
     instruction, max_tokens = _news_instruction(
@@ -824,68 +770,11 @@ async def build_news_card(message: str, *, finance: bool = False,
 
     strip_cites = getattr(main, "_strip_citation_markers", None) or _strip_citation_markers
     grounded_fn = getattr(main, "_overview_is_grounded", None) or _overview_is_grounded
-    if not data or not isinstance(data.get("items"), list) or not data["items"]:
-        logger.info(f"[DEGRADED] news editor pass empty for {topic!r} — serving "
-                    "provider snippets")
-        out_items = raw_items()
-        summaries = {}
-    else:
-        summaries = {it.get("index"): strip_cites((it.get("summary") or "").strip())
-                     for it in data["items"] if isinstance(it.get("index"), int)}
-        titles = {it.get("index"): (it.get("title") or "").strip()
-                  for it in data["items"] if isinstance(it.get("index"), int)}
-        out_items = raw_items(summaries, titles)
-        # THE EDITOR WRITES; IT DOES NOT SELECT — for a general ask.
-        #
-        # Eight sources went in and it returned eight, then six, then four, for
-        # the same request on the same minute: "top stories" rendered 8 stories
-        # and "top news" rendered 4 — a card of four standing for a whole day's
-        # news, arriving now from the summariser rather than from the provider.
-        #
-        # For a front page there is nothing for the model to select ON: the
-        # stories are already ranked by how many newsrooms led with them, ads
-        # and press releases are already filtered upstream, and "is this one of
-        # today's top stories" is the question the ranking answered. A source it
-        # declined to write up keeps its provider snippet instead of vanishing.
-        #
-        # A SUBJECT ask is different — there the model is the only thing that
-        # can tell an off-subject story from an on-subject one, so its omissions
-        # are the gate and are still honoured.
-        #
-        # A subject ask whose stories the relevance gate (step 6) ALREADY
-        # vetted gets the same rule: two model filters in a row is what turned
-        # "news about ai regulation" into ONE story (the gate kept 3 of 8,
-        # nemotron35 then wrote up 1 and the other 2 vanished). The editor's
-        # omissions are honoured only when no gate ran.
-        if not general and not gated:
-            kept = [i for i in sorted(summaries) if 0 <= i < len(out_items)]
-            if kept:
-                out_items = [out_items[i] for i in kept]
-                items = [items[i] for i in kept]
-                summaries = {n: summaries[i] for n, i in enumerate(kept)}
-    # Weak models drop entries from one long JSON list but summarise ONE
-    # article reliably: every story the batch pass skipped gets its own
-    # small call, from its article text when we have it.
-    missing = [i for i in range(len(out_items)) if not summaries.get(i)]
-    if missing:
-        filled = await _summarize_sources_individually(
-            [items[i] for i in missing], display)
-        for i, text in zip(missing, filled):
-            if text:
-                out_items[i]["description"] = text[:500]
-        logger.info(f"[NEWS] filled {sum(1 for t in filled if t)}/"
-                    f"{len(missing)} summaries the editor skipped "
-                    f"for {topic!r}")
-
-    overview = strip_cites((data or {}).get("overview") or "").strip() if data else ""
-    if not overview or not grounded_fn(overview, out_items):
-        if overview:
-            logger.info(f"[NEWS] overview rejected as generic for {topic!r}: {overview[:80]!r}")
-        # The first story's own summary is grounded by construction; with
-        # headline-only sources and a dead editor pass, the headline itself is
-        # the most honest sentence available — never an empty card.
-        overview = (next((it["description"] for it in out_items if it.get("description")), "")
-                    or next((it["title"] for it in out_items if it.get("title")), ""))
+    out_items, overview = await apply_news_editor_and_backfill(
+        items, backup_pool, data, general=general, finance=finance, gated=gated,
+        topic=topic, display=display, summarize_fn=_summarize_sources_individually,
+        backfill_budget_s=_NEWS_BACKFILL_BUDGET_S, strip_cites=strip_cites,
+        grounded_fn=grounded_fn, section_label=_SECTION_LABEL)
 
     # 10. DISTINCT FIELDS. `answer` is the prose the card shows and speaks;
     #     `subtitle` is provenance for the header bar. The old builders put the
@@ -1500,12 +1389,15 @@ async def build_answer_config(query: str, results: Optional[list] = None,
         },
     )
     recipe = _is_recipe_query(q)
-    data = await fast_llm_json(
-        instruction, max_tokens=max_tokens,
-        endpoint_timeout=35.0 if recipe else None,
-        prefer="deepseek" if recipe else None,
-        race=recipe,
-    )
+    if recipe:
+        from app.recipe_text import _recipe_json_is_usable
+        data = await fast_llm_json(
+            instruction, max_tokens=max_tokens,
+            endpoint_timeout=35.0, prefer="deepseek", race=True,
+            validator=_recipe_json_is_usable,
+        )
+    else:
+        data = await fast_llm_json(instruction, max_tokens=max_tokens)
 
     def summarised_items(indices=None):
         pool = results[:6] if indices is None else [results[i] for i in indices
@@ -2113,17 +2005,15 @@ async def build_router_widget(spec: dict, session_id: str, message: str,
             return ("data_card", "wallet", w_cfg) if w_cfg else None
 
         if widget_type == "stock_trending":
-            # Mirror of the router-side guard: never chart "trending" tickers
-            # for an ask that did not say trending / gainers / losers / hot.
-            if not TRENDING_STOCK_RE.search(message or ""):
-                return None
-            t_cfg = await build_trending_compare_config(query or message)
+            t_cfg = await build_trending_router_config(
+                message, query, range_text, TRENDING_STOCK_RE, _stock_range_key,
+                build_trending_compare_config)
             return ("chart", "stock-trending", t_cfg) if t_cfg else None
 
         if widget_type == "stock":
             stock_query = query or message
-            stock_range = _stock_range_key(range_text) if range_text else None
-            if range_text and stock_range is None:
+            stock_range, range_ok = validate_range_text(range_text, _stock_range_key)
+            if not range_ok:
                 return None
             # DISCOVERY-shaped ("top trending stocks", "biggest gainers") — there
             # is no ticker in the text, so symbol-searching the phrase returns
@@ -2133,11 +2023,11 @@ async def build_router_widget(spec: dict, session_id: str, message: str,
             # losers" isn't shredded into fake ticker segments.
             # (unless the user typed actual tickers — "top performers: NVDA vs
             # SPY" compares THOSE, not the market's trending list).
-            if ((TRENDING_STOCK_RE.search(stock_query) or TRENDING_STOCK_RE.search(message))
-                    and len(_extract_compare_tickers(stock_query)) < 2):
-                t_cfg = await build_trending_compare_config(message)
-                if t_cfg:
-                    return ("chart", "stock-trending", t_cfg)
+            t_cfg = await build_trending_from_stock_query(
+                message, stock_query, stock_range, TRENDING_STOCK_RE,
+                _extract_compare_tickers, build_trending_compare_config)
+            if t_cfg:
+                return ("chart", "stock-trending", t_cfg)
             # A compare-shaped ask ("NVDA vs SPY vs TSM") is ONE question →
             # ONE normalized multi-series chart, never a card per ticker.
             if _COMPARE_SPLIT_RE.search(stock_query):
@@ -2155,11 +2045,12 @@ async def build_router_widget(spec: dict, session_id: str, message: str,
                                if stock_range else await build_stock_compare_config(tickers))
                     if cmp_cfg:
                         return ("chart", "stock-compare", cmp_cfg)
-            sym = await _resolve_ticker(stock_query)
+            sym = await extract_stock_symbol(
+                stock_query, _extract_compare_tickers, _clean_stock_query,
+                _resolve_ticker)
             if not sym:
                 return None
-            snap = (await stock_snapshot(sym, stock_range)
-                    if stock_range else await stock_snapshot(sym))
+            snap = await fetch_stock_snapshot(sym, stock_range, stock_snapshot)
             return None if snap.get("is_error") else ("stock_card", "stock", snap)
 
         if widget_type == "sports":

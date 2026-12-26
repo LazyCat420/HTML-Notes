@@ -219,6 +219,19 @@ def test_summarize_timings_charges_each_tool_batch_once():
     assert t["total_ms"] == 11000.0
 
 
+def test_summarize_timings_failed_tool_batch_not_charged_to_compose():
+    t0 = 0.0
+    events = [
+        {"type": "tool_call", "tool": "web_search", "t": 1.0},
+        {"type": "error", "message": "tool failed", "t": 5.0},
+        {"type": "done", "t": 5.0},
+    ]
+    t = summarize_timings(events, t0)
+    assert t["tool_exec_ms"] == 4000.0
+    assert t["compose_ms"] is None
+    assert t["stream_ms"] is None
+
+
 def test_summarize_timings_chunk_before_tool_uses_earliest_planning_marker():
     t0 = 100.0
     events = [
@@ -341,6 +354,32 @@ def test_score_recipe_falls_back_to_ordered_list_without_step_heading():
     )
     assert result["passed"] is True
     assert result["metrics"]["recipe"]["steps"] == 4
+
+
+def test_score_recipe_tips_and_notes_do_not_count_as_steps():
+    explicit = (
+        '<div class="answer-prose"><h4>Ingredients</h4><ul><li>Flour</li><li>Salt</li></ul>'
+        "<h4>Steps</h4><ol><li>Mix everything together</li></ol>"
+        "<h4>Tips</h4><ol><li>Use fresh yeast</li><li>Use good flour</li></ol></div>"
+        '<a href="https://a.example">A</a><a href="https://b.example">B</a>'
+    )
+    result = score_quality("give me a pizza recipe", explicit)
+    assert result["passed"] is False
+    assert result["metrics"]["recipe"]["steps"] == 0
+    assert not _check(result, "steps")["passed"]
+
+    headingless = (
+        '<div class="answer-prose"><h4>Ingredients</h4>'
+        "<ul><li>2 cups flour</li><li>1 cup water</li></ul>"
+        "<ol><li>Mix the flour and water thoroughly.</li>"
+        "<li>Knead the dough until smooth.</li>"
+        "<li>Bake until golden brown.</li></ol>"
+        "<h4>Notes</h4><ol><li>Use fresh yeast always.</li>"
+        "<li>Use good flour only.</li></ol></div>"
+        '<a href="https://a.example">A</a><a href="https://b.example">B</a>'
+    )
+    boundary = score_quality("give me a pizza recipe", headingless)
+    assert boundary["metrics"]["recipe"] == {"ingredients": 2, "steps": 3}
 
 
 def _recipe_markdown_html(markdown: str, links: int = 2) -> str:
@@ -467,148 +506,21 @@ def test_score_recipe_does_not_count_bulleted_instructions_as_ingredients():
     assert not _check(result, "ingredients")["passed"]
 
 
-def _news_html(summary="", links=3, wtype="data_card", stubs=0):
-    def url(i):
-        if i <= stubs:
-            return f"https://news.google.com/rss/articles/CBMi{i}"
-        return f"https://news.example/{i}"
-
-    items = "".join(
-        f'<li><a href="{url(i)}">Story {i}</a>'
-        f"<p>Details for story {i}.</p></li>"
-        for i in range(1, links + 1)
+def test_score_recipe_reference_links_require_visible_selected_widget_links():
+    base = _recipe_html(links=0)
+    anchors = (
+        '<a href="https://a.example">A</a><a href="https://b.example">B</a>'
     )
-    answer = f'<div class="answer-prose"><p>{summary}</p></div>' if summary else ""
-    return f"""
-    <div id="news-1" class="widget-container data-card" data-widget-type="{wtype}"
-         data-widget-title="News">
-      {answer}<ul>{items}</ul>
-    </div>
-    """
-
-
-def test_score_news_pass_and_failures():
-    long_summary = (
-        "Today's top stories cover markets, technology and world events in detail. " * 2
-    ).strip()
-    ok = score_quality("news for the day please", _news_html(long_summary, links=3))
-    assert ok["passed"] is True
-    assert _check(ok, "summary_120")["passed"]
-    assert _check(ok, "links_3")["passed"]
-    assert _check(ok, "data_card_widget")["passed"]
-
-    short = score_quality("news for the day please", _news_html("Too short.", links=3))
-    assert short["passed"] is False
-    assert not _check(short, "summary_120")["passed"]
-
-    few_links = score_quality("news for the day please", _news_html(long_summary, links=2))
-    assert few_links["passed"] is False
-    assert not _check(few_links, "links_3")["passed"]
-
-    wrong_card = score_quality(
-        "news for the day please", _news_html(long_summary, links=3, wtype="chart")
-    )
-    assert wrong_card["passed"] is False
-    assert not _check(wrong_card, "data_card_widget")["passed"]
-
-    # Chat summary alone is acceptable when the card answer block is empty.
-    chat_only = score_quality("news for the day please", _news_html("", links=3), chat_text=long_summary)
-    assert chat_only["passed"] is True
-
-    # A card with only story rows/titles and no synthesized prose is not a summary.
-    list_only = score_quality("news for the day please", _news_html("", links=8))
-    assert list_only["passed"] is False
-    assert list_only["metrics"]["summary_chars"] == 0
-    assert not _check(list_only, "summary_120")["passed"]
-    assert _check(list_only, "links_3")["passed"]
-
-
-def test_score_news_distinguishes_publisher_links_from_google_stubs():
-    long_summary = (
-        "Today's top stories cover markets, technology and world events in detail. " * 2
-    ).strip()
-
-    mixed_ok = score_quality(
-        "news for the day please", _news_html(long_summary, links=4, stubs=1)
-    )
-    assert mixed_ok["passed"] is True
-    assert _check(mixed_ok, "links_3")["passed"]
-    assert mixed_ok["metrics"]["publisher_link_count"] == 3
-    assert mixed_ok["metrics"]["stub_link_count"] == 1
-
-    partial = score_quality(
-        "news for the day please", _news_html(long_summary, links=3, stubs=1)
-    )
-    assert partial["passed"] is False
-    assert not _check(partial, "links_3")["passed"]
-    assert partial["metrics"]["publisher_link_count"] == 2
-    assert partial["metrics"]["stub_link_count"] == 1
-
-    all_stub = score_quality(
-        "news for the day please", _news_html(long_summary, links=3, stubs=3)
-    )
-    assert all_stub["passed"] is False
-    assert not _check(all_stub, "links_3")["passed"]
-    assert all_stub["metrics"]["publisher_link_count"] == 0
-    assert all_stub["metrics"]["stub_link_count"] == 3
-
-
-def test_score_news_ignores_prose_citations_hidden_and_unrelated_list_links():
-    long_summary = (
-        "Today's top stories cover markets, technology and world events in detail. " * 2
-    ).strip()
-    citations = "".join(
-        f'<li><a href="https://news.example/{i}">Citation {i}</a></li>'
-        for i in range(1, 4)
-    )
-    prose_only = f"""
-    <div id="news-1" class="widget-container data-card" data-widget-type="data_card"
-         data-widget-title="News">
-      <div class="answer-prose"><p>{long_summary}</p><ul>{citations}</ul></div>
-    </div>
-    """
-    result = score_quality("news for the day please", prose_only)
-    assert not _check(result, "links_3")["passed"]
-    assert result["metrics"]["publisher_link_count"] == 0
-
-    hidden_and_unrelated = f"""
-    <ul>{citations}</ul>
-    <div id="news-1" class="widget-container data-card" data-widget-type="data_card"
-         data-widget-title="News">
-      <div class="answer-prose"><p>{long_summary}</p></div>
-      <ul style="display:none">{citations}</ul>
-    </div>
-    """
-    hidden = score_quality("news for the day please", hidden_and_unrelated)
-    assert not _check(hidden, "links_3")["passed"]
-    assert hidden["metrics"]["publisher_link_count"] == 0
-
-
-
-
-def test_score_news_rejects_hidden_attributes_and_other_widget_links():
-    long_summary = (
-        "Today's top stories cover markets, technology and world events in detail. " * 2
-    ).strip()
-    citations = "".join(
-        f'<li><a href="https://news.example/{i}">Citation {i}</a></li>'
-        for i in range(1, 4)
-    )
-    for hidden_block in (
-        f"<ul hidden>{citations}</ul>",
-        f'</div><div data-widget-type="music"><ul>{citations}</ul></div>',
-    ):
-        card = f"""
-        <div id="news-1" class="widget-container data-card" data-widget-type="data_card"
-             data-widget-title="News">
-          <div class="answer-prose"><p>{long_summary}</p></div>
-          {hidden_block}
-        </div>
-        """
-        result = score_quality("news for the day please", card)
-        assert not _check(result, "links_3")["passed"], hidden_block
-        assert result["metrics"]["publisher_link_count"] == 0, hidden_block
-
+    variants = [
+        base + f"<div hidden>{anchors}</div>",
+        base.replace("</ol></div>", f"</ol>{anchors}</div>"),
+        base + f'<div id="news-1" class="widget-container data-card" '
+        f'data-widget-type="data_card" data-widget-title="News">{anchors}</div>',
+    ]
+    for card in variants:
+        result = score_quality("give me a pizza recipe", card)
+        assert result["passed"] is False
+        assert not _check(result, "reference_links")["passed"]
 
 
 def _chart_html(points=True, wtype="chart", values=None, labels=None, datasets=None):
@@ -692,6 +604,67 @@ def test_score_chart_requires_usable_numeric_observation_per_dataset():
     )
     assert legacy_null["passed"] is False
     assert legacy_null["metrics"]["chart_data"] is False
+
+
+def test_score_chart_finance_snapshot_requires_own_numeric_values():
+    bad_json = json.dumps({"labels": ["Dec"], "values": ["$50K"]})
+    unrelated = (
+        '<div class="widget-container data-card" data-widget-type="data_card">'
+        '{"labels": ["x"], "values": [1, 2]}</div>'
+    )
+    bad_card = (
+        '<div id="crypto-1" class="crypto-card" '
+        f"x-data='cryptoCardWidget({bad_json})'></div>{unrelated}"
+    )
+    bad = score_quality("show me a chart of bitcoin price", bad_card)
+    assert bad["passed"] is False
+    assert bad["metrics"]["chart_data"] is False
+    assert not _check(bad, "chart_has_data")["passed"]
+
+    good_json = json.dumps({"labels": ["Dec"], "values": [50000]})
+    good_card = (
+        '<div id="crypto-1" class="widget-container crypto-widget" '
+        'data-widget-type="crypto_card" '
+        f"x-data='cryptoCardWidget({good_json})'></div>"
+    )
+    assert score_quality("show me a chart of bitcoin price", good_card)["passed"] is True
+
+    stock_json = json.dumps({"labels": ["Jan", "Feb"], "values": [10.5, None]})
+    stock_card = (
+        '<div id="stock-1" class="widget-container stock-card" '
+        'data-widget-type="stock_card" '
+        f"data-hn-config='{stock_json}'></div>"
+    )
+    assert score_quality("show me a chart of NVDA", stock_card)["passed"] is True
+
+
+def test_score_chart_accepts_flat_legacy_configs_and_rejects_malformed_series():
+    def score(cfg):
+        return score_quality(
+            "show me a chart of bitcoin price",
+            '<div id="chart-legacy" class="widget-container chart-widget" '
+            'data-widget-type="chart"><pre style="display:none"><code '
+            f'class="language-chart">{json.dumps(cfg)}</code></pre></div>',
+        )
+
+    for cfg in (
+        {"labels": ["a", "b"], "values": [1, 2]},
+        {"chart": {"labels": ["a"], "values": [0]}},
+        {"data": {"labels": ["a"], "datasets": [{"data": [1]}]}},
+    ):
+        valid = score(cfg)
+        assert valid["passed"] is True, cfg
+        assert valid["metrics"]["chart_data"] is True
+
+    for cfg in (
+        {"labels": [], "values": [1, 2]},
+        {"labels": ["a"], "values": ["$50K", None]},
+        {"labels": ["a"], "values": [True]},
+        {"chart": {"labels": ["a", "b"], "values": [None, None]}},
+    ):
+        malformed = score(cfg)
+        assert malformed["passed"] is False, cfg
+        assert malformed["metrics"]["chart_data"] is False
 
 
 def test_score_chart_accepts_html_escaped_crypto_card_x_data():

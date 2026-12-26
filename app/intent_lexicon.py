@@ -33,8 +33,14 @@ MUSIC_FILLER_WORDS = frozenset({
 
 def extract_music_genre(query_text: str) -> str:
     """Pull the requested genre/artist out of a music ask."""
-    text = re.sub(r"[^\w\s]", "", (query_text or "").lower().strip())
+    text = re.sub(r"[^\w\s&+'-]", "", (query_text or "").lower().strip())
     return " ".join(word for word in text.split() if word not in MUSIC_FILLER_WORDS)
+
+
+# Explicit video asks hand off to the video/YouTube path, never recipe or music.
+VIDEO_ASK_RE = re.compile(
+    r"\b(?:youtube|videos?|yt|watch|clips?|trailers?|movies?|highlights?)\b",
+    re.I)
 
 
 # ── Crypto ───────────────────────────────────────────────────────────────────

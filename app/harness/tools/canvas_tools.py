@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import re
 import uuid
 from typing import Any, Dict, Literal, Optional, Tuple
 
@@ -14,9 +13,9 @@ from app.harness.hooks import CommittedWidget, HarnessTurnContext
 from app.harness.hydration import WIDGET_CATALOG, commit_widget_to_canvas
 from app.harness.json_repair import parse_llm_json_object
 from app.harness.registry import EmptyToolArgs, ToolRegistry, ToolSpec, tool_registry
+from app.presentation.speech import trim_spoken_summary
 
 _CANVAS_UPSERT_TOP_KEYS = frozenset({"widget_type", "config", "widget_id", "spoken_summary", "turn_complete"})
-_ABBREV_RE = re.compile(r"\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|vs|etc|e\.g|i\.e|U\.S|U\.K)\.$", re.IGNORECASE)
 _SPOKEN_MAX_SENTENCES = 2
 _SPOKEN_MAX_WORDS = 25
 
@@ -29,32 +28,10 @@ def _coerce_config_dict(raw: Any) -> Any:
     return raw
 
 
-def _split_sentences(text: str) -> list[str]:
-    sentences: list[str] = []
-    start = 0
-    for m in re.finditer(r"[.!?]+(?:\s+|$)", text):
-        candidate = text[start : m.end()].strip()
-        if _ABBREV_RE.search(candidate):
-            continue
-        sentences.append(candidate)
-        start = m.end()
-    tail = text[start:].strip()
-    if tail:
-        sentences.append(tail)
-    return sentences or [text]
-
-
 def _trim_spoken_summary(text: Optional[str]) -> str:
     """Clamp spoken_summary to <=2 sentences and <=25 words on word boundaries."""
-    clean = " ".join(str(text or "").split()).strip()
-    if not clean:
-        return ""
-    clipped = " ".join(_split_sentences(clean)[:_SPOKEN_MAX_SENTENCES]).strip()
-    words = clipped.split()
-    if len(words) <= _SPOKEN_MAX_WORDS:
-        return clipped
-    short = " ".join(words[:_SPOKEN_MAX_WORDS]).rstrip(",;:-")
-    return short if short.endswith((".", "!", "?")) else f"{short}…"
+    return trim_spoken_summary(
+        text, max_sentences=_SPOKEN_MAX_SENTENCES, max_words=_SPOKEN_MAX_WORDS)
 
 
 class CanvasUpsertWidgetArgs(BaseModel):

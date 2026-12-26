@@ -1,5 +1,10 @@
-"""Recipe heading and serving-info regression tests."""
-from app.recipe_text import _recipe_answer_is_substantive
+"""Recipe heading, metadata, and completeness regression tests."""
+from app.recipe_text import (
+    _recipe_answer_is_substantive,
+    _recipe_json_is_usable,
+    _recipe_sections,
+    _substantive_steps,
+)
 
 
 def _with_steps(ingredients_heading: str, body: str = "- flour\n- water") -> str:
@@ -56,7 +61,7 @@ def test_numbered_steps_mentioning_ingredients_do_not_reset_section():
         "## Ingredients\n- 2 cups flour\n- 1 cup water\n\n"
         "## Steps\n"
         "1. Mix ingredients thoroughly.\n"
-        "2. Bake until golden.\n"
+        "2. Bake at 425°F for 20 minutes.\n"
         "3. Serve warm."
     )
     assert _recipe_answer_is_substantive(recipe) is True
@@ -65,7 +70,7 @@ def test_numbered_steps_mentioning_ingredients_do_not_reset_section():
         "## Steps\n"
         "1. Combine ingredients in a large bowl until smooth.\n"
         "2. Knead the dough for ten minutes.\n"
-        "3. Bake until golden."
+        "3. Bake at 425°F for 20 minutes."
     )
     assert _recipe_answer_is_substantive(recipe2) is True
 
@@ -75,7 +80,7 @@ def test_numbered_markdown_ingredient_heading_still_valid():
         "## 1. Ingredients\n- 2 cups flour\n- 1 cup water\n\n"
         "## Steps\n"
         "1. Mix ingredients thoroughly.\n"
-        "2. Bake until golden.\n"
+        "2. Bake at 425°F for 20 minutes.\n"
         "3. Serve warm."
     )
     assert _recipe_answer_is_substantive(recipe) is True
@@ -87,7 +92,7 @@ def test_numbered_step_starting_with_ingredient_word_stays_a_step():
         "## Steps\n"
         "1. Gather Ingredients\n"
         "2. Mix flour and water until smooth.\n"
-        "3. Bake until golden."
+        "3. Bake at 425°F for 20 minutes."
     )
     assert _recipe_answer_is_substantive(recipe) is True
 
@@ -97,7 +102,7 @@ def test_numbered_ingredients_and_steps_headings_both_parse():
         "## 1. Ingredients\n- 2 cups flour\n- 1 cup water\n\n"
         "## 2. Steps\n"
         "1. Mix the flour and water.\n"
-        "2. Bake until golden."
+        "2. Bake at 425°F for 20 minutes."
     )
     assert _recipe_answer_is_substantive(recipe) is True
 
@@ -110,3 +115,108 @@ def test_explicit_numbered_ingredient_heading_inside_steps_still_switches():
         "## 1. Ingredients\n- 2 cups flour\n- 1 cup water"
     )
     assert _recipe_answer_is_substantive(recipe) is True
+
+
+def test_time_metadata_is_not_counted_as_ingredients():
+    heading_only = (
+        "## Ingredients: serves 4, prep time 10 minutes, cook time 20 minutes\n"
+        "## Steps\n"
+        "1. Mix the ingredients thoroughly.\n"
+        "2. Bake at 425°F for 20 minutes."
+    )
+    ingredients, _ = _recipe_sections(heading_only)
+    assert ingredients == []
+    assert _recipe_answer_is_substantive(heading_only) is False
+
+    recipe = (
+        "## Ingredients\n"
+        "- 2 cups flour\n"
+        "- 1 cup water\n"
+        "- prep time 10 minutes\n"
+        "- cooking time 20 minutes\n"
+        "- resting time 15 minutes\n"
+        "- total time 45 minutes\n\n"
+        "## Steps\n"
+        "1. Mix the flour and water.\n"
+        "2. Knead the dough."
+    )
+    ingredients, _ = _recipe_sections(recipe)
+    assert ingredients == ["- 2 cups flour", "- 1 cup water"]
+    assert _recipe_answer_is_substantive(recipe) is True
+
+
+def test_advisory_tip_note_serving_equipment_lines_are_not_steps():
+    steps = [
+        "1. Mix the flour and water in a large bowl.",
+        "2. Knead the dough until smooth.",
+        "3. Tip: use warm water for a softer dough.",
+        "4. Note: the dough can rest overnight.",
+        "5. Serving suggestion: top with fresh herbs.",
+        "6. Equipment: a large mixing bowl and scale.",
+    ]
+    substantive = _substantive_steps(steps)
+    assert len(substantive) == 2
+    assert _substantive_steps(
+        ["- Tip: use warm water.", "- Note: rest overnight."]
+    ) == []
+    bullet_recipe = (
+        "## Ingredients\n- 2 cups flour\n- 1 cup water\n\n"
+        "## Steps\n"
+        "- Mix the flour and water in a large bowl.\n"
+        "- Knead the dough until smooth.\n"
+        "- Serving suggestion: top with fresh herbs.\n"
+        "- Equipment: a large mixing bowl."
+    )
+    assert _recipe_answer_is_substantive(bullet_recipe) is True
+
+
+def test_rejects_baked_recipe_missing_ingredient_quantities():
+    pizza_without_amounts = (
+        "## Ingredients\n"
+        "- All-purpose flour\n"
+        "- Salt\n"
+        "- Warm water\n"
+        "- Active dry yeast\n"
+        "- Olive oil\n"
+        "## Steps\n"
+        "1. Mix the flour, water, and yeast into a dough.\n"
+        "2. Knead until smooth, then let rise until doubled.\n"
+        "3. Preheat oven to 500°F and bake 8 to 10 minutes.\n"
+    )
+    assert _recipe_answer_is_substantive(pizza_without_amounts) is False
+
+
+def test_rejects_baked_recipe_missing_oven_temperature():
+    pot_pie_without_temp = (
+        "## Ingredients\n"
+        "- 2 cups flour\n"
+        "- 1/2 cup butter\n"
+        "- 2 cups chicken stock\n"
+        "- 2 cups cooked chicken\n"
+        "## Steps\n"
+        "1. Combine the flour and butter into a crust.\n"
+        "2. Simmer the chicken in the stock, then fill the pie dish.\n"
+        "3. Bake until the crust is golden, roughly 1 hour to 1 hour 15 minutes.\n"
+    )
+    assert _recipe_answer_is_substantive(pot_pie_without_temp) is False
+
+
+def test_accepts_complete_baked_recipe_and_usable_json():
+    complete = (
+        "## Ingredients\n"
+        "- 500 g bread flour\n"
+        "- 2 tsp active dry yeast\n"
+        "- 325 g warm water\n"
+        "- 2 tbsp olive oil\n\n"
+        "## Steps\n"
+        "1. Mix the flour, yeast, water, and oil into a dough.\n"
+        "2. Knead until smooth, then let rise until doubled.\n"
+        "3. Preheat oven to 500°F with a 12-inch pizza pan.\n"
+        "4. Bake at 500°F for 10 to 12 minutes until golden.\n"
+    )
+    assert _recipe_answer_is_substantive(complete) is True
+    assert _recipe_json_is_usable({"answer": complete}) is True
+    assert _recipe_json_is_usable({"answer": "## Ingredients\n- flour"}) is False
+    assert _recipe_json_is_usable({"overview": complete}) is False
+    assert _recipe_json_is_usable(None) is False
+    assert _recipe_json_is_usable([complete]) is False

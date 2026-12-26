@@ -60,6 +60,20 @@ _SERVING_INFO_RE = re.compile(
     r"enough\s+for|sufficient\s+for)\b|"
     r"^\s*\(?\s*(?:\d+|one|two|three|four|six|eight|twelve)\s+"
     r"(?:pizzas?|servings?|portions?|cookies?|cakes?|people)\b")
+_TIME_METADATA_RE = re.compile(
+    r"(?i)^\s*\(?\s*(?:prep(?:aration)?|cook(?:ing)?|rest(?:ing)?|total|"
+    r"active|bake|baking|chill(?:ing)?|ris(?:e|ing)|proof(?:ing)?|"
+    r"marinat(?:e|ing))(?:\s+time)?\s*(?:is\s+)?[:\-–—]?\s*\d")
+_ADVISORY_STEP_RE = re.compile(
+    r"(?i)^\s*(?:tips?|notes?|serving(?:\s+suggestions?)?|"
+    r"equipment(?:\s+(?:needed|list))?|variations?|make[- ]ahead)\s*[:\-–—]")
+_QUANTITY_RE = re.compile(r"\d|[½¼¾⅓⅔]")
+_BAKE_STEP_RE = re.compile(r"(?i)\b(?:bake|baking|roast|roasting|preheat)\b")
+_OVEN_TEMP_RE = re.compile(
+    r"(?i)\b\d{2,3}\s*(?:°\s*[FC]?|[FC]\b|degrees?\b|fahrenheit\b|celsius\b)")
+_BAKE_TIME_RE = re.compile(
+    r"(?i)\b\d+(?:\.\d+)?(?:\s*(?:to|-|–)\s*\d+(?:\.\d+)?)?\s*"
+    r"(?:hours?|hrs?|minutes?|mins?)\b")
 _STEP_HEADING_RE = re.compile(
     r"(?i)^\s*(?:>\s*)?(?:#{1,6}\s+(?:\d+[.)]\s+)?"
     r"|\b\d+[.)]\s+(?=[*_]*(?:steps?|method|instructions?|directions?|"
@@ -127,6 +141,10 @@ def _text_has_cooking_intent(text: str) -> bool:
                 and (_FOOD_WORD_RE.search(text) or _COOK_VERB_RE.search(text)))
 
 
+def _is_ingredient_metadata(entry: str) -> bool:
+    return bool(_SERVING_INFO_RE.match(entry) or _TIME_METADATA_RE.match(entry))
+
+
 def _recipe_inline_entries(match: re.Match, state: str) -> list:
     inline = (match.group(1) or "").strip()
     if not inline:
@@ -143,6 +161,69 @@ def _is_headingless_step_line(numbered: re.Match, ingredients: list,
                 and _STEP_VERB_RE.match(numbered.group(1).strip()))
 
 
+def _strip_ingredient_heading_prefix(raw: str) -> str:
+    return re.sub(
+        r"^\s*(?:>\s*)?(?:#{1,6}\s*)?[*_]*(?:\d+[.)]\s*)?", "", raw
+    ).strip("*_ ")
+
+
+def _recipe_heading_matches(raw: str, state: str) -> tuple:
+    ing = _INGREDIENT_HEADING_RE.match(raw)
+    if ing and _STEP_VERB_RE.match(_strip_ingredient_heading_prefix(raw)):
+        ing = None
+    stp = _STEP_HEADING_RE.match(raw)
+    # Bare numbered lines inside steps are instructions (e.g.
+    # "1. Gather Ingredients"), never a heading rollback. Explicit
+    # headings (#, bold/italic, quote) do not match this pattern.
+    if state == "steps" and _NUMBERED_STEP_LINE_RE.match(raw):
+        return None, None
+    return ing, stp
+
+
+def _enter_recipe_heading(state: str, level: int, ing, stp,
+                          md_level: int, ingredients: list,
+                          steps: list) -> tuple:
+    if not (ing or stp):
+        return state, level, False
+    same = ((state == "ingredients" and bool(ing))
+            or (state == "steps" and bool(stp)))
+    if state and same:
+        return state, level, True
+    new_state = "ingredients" if ing else "steps"
+    entries = _recipe_inline_entries(ing or stp, new_state)
+    if new_state == "ingredients":
+        entries = [e for e in entries if not _is_ingredient_metadata(e)]
+        ingredients.extend(entries)
+    else:
+        steps.extend(entries)
+    return new_state, md_level, True
+
+
+def _section_transition(raw: str, state: str, level: int,
+                        md, md_level: int) -> tuple:
+    if not state or _OTHER_SECTION_RE.match(raw):
+        return "", True
+    if md:
+        if state and level and md_level > level:
+            return state, True
+        return "", True
+    return state, False
+
+
+def _consume_ingredient_line(raw: str, state: str, ingredients: list,
+                             steps: list, numbered_ingredients: bool,
+                             has_step_heading: bool) -> tuple:
+    numbered = _NUMBERED_STEP_LINE_RE.match(raw)
+    if numbered and _is_headingless_step_line(
+            numbered, ingredients, numbered_ingredients, has_step_heading):
+        steps.append(raw.strip())
+        return "steps", numbered_ingredients
+    numbered_ingredients = numbered_ingredients or bool(numbered)
+    if not _is_ingredient_metadata(_clean_recipe_entry(raw)):
+        ingredients.append(raw.strip())
+    return state, numbered_ingredients
+
+
 def _recipe_sections(text: str) -> tuple[list, list]:
     lines = text.splitlines()
     has_step_heading = any(_STEP_HEADING_RE.match(line) for line in lines)
@@ -152,54 +233,20 @@ def _recipe_sections(text: str) -> tuple[list, list]:
     level = 0
     numbered_ingredients = False
     for raw in lines:
-        ing = _INGREDIENT_HEADING_RE.match(raw)
-        if ing:
-            stripped = re.sub(
-                r"^\s*(?:>\s*)?(?:#{1,6}\s*)?[*_]*(?:\d+[.)]\s*)?", "", raw
-            ).strip("*_ ")
-            if _STEP_VERB_RE.match(stripped):
-                ing = None
-        stp = _STEP_HEADING_RE.match(raw)
-        # Bare numbered lines inside steps are instructions (e.g.
-        # "1. Gather Ingredients"), never a heading rollback. Explicit
-        # headings (#, bold/italic, quote) do not match this pattern.
-        if state == "steps" and _NUMBERED_STEP_LINE_RE.match(raw):
-            ing = None
-            stp = None
+        ing, stp = _recipe_heading_matches(raw, state)
         md = _MARKDOWN_HEADING_RE.match(raw)
         md_level = len(md.group(1)) if md else 0
-        if ing or stp:
-            same = (state == "ingredients" and ing) or (state == "steps" and stp)
-            if state and same:
-                continue
-            match = ing or stp
-            state = "ingredients" if ing else "steps"
-            level = md_level
-            entries = _recipe_inline_entries(match, state)
-            target = ingredients if state == "ingredients" else steps
-            target.extend(entries)
+        state, level, handled = _enter_recipe_heading(
+            state, level, ing, stp, md_level, ingredients, steps)
+        if handled:
             continue
-        if not state:
-            continue
-        if _OTHER_SECTION_RE.match(raw):
-            state = ""
-            continue
-        if md:
-            if state and level and md_level > level:
-                continue
-            state = ""
-            continue
-        if not raw.strip():
+        state, skip = _section_transition(raw, state, level, md, md_level)
+        if skip or not raw.strip():
             continue
         if state == "ingredients":
-            numbered = _NUMBERED_STEP_LINE_RE.match(raw)
-            if numbered and _is_headingless_step_line(
-                    numbered, ingredients, numbered_ingredients, has_step_heading):
-                state = "steps"
-                steps.append(raw.strip())
-            else:
-                numbered_ingredients = numbered_ingredients or bool(numbered)
-                ingredients.append(raw.strip())
+            state, numbered_ingredients = _consume_ingredient_line(
+                raw, state, ingredients, steps, numbered_ingredients,
+                has_step_heading)
         else:
             steps.append(raw.strip())
     return ingredients, steps
@@ -214,7 +261,7 @@ def _substantive_ingredients(body: list) -> list:
             if (entry := _clean_recipe_entry(line))
             and len(entry) >= 3 and re.search(r"[A-Za-z]", entry)
             and not _PLACEHOLDER_RE.search(entry)
-            and not _SERVING_INFO_RE.match(entry)]
+            and not _is_ingredient_metadata(entry)]
 
 
 def _substantive_steps(body: list) -> list:
@@ -226,6 +273,7 @@ def _substantive_steps(body: list) -> list:
         entry for entry in entries
         if len(entry) >= 8 and len(re.findall(r"[A-Za-z]{2,}", entry)) >= 2
         and not _PLACEHOLDER_RE.search(entry)
+        and not _ADVISORY_STEP_RE.match(entry)
     ]
     strong_numbered = valid(numbered)
     if len(strong_numbered) >= 2:
@@ -233,10 +281,31 @@ def _substantive_steps(body: list) -> list:
     return valid(bullets)
 
 
+def _recipe_bake_is_complete(ingredients: list, steps: list) -> bool:
+    bake_steps = [s for s in steps if _BAKE_STEP_RE.search(s)]
+    if not bake_steps:
+        return True
+    bake_text = " ".join(bake_steps)
+    if not (_OVEN_TEMP_RE.search(bake_text) and _BAKE_TIME_RE.search(bake_text)):
+        return False
+    quantified = [e for e in ingredients if _QUANTITY_RE.search(e)]
+    return len(quantified) >= 2 and len(quantified) * 2 >= len(ingredients)
+
+
 def _recipe_answer_is_substantive(answer: str) -> bool:
     text = (answer or "").strip()
     if not text:
         return False
     ingredients, steps = _recipe_sections(text)
-    return (len(_substantive_ingredients(ingredients)) >= 2
-            and len(_substantive_steps(steps)) >= 2)
+    substances = _substantive_ingredients(ingredients)
+    substantive_steps = _substantive_steps(steps)
+    if len(substances) < 2 or len(substantive_steps) < 2:
+        return False
+    return _recipe_bake_is_complete(substances, substantive_steps)
+
+
+def _recipe_json_is_usable(data) -> bool:
+    if not isinstance(data, dict):
+        return False
+    answer = data.get("answer")
+    return isinstance(answer, str) and _recipe_answer_is_substantive(answer)

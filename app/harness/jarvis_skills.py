@@ -25,24 +25,14 @@ from app.jarvis_intent import (
     is_recipe_prompt,
     parse_music_intent,
 )
-from app.presentation.speech import first_sentences
+from app.presentation.speech import first_sentences, trim_spoken_summary
 from app.presentation.sse.formatter import SSEFormatter
 logger = logging.getLogger("html_notes.harness.jarvis_skills")
 _sse = SSEFormatter.format_event
 _NEWS_HAPPENED_RE = re.compile(
     r"\bwhat\s+(?:happened|is going on|is happening)\s+in\s+the\s+news\b", re.I)
 _HAPPENED_FILLER = frozenset({"happened", "happening", "going", "on", "what", "in", "news"})
-_RANGE_NUMBERS = {
-    "a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
-    "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11,
-    "twelve": 12,
-}
-from app.intent_lexicon import (
-    COMPACT_WINDOW_RE as _COMPACT_WINDOW_RE,
-    CRYPTO_RANGE_ALIASES as _CRYPTO_RANGE_ALIASES,
-    DAY_PHRASE_RE as _DAY_PHRASE_RE,
-    QUANTIFIED_WINDOW_RE as _QUANTIFIED_WINDOW_RE,
-)
+from app.intent_lexicon import CRYPTO_RANGE_ALIASES as _CRYPTO_RANGE_ALIASES
 _CURRENCY_SYMBOLS = {
     "USD": "$", "EUR": "€", "GBP": "£", "JPY": "¥", "CNY": "¥", "CAD": "C$",
     "AUD": "A$", "NZD": "NZ$", "CHF": "CHF ", "INR": "₹", "KRW": "₩", "BRL": "R$",
@@ -68,62 +58,10 @@ def _parse_music(text: str) -> Optional[Dict[str, Any]]:
     kind = main.resolve_music_kind(query) if parsed["mode"] in ("auto", "radio", "local") else ""
     return {"mode": parsed["mode"], "query": query, "kind": kind}
 _is_music_ask = lambda text: _parse_music(text) is not None
-def _range_from_quantity(amount: str, unit: str) -> Optional[str]:
-    qty = int(amount) if amount.isdigit() else _RANGE_NUMBERS.get(amount.lower())
-    unit = unit.lower().rstrip("s")
-    if qty is None:
-        return None
-    if unit == "hour":
-        return "1d" if qty == 24 else None
-    if unit == "day":
-        return {1: "1d", 7: "7d", 30: "30d", 90: "90d"}.get(qty)
-    if unit == "week":
-        return "5d" if qty == 1 else None
-    if unit == "month":
-        return {1: "1mo", 3: "3mo", 6: "6mo", 12: "1y"}.get(qty)
-    if unit == "quarter":
-        return "3mo" if qty == 1 else None
-    if unit == "year":
-        return "1y" if qty == 1 else None
-    return None
-def _range_from_compact(amount: str, unit: str) -> Optional[str]:
-    names = {"h": "hour", "d": "day", "w": "week", "m": "month", "mo": "month", "y": "year"}
-    return _range_from_quantity(amount, names.get(unit.lower(), ""))
 def _requested_range(text: str) -> Optional[str]:
-    """Return range tag, "" for none, or None for an unrecognized window."""
-    low = (text or "").lower()
-    if re.search(r"\bhalf\s+(?:a\s+)?year\b", low):
-        return "6mo"
-    for pattern, convert in (
-            (_QUANTIFIED_WINDOW_RE, _range_from_quantity),
-            (_COMPACT_WINDOW_RE, _range_from_compact)):
-        matches = list(pattern.finditer(low))
-        if matches:
-            found = set()
-            for match in matches:
-                value = convert(match.group(1), match.group(2))
-                if value is None:
-                    return None
-                found.add(value)
-            return found.pop() if len(found) == 1 else None
-    if re.search(r"\bhours?\b", low):
-        return None
-    if _DAY_PHRASE_RE.search(low) or re.search(
-            r"\b(?:last|past|previous)\s+day\b", low):
-        return "1d"
-    if re.search(r"\bweek\b", low):
-        return "5d"
-    if re.search(r"\bquarter\b", low):
-        return "3mo"
-    if re.search(r"\b(?:year|ytd|year[- ]to[- ]date)\b", low):
-        return "1y"
-    if re.search(r"\bmonth\b", low):
-        return "1mo"
-    if re.search(r"\b(?:all[- ]time|max(?:imum)?|since\s+inception|decades?)\b", low):
-        return None
-    if re.search(r"\b(?:days|weeks|months|quarters|years)\b", low):
-        return None
-    return ""
+    """Return range tag, "" for none, or None for an unsupported/ambiguous window."""
+    from app.services.finance import _range_from_message
+    return _range_from_message(text, default="")
 def _chart_range(text: str, spec_type: str) -> Optional[str]:
     """Normalize a requested range; None defers unsupported/explicit windows."""
     import app.main as main
@@ -237,7 +175,17 @@ async def _prepare_canvas_skill(
         cfg = await main.build_answer_config(req.message, read_top=2)
         return ("data_card", cfg) if _valid_cfg(cfg, skill) else None
     if name == "chart":
-        spec: Dict[str, Any] = {"type": skill["spec_type"], "query": req.message}
+        query = req.message
+        if skill["spec_type"] == "stock":
+            from app.services.finance import _extract_compare_tickers
+            tickers = _extract_compare_tickers(req.message)
+            if len(tickers) == 1:
+                query = tickers[0]
+                skill["ticker"] = tickers[0]
+            elif not tickers:
+                logger.info("jarvis-skill stock chart without an explicit ticker deferred")
+                return None
+        spec: Dict[str, Any] = {"type": skill["spec_type"], "query": query}
         if skill.get("range"):
             spec["range"] = skill["range"]
         built = await main.build_router_widget(spec, req.session_id, req.message)
@@ -296,6 +244,12 @@ def _canvas_reply(
     skill: Dict[str, Any], widget_type: str, cfg: Dict[str, Any], question: str
 ) -> str:
     name = skill["skill"]
+    if name == "recipe":
+        overview = str(cfg.get("subtitle") or cfg.get("overview") or "").strip()
+        if overview:
+            spoken = trim_spoken_summary(overview)
+            if spoken:
+                return _sentence(spoken)
     if name in ("news", "recipe"):
         from app.utils import _data_card_prose
         answer = _first_sentences(_data_card_prose(cfg), count=2)
@@ -380,9 +334,14 @@ async def _stream_canvas_skill(
     skill: Dict[str, Any], req: Any, req_seq: int, widget_type: str, cfg: Dict[str, Any],
 ):
     import app.main as main
+    commit_kwargs: Dict[str, Any] = {"req_seq": req_seq, "user_message": req.message}
+    if widget_type == "stock_card":
+        symbol = str(cfg.get("symbol") or skill.get("ticker") or "").strip()
+        if symbol:
+            commit_kwargs["widget_id"] = f"stock-{symbol.lower()}"
     try:
         rid, evt, wtype, final_cfg = await commit_widget_to_canvas(
-            req.session_id, widget_type, cfg, req_seq=req_seq, user_message=req.message)
+            req.session_id, widget_type, cfg, **commit_kwargs)
     except Exception as exc:
         logger.exception("jarvis-skill %s commit failed, falling back: %s",
                          skill["skill"], exc)

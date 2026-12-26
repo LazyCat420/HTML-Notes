@@ -1,5 +1,10 @@
 """Shared spoken-preview sentence selection regression tests."""
-from app.presentation.speech import first_sentences, split_sentences
+from app.canvas_manager import _spoken_summary
+from app.presentation.speech import (
+    first_sentences,
+    split_sentences,
+    trim_spoken_summary,
+)
 
 
 def test_single_letter_initials_do_not_clip_names():
@@ -32,3 +37,32 @@ def test_abbreviations_still_stay_attached():
         "The U.S. economy grew. Next sentence here. Third one."
     ) == [
         "The U.S. economy grew.", "Next sentence here.", "Third one."]
+
+
+def test_spoken_summary_clip_protects_line_start_numbered_steps():
+    assert _spoken_summary(
+        "data_card", {"answer": "## Steps\n1. Mix flour.\n2. Bake."}
+    ) == "Steps 1. Mix flour."
+    assert _spoken_summary(
+        "data_card", {"answer": "The U.S. economy grew. Next sentence."}
+    ) == "The U.S. economy grew."
+
+
+def test_trim_spoken_summary_enforces_sentence_and_word_limits():
+    text = (
+        "Dr. Smith visited the U.S. capital today. "
+        "He met with St. Jude staff. Third sentence omitted."
+    )
+    assert trim_spoken_summary(text) == (
+        "Dr. Smith visited the U.S. capital today. "
+        "He met with St. Jude staff."
+    )
+    assert trim_spoken_summary(text, max_sentences=1) == (
+        "Dr. Smith visited the U.S. capital today.")
+
+    long_one = " ".join(f"word{i}" for i in range(40))
+    clamped = trim_spoken_summary(long_one)
+    assert len(clamped.rstrip("…").split()) == 25
+    assert clamped.endswith("…")
+    assert trim_spoken_summary(text, max_sentences=0) == ""
+    assert trim_spoken_summary(text, max_words=0) == ""

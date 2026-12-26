@@ -69,6 +69,21 @@ def split_sentences(text: Any) -> List[str]:
     return parts
 
 
+def trim_spoken_summary(
+        text: Any, max_sentences: int = 2, max_words: int = 25) -> str:
+    """Clamp spoken text to sentence and word limits on word boundaries."""
+    if max_sentences <= 0 or max_words <= 0:
+        return ""
+    clipped = " ".join(split_sentences(text)[:max_sentences]).strip()
+    if not clipped:
+        return ""
+    words = clipped.split()
+    if len(words) <= max_words:
+        return clipped
+    short = " ".join(words[:max_words]).rstrip(",;:-")
+    return short if short.endswith((".", "!", "?")) else f"{short}…"
+
+
 def first_sentences(text: Any, count: int = 2, limit: int = 280) -> str:
     """Return up to ``count`` cleaned sentences, capped at ``limit`` characters."""
     if count <= 0:

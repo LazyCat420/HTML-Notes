@@ -692,10 +692,7 @@ def _spoken_summary(widget_type: str, config: dict, question: str = "") -> str:
 
     def _clip(text: str, limit: int = 220) -> str:
         """First sentence, or a clean truncation — TTS reads this out."""
-        from app.presentation.speech import clean_for_speech, split_sentences
-        text = clean_for_speech(text)
-        if not text:
-            return ""
+        from app.presentation.speech import split_sentences
         first = (split_sentences(text) or [""])[0]
         if len(first) > limit:
             first = first[:limit].rsplit(" ", 1)[0] + "…"

@@ -1,9 +1,11 @@
 """Thin deterministic intercepts for unambiguous local UI controls ONLY.
 
-Everything else — ALL informational questions, lists, stocks, news, research,
-YouTube videos, and music asks — goes straight to the in-repo `AgentHarness`.
-This prevents regex hijacking (such as turning "top movies of 2026" or
-"list of jackie chan movies" into a YouTube search).
+Request routing runs local UI controls first, then JARVIS deterministic skills
+(news, recipes, music, finance charts), and finally the in-repo `AgentHarness`
+for the remaining open-ended asks (research, lists, informational questions,
+and anything a skill cannot handle). Keeping UI controls narrow prevents regex
+hijacking (such as turning "top movies of 2026" or "list of jackie chan
+movies" into a YouTube search).
 """
 from __future__ import annotations
 

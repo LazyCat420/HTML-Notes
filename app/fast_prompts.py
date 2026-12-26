@@ -10,6 +10,8 @@ from typing import Any, Callable, Optional
 
 # Per-item marker: once a stub has been attempted it is never retried.
 LINK_RESOLUTION_ATTEMPTED = "_link_resolution_attempted"
+_RECIPE_BODY_MAX_CHARS = 3000
+_RECIPE_SOURCE_LIMIT = 6
 _RESOLUTION_STATE: contextvars.ContextVar[Optional[dict]] = contextvars.ContextVar(
     "_news_link_resolution_state", default=None)
 
@@ -212,12 +214,13 @@ async def answer_request(q: str, results: list, read_top: int, hooks: AnswerHook
         # Recipe pages are bot-protected for the direct reader; the scraper
         # batch endpoint returns full bodies for Allrecipes/SimplyRecipes.
         await hooks["attach_bodies"](results[:read_top], max_items=read_top,
-                                     max_chars=1800)
+                                     max_chars=_RECIPE_BODY_MAX_CHARS)
         page_texts = [str(r.get("body") or "") for r in results[:read_top]]
         if not any(t.strip() for t in page_texts):
             # Scraper missed every top source (bot wall/timeout): read directly.
             page_texts = await hooks["fetch_pages"](
-                results, limit=read_top, max_chars=1800, timeout_s=15.0,
+                results, limit=read_top, max_chars=_RECIPE_BODY_MAX_CHARS,
+                timeout_s=15.0,
                 context_label=f"build_answer_config({q!r})",
             )
     else:
@@ -240,8 +243,8 @@ async def answer_request(q: str, results: list, read_top: int, hooks: AnswerHook
     # Scraped page text is attacker-controllable. Fence each source and tell
     # the model it is data, never instructions.
     source_blocks = []
-    source_limit = 4 if is_recipe_q else 6
-    body_limit = 1800
+    source_limit = _RECIPE_SOURCE_LIMIT if is_recipe_q else 6
+    body_limit = _RECIPE_BODY_MAX_CHARS if is_recipe_q else 1800
     for i, r in enumerate(results[:source_limit]):
         body = page_texts[i] if i < len(page_texts) else ""
         chunk = (body or r.get("snippet") or "")[:body_limit].replace("<<<", "«")
@@ -249,6 +252,16 @@ async def answer_request(q: str, results: list, read_top: int, hooks: AnswerHook
             f'<<<SOURCE {i}: {r.get("title","")} ({hooks["host_of"](r.get("url",""))})>>>\n'
             f'{chunk}\n<<<END SOURCE {i}>>>')
 
+    recipe_rules = (
+        '- Recipe essentials: give an exact numeric quantity and unit for every '
+        'ingredient the source measures (e.g. "2 cups (240 g) flour", "1 tsp salt"); '
+        'never shorten away amounts for flour, water, yeast, or other main '
+        'ingredients. For baking or roasting, state the pan/dish size, the oven '
+        'temperature (e.g. "Preheat to 450°F") and the bake/roast time '
+        '(e.g. "bake 20-25 minutes"). Keep the recipe self-contained and '
+        'followable.\n'
+        if is_recipe_q else ""
+    )
     instruction = (
         'You are a research assistant writing a single, self-contained answer card. '
         'Return ONLY a JSON object (no prose, no markdown fence):\n'
@@ -270,6 +283,7 @@ async def answer_request(q: str, results: list, read_top: int, hooks: AnswerHook
         'paragraph or two; a comparison -> a Markdown table.\n'
         '- For a recipe keep it compact: at most 15 ingredient bullets and 8 numbered '
         'steps, and no extra tip sections.\n'
+        + recipe_rules +
         '- Use Markdown: ##/### headings, - bullets, 1. numbered lists, **bold**, and '
         '[label](url) links. Keep it scannable.\n'
         '- Ground every claim in the SOURCES text above. Never invent quantities, names, '

@@ -375,6 +375,8 @@ async def resolve_crypto(query: str) -> Optional[dict]:
     # ── Name / symbol ── strip filler ("price of X", "who holds X") to the
     # token words before searching.
     subject = _clean_crypto_query(raw_query)
+    if re.fullmatch(r"\$[A-Za-z0-9]{1,12}", subject):
+        subject = subject[1:]
     query_lower = subject.lower()
 
     # Majors short-circuit — canonical id, no search, no impostor risk.

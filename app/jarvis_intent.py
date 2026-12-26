@@ -15,35 +15,70 @@ from app.intent_lexicon import (
     CRYPTO_WORD_RE,
     EVM_ADDR_RE,
     KNOWN_CRYPTO_MAJORS,
-    MUSIC_FILLER_WORDS,
+    MAJORS,
     VALID_SMART_MIXES,
-    extract_music_genre,
+    VIDEO_ASK_RE,
     has_ticker_token as _shared_has_ticker_token,
 )
 
 # ── Compound asks ────────────────────────────────────────────────────────────
 _CONJUNCTION_RE = re.compile(r"\b(?:and|then|also|plus|as\s+well\s+as)\b", re.I)
-_ACTION_DOMAIN_RE = re.compile(
-    r"\b(?:play(?:ing)?|listen(?:ing)?(?:\s+to)?|music|songs?|tracks?|playlists?|"
-    r"radio|favorites?|favourites?|smart\s*mix|smartmix|"
-    r"weather|forecast|temperatures?|"
-    r"recipes?|cooking|cook|bake|baking|prepare|preparing|"
-    r"timers?|reminders?|remind\w*|alarms?|stopwatch|countdown|"
-    r"notes?|lists?|shopping\s+list|to-?dos?|checklist|"
-    r"emails?|messages?|calendar|appointments?|events?|"
-    r"search|maps?|directions?|videos?|trailers?|movies?|scores?|"
-    r"games?|chess|poker|checkers|news|headlines?|"
-    r"(?:top|latest|breaking)\s+stories|charts?|graphs?|plots?)\b",
-    re.I)
+_ACTION_DOMAIN_PATTERNS = {
+    "music": re.compile(
+        r"\b(?:play(?:ing)?|listen(?:ing)?(?:\s+to)?|music|songs?|tracks?|"
+        r"playlists?|radio|favorites?|favourites?|smart\s*mix|smartmix)\b", re.I),
+    "weather": re.compile(
+        r"\b(?:weather|forecast|temperatures?)\b", re.I),
+    "recipe": re.compile(
+        r"\b(?:recipes?|cooking|cook|bake|baking|prepare|preparing)\b", re.I),
+    "timer": re.compile(
+        r"\b(?:timers?|reminders?|remind\w*|alarms?|stopwatch|countdown)\b",
+        re.I),
+    "notes": re.compile(
+        r"\b(?:notes?|lists?|shopping\s+list|to-?dos?|checklist)\b", re.I),
+    "messages": re.compile(
+        r"\b(?:emails?|messages?|calendar|appointments?|events?)\b", re.I),
+    "search": re.compile(
+        r"\b(?:search|maps?|directions?)\b", re.I),
+    "video": re.compile(
+        r"\b(?:videos?|trailers?|movies?)\b", re.I),
+    "sports": re.compile(r"\bscores?\b", re.I),
+    "games": re.compile(
+        r"\b(?:games?|chess|poker|checkers)\b", re.I),
+    "news": re.compile(
+        r"\b(?:news|headlines?|(?:top|latest|breaking)\s+stories)\b", re.I),
+}
+
+
+def _has_finance_domain(segment: str) -> bool:
+    """Reuse the shared chart/ticker/crypto predicates for compound asks."""
+    return bool(
+        CHART_WORD_RE.search(segment)
+        or PRICE_WORD_RE.search(segment)
+        or STOCK_WORD_RE.search(segment)
+        or cashtag_symbols(segment)
+        or has_crypto_signal(segment)
+        or has_ticker_token(segment)
+    )
+
+
+def _action_domains(segment: str) -> set:
+    domains = {
+        name for name, pattern in _ACTION_DOMAIN_PATTERNS.items()
+        if pattern.search(segment)
+    }
+    if _has_finance_domain(segment):
+        domains.add("finance")
+    return domains
 
 
 def is_compound_request(text: str) -> bool:
-    """True when a conjunction joins two distinct requested actions."""
+    """True when a conjunction joins two distinct requested action domains."""
     value = text or ""
     for match in _CONJUNCTION_RE.finditer(value):
-        left = value[:match.start()]
-        right = value[match.end():]
-        if _ACTION_DOMAIN_RE.search(left) and _ACTION_DOMAIN_RE.search(right):
+        left = _action_domains(value[:match.start()])
+        right = _action_domains(value[match.end():])
+        if left and right and left != right:
             return True
     return False
 
@@ -66,6 +101,7 @@ def is_recipe_prompt(text: str) -> bool:
     return bool(
         value
         and not is_compound_request(value)
+        and not VIDEO_ASK_RE.search(value)
         and _text_is_explicit_cooking_request(value)
         and not is_recipe_followup(value)
     )
@@ -101,9 +137,23 @@ _MUSIC_START_SIGNAL_RE = re.compile(
     r"local|library|smart\s*mix|smartmix|playing|listening)\b", re.I)
 MUSIC_EXCLUDE_RE = re.compile(
     r"\b(?:videos?|youtube(?!\s+likes)|watch|movies?|trailers?|clips?|"
+    r"podcasts?|audiobooks?|audio\s*books?|"
     r"timers?|reminders?|remind\w*|alarms?|stopwatch|countdown|"
     r"games?|chess|poker|checkers|board\s+games?|"
     r"weather|recipes?|news|maps?|notes?)\b", re.I)
+MUSIC_CONTROL_RE = re.compile(
+    r"^(?:(?:the|that|this|my)\s+)?(?:same|next|previous|prev|last)\s+"
+    r"(?:song|track|tune|one|thing)\b"
+    r"|^(?:(?:the|that|this)\s+)?(?:next|previous|prev)\s*$"
+    r"|^(?:it|that|this|them|one|again|something\s+else|"
+    r"another(?:\s+(?:song|track|tune|one))?)\b"
+    r"|\b(?:play|put\s+on|listen\s+to)\s+(?:it|that|this|them|one)\b"
+    r"|\bagain\s*$",
+    re.I)
+_MUSIC_SUBJECT_FILLER = frozenset({
+    "some", "any", "please", "now", "songs", "song", "tracks", "track",
+    "tunes", "tune", "music", "called", "named", "by",
+})
 MUSIC_FAVORITES_RE = re.compile(
     r"\b(?:my\s+)?(?:favorites|favourites|favorite\s+songs?|favourite\s+songs?|"
     r"liked\s+songs?|my\s+likes)\b", re.I)
@@ -151,7 +201,16 @@ def playlist_name(rest: str) -> str:
 
 
 def music_subject(text: str) -> str:
-    return extract_music_genre(MUSIC_FILLER_RE.sub(" ", text or ""))
+    """Return the requested music subject while preserving title/artist text."""
+    raw = re.sub(r"\s+", " ", (text or "").strip(" .!?,;:"))
+    raw = re.sub(
+        r"^(?:please\s+)?(?:(?:the|a|an)\s+)?(?:songs?|tracks?|tunes?|music|"
+        r"playlist)\b(?:\s+(?:called|named))?\s*", "", raw, flags=re.I)
+    raw = re.sub(r"\s+(?:please|now|for\s+me)$", "", raw, flags=re.I)
+    tokens = raw.lower().split()
+    while tokens and tokens[0] in {"me", "my", "please", "now"}:
+        tokens.pop(0)
+    return " ".join(tok for tok in tokens if tok not in _MUSIC_SUBJECT_FILLER)
 
 
 def music_request_rest(text: str) -> Optional[str]:
@@ -172,6 +231,8 @@ def music_request_rest(text: str) -> Optional[str]:
             r"^(?:playing|listening(?:\s+to)?)\s+", "", rest, flags=re.I).strip()
         if not rest:
             return None
+    if MUSIC_CONTROL_RE.search(rest):
+        return None
     return rest
 
 
@@ -209,7 +270,7 @@ def parse_music_intent(text: str) -> Optional[Dict[str, Any]]:
         return {"mode": "local", "query": query} if query else None
     if "smart_mix" in modes:
         return {"mode": "smart_mix", "query": smart_mix} if smart_mix else None
-    query = extract_music_genre(rest)
+    query = music_subject(rest)
     return {"mode": "auto", "query": query} if query else None
 
 
@@ -240,6 +301,8 @@ NONFIN_CHART_RE = re.compile(
     r"function|equation|math|sine|cosine|sin|cos|tan|salary|rent|debt|savings|"
     r"income|pollution|rainfall|market\s+share|exchange\s+rate|currenc(?:y|ies)|forex)\b",
     re.I)
+COMPARE_RE = re.compile(
+    r"\b(?:vs|versus|compare[ds]?|comparing|comparison|against)\b", re.I)
 AMBIGUOUS_CRYPTO_SYMBOLS = frozenset({
     "sol", "ada", "link", "uni", "dai", "dot", "atom", "near", "apt", "op",
     "ton", "cro", "sui", "sei", "wif", "mog", "arb", "turbo", "brett", "degen",
@@ -325,6 +388,56 @@ def has_ticker_token(text: str) -> bool:
         text or "", known_words=KNOWN_EQUITY_TICKERS, filler=_TICKER_FILLER)
 
 
+def _crypto_asset_ids(text: str) -> set:
+    """Distinct canonical crypto assets named in the text."""
+    value = text or ""
+    low = value.lower()
+    ids = set()
+    for match in CRYPTO_WORD_RE.finditer(value):
+        token = match.group(0).lower()
+        if token not in MAJORS:
+            continue
+        if token in AMBIGUOUS_CRYPTO_SYMBOLS and not match.group(0).isupper():
+            continue
+        ids.add(MAJORS[token])
+    for key, coin in MAJORS.items():
+        if not re.search(r"\b" + re.escape(key) + r"\b", low):
+            continue
+        if key in AMBIGUOUS_CRYPTO_SYMBOLS and not re.search(
+                r"\b" + re.escape(key.upper()) + r"\b", value):
+            continue
+        ids.add(coin)
+    for match in CASHTAG_RE.finditer(value):
+        symbol = match.group(1)
+        key = symbol.lower()
+        if key in MAJORS:
+            ids.add(MAJORS[key])
+        elif symbol.upper() in KNOWN_CRYPTO_CASHTAGS:
+            ids.add(symbol.upper())
+    return ids
+
+
+def _equity_symbols(text: str) -> set:
+    """Distinct equity tickers/cashtags named in the text."""
+    value = text or ""
+    symbols = set()
+    for match in CASHTAG_RE.finditer(value):
+        if classify_cashtag(match.group(1)) == "stock":
+            symbols.add(match.group(1).lower())
+    for word in re.findall(r"[A-Za-z]+", value):
+        if word.lower() in KNOWN_EQUITY_TICKERS:
+            symbols.add(word.lower())
+    for token in re.findall(r"\b[A-Z]{3,5}\b", value):
+        low = token.lower()
+        if low in KNOWN_EQUITY_TICKERS:
+            symbols.add(low)
+        elif (low not in KNOWN_CRYPTO_MAJORS
+              and token.upper() not in KNOWN_CRYPTO_CASHTAGS
+              and low not in _TICKER_FILLER):
+            symbols.add(low)
+    return symbols
+
+
 def chart_asset_kind(text: str) -> Optional[str]:
     """Return ``stock``/``crypto`` for a finance chart ask, else None."""
     value = text or ""
@@ -336,6 +449,12 @@ def chart_asset_kind(text: str) -> Optional[str]:
         return None
     cashtag_kind = cashtag_asset_kind(value)
     if cashtag_kind in ("unresolved", "mixed"):
+        return None
+    crypto_ids = _crypto_asset_ids(value)
+    equity_symbols = _equity_symbols(value)
+    if crypto_ids and equity_symbols:
+        return None
+    if crypto_ids and (len(crypto_ids) > 1 or COMPARE_RE.search(value)):
         return None
     if cashtag_kind:
         return cashtag_kind

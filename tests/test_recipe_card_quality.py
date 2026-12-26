@@ -45,7 +45,7 @@ _RECIPE_ANSWER = (
 
 
 @pytest.mark.asyncio
-async def test_recipe_answer_uses_1800_char_bodies_and_falls_back_to_page_fetch(monkeypatch):
+async def test_recipe_answer_uses_3000_char_bodies_and_falls_back_to_page_fetch(monkeypatch):
     from app import fast_prompts
     from app.fast_prompts import answer_request
 
@@ -61,7 +61,7 @@ async def test_recipe_answer_uses_1800_char_bodies_and_falls_back_to_page_fetch(
     async def fetch_pages(results, limit=2, max_chars=2500, timeout_s=14.0,
                           context_label=""):
         calls["fetch"] = (limit, max_chars)
-        return ["x" * 2000, "y" * 2000]
+        return ["x" * 4000, "y" * 4000]
 
     async def enrich(items, timeout=5.0):
         return None
@@ -78,12 +78,12 @@ async def test_recipe_answer_uses_1800_char_bodies_and_falls_back_to_page_fetch(
              "enrich_news": enrich, "host_of": lambda u: "recipes.example"}
     instruction, tokens = await answer_request("chicken soup recipe", results, 2, hooks)
 
-    assert calls["attach"] == (2, 1800)
-    assert calls["fetch"] == (2, 1800)
-    assert "x" * 1800 in instruction
-    assert "x" * 1801 not in instruction
-    assert "y" * 1800 in instruction
-    assert "y" * 1801 not in instruction
+    assert calls["attach"] == (2, 3000)
+    assert calls["fetch"] == (2, 3000)
+    assert "x" * 3000 in instruction
+    assert "x" * 3001 not in instruction
+    assert "y" * 3000 in instruction
+    assert "y" * 3001 not in instruction
     assert tokens == 1800
 
 
