@@ -299,7 +299,7 @@ def _recording_client(attempts, fail_tag=None):
 @pytest.mark.asyncio
 async def test_default_env_tries_qwen4_before_shim(patch_server, monkeypatch):
     attempts = []
-    monkeypatch.setenv("VLLM_URL", m._DEFAULT_VLLM_URL)
+    monkeypatch.delenv("VLLM_URL", raising=False)
     monkeypatch.setattr(m, "VLLM_URL", m._DEFAULT_VLLM_URL)
     monkeypatch.setattr(m, "LAZY_AGENT_URL", "http://10.0.0.16:5591")
     monkeypatch.setattr(m, "VLLM_SHIM_PATH", "/vllm-shim/qwen")
@@ -348,7 +348,7 @@ async def test_qwen_absent_from_configured_pool_is_never_called(patch_server, mo
 @pytest.mark.asyncio
 async def test_fast_llm_prefer_deepseek_keeps_configured_fallbacks(patch_server, monkeypatch):
     attempts = []
-    monkeypatch.setenv("VLLM_URL", m._DEFAULT_VLLM_URL)
+    monkeypatch.delenv("VLLM_URL", raising=False)
     monkeypatch.setattr(m, "VLLM_URL", m._DEFAULT_VLLM_URL)
     monkeypatch.setenv("FAST_LLM_PREFER", "deepseek")
     monkeypatch.setattr(m, "LAZY_AGENT_URL", "http://10.0.0.16:5591")
@@ -435,7 +435,7 @@ async def test_http_503_marks_endpoint_failed_for_demotion(patch_server, monkeyp
 @pytest.mark.asyncio
 async def test_fast_llm_prefer_shim_puts_shim_first(patch_server, monkeypatch):
     attempts = []
-    monkeypatch.setenv("VLLM_URL", m._DEFAULT_VLLM_URL)
+    monkeypatch.delenv("VLLM_URL", raising=False)
     monkeypatch.setattr(m, "VLLM_URL", m._DEFAULT_VLLM_URL)
     monkeypatch.setenv("FAST_LLM_PREFER", "shim")
     monkeypatch.setattr(m, "LAZY_AGENT_URL", "http://10.0.0.16:5591")

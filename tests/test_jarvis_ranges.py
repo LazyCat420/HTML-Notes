@@ -81,4 +81,6 @@ async def test_explicit_default_vllm_url_does_not_inject_shim(monkeypatch):
     monkeypatch.setattr(m, "VLLM_SHIM_PATH", "/vllm-shim/qwen")
     monkeypatch.delenv("FAST_LLM_PREFER", raising=False)
     ordered = m._ordered_fast_llm_urls()
+    configured = m._configured_vllm_urls()
     assert all("vllm-shim" not in url for url in ordered), ordered
+    assert set(ordered) <= set(configured), (ordered, configured)

@@ -268,6 +268,8 @@ async def answer_request(q: str, results: list, read_top: int, hooks: AnswerHook
         '- Choose the format that fits: a recipe -> "## Ingredients" (bulleted) then '
         '"## Steps" (numbered); a how-to -> numbered steps; a definition/fact -> a tight '
         'paragraph or two; a comparison -> a Markdown table.\n'
+        '- For a recipe keep it compact: at most 15 ingredient bullets and 8 numbered '
+        'steps, and no extra tip sections.\n'
         '- Use Markdown: ##/### headings, - bullets, 1. numbered lists, **bold**, and '
         '[label](url) links. Keep it scannable.\n'
         '- Ground every claim in the SOURCES text above. Never invent quantities, names, '

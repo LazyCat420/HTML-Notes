@@ -7,6 +7,7 @@ sys.modules[__name__].__dict__.update(main.__dict__)
 from app.config import scraper_request_kwargs
 from app.fast_prompts import answer_request as _answer_request
 from app.fast_prompts import LINK_RESOLUTION_ATTEMPTED, news_link_resolution_turn
+from app.fast_prompts import is_recipe_query as _is_recipe_query
 from app.fast_prompts import news_instruction as _news_instruction
 from app.services.page_fetch import fetch_top_result_page_texts
 from app.services.search import resolve_google_news_links
@@ -1498,7 +1499,10 @@ async def build_answer_config(query: str, results: Optional[list] = None,
             "host_of": _host_of,
         },
     )
-    data = await fast_llm_json(instruction, max_tokens=max_tokens)
+    data = await fast_llm_json(
+        instruction, max_tokens=max_tokens,
+        endpoint_timeout=35.0 if _is_recipe_query(q) else None,
+    )
 
     def summarised_items(indices=None):
         pool = results[:6] if indices is None else [results[i] for i in indices
