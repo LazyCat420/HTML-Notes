@@ -211,25 +211,26 @@ def _has_overall_winner_row(rows: list) -> bool:
     )
 
 
+def _is_already_canonical_versus(cfg: dict, entities: list, raw_sides: list, raw_rows_all: list) -> bool:
+    if len(entities) < 2 or not raw_rows_all:
+        return False
+    if not all(_is_canonical_versus_row(r, len(entities)) for r in raw_rows_all):
+        return False
+    if any(_side_has_metrics(s) for s in raw_sides):
+        return False
+    if any(isinstance(cfg.get(k), list) and cfg.get(k) for k in ("items", "criteria", "points", "comparisons")):
+        return False
+    if cfg.get("winner") is not None and not _has_overall_winner_row(raw_rows_all):
+        return False
+    return not any(isinstance(cfg.get(k), dict) for k, _ in _VERSUS_TOP_DICT_FIELDS)
+
+
 def normalize_versus_card_config(config: dict) -> dict:
     """Normalize alternative comparison shapes into canonical versus_card entities + rows."""
     cfg = dict(config or {})
     entities, raw_sides = _versus_extract_entities(cfg)
     raw_rows_all = cfg.get("rows") if isinstance(cfg.get("rows"), list) else []
-    has_side_metrics = any(_side_has_metrics(s) for s in raw_sides)
-    has_list_aliases = any(isinstance(cfg.get(k), list) and cfg.get(k) for k in ("items", "criteria", "points", "comparisons"))
-    has_unresolved_winner = (
-        cfg.get("winner") is not None and not _has_overall_winner_row(raw_rows_all)
-    )
-    if (
-        len(entities) >= 2
-        and raw_rows_all
-        and all(_is_canonical_versus_row(r, len(entities)) for r in raw_rows_all)
-        and not has_side_metrics
-        and not has_list_aliases
-        and not has_unresolved_winner
-        and not any(isinstance(cfg.get(k), dict) for k, _ in _VERSUS_TOP_DICT_FIELDS)
-    ):
+    if _is_already_canonical_versus(cfg, entities, raw_sides, raw_rows_all):
         out = dict(cfg)
         out["entities"] = entities
         out["rows"] = list(raw_rows_all)

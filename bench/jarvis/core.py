@@ -37,7 +37,7 @@ try:
     from .news_links import news_story_links, news_widget_indices
     from .suites import SWEET_SUITE
 except ImportError:  # direct script execution: python bench/jarvis/run.py
-    from gates import (  # type: ignore[import-not-found]
+    from gates import (  # type: ignore[import-not-found] — direct script execution
         _clean_inline,
         _load_news_helpers,
         check_chart_gates,
@@ -49,7 +49,7 @@ except ImportError:  # direct script execution: python bench/jarvis/run.py
         substantive_prose_chars,
     )
     from news_links import news_story_links, news_widget_indices  # type: ignore[import-not-found] — direct script execution
-    from suites import SWEET_SUITE  # type: ignore[import-not-found]
+    from suites import SWEET_SUITE  # type: ignore[import-not-found] — direct script execution
 
 STANDARD_PROMPTS = [case.prompt for case in SWEET_SUITE]
 _GOOGLE_NEWS_HOST_RE = re.compile(r"^https?://(?:[^/]+\.)?news\.google\.com(?:[/?#]|$)", re.I)

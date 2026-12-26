@@ -470,6 +470,30 @@ class LLMGateway:
         state["emitted_any"] = True
         return [LLMStreamEvent(kind="text_delta", text=text, model=resolved_model, endpoint=base)]
 
+    @staticmethod
+    def _remaining_after_prefix(cleaned_full: str, prefix: str) -> str:
+        prefix_r = prefix.rstrip()
+        prefix_s = prefix.strip()
+        if cleaned_full.startswith(prefix):
+            return cleaned_full[len(prefix) :]
+        if prefix_r and cleaned_full == prefix_r:
+            return ""
+        if prefix_r and cleaned_full.startswith(prefix_r):
+            return cleaned_full[len(prefix_r) :].lstrip()
+        if prefix_s and cleaned_full == prefix_s:
+            return ""
+        if prefix_s and cleaned_full.startswith(prefix_s):
+            return cleaned_full[len(prefix_s) :]
+        return cleaned_full
+
+    @staticmethod
+    def _record_markup_flags(state: Dict[str, Any], raw_text: str) -> None:
+        low = raw_text.lower()
+        if any(tok in low for tok in ("dsml", "｜dsml｜", "<|dsml|", "</|dsml|", "｜", "<|", "</|")):
+            state["saw_dsml"] = True
+        if "to=functions." in low or "to=tool." in low or "to=" in low:
+            state["saw_harmony"] = True
+
     def _flush_eof_buffers(
         self,
         state: Dict[str, Any],
@@ -488,11 +512,7 @@ class LLMGateway:
                 stripped_full = strip_dangling_tool_markup(full_tail)
                 stripped_tail = stripped_full[len(prefix) :] if stripped_full.startswith(prefix) else ""
                 if stripped_tail != tail_text:
-                    low_t = tail_text.lower()
-                    if any(tok in low_t for tok in ("dsml", "｜", "<|", "</|")):
-                        state["saw_dsml"] = True
-                    if "to=" in low_t:
-                        state["saw_harmony"] = True
+                    self._record_markup_flags(state, tail_text)
                 tail_text = stripped_tail
             if tail_text:
                 state["emitted_text"] += tail_text
@@ -511,26 +531,8 @@ class LLMGateway:
                 assembled = recovered
             stripped_full = strip_dangling_tool_markup(cleaned_full)
             if stripped_full != cleaned_full or (not in_closed_code and not recovered):
-                low_held = held_text.lower()
-                if any(tok in low_held for tok in ("dsml", "｜dsml｜", "<|dsml|", "</|dsml|")):
-                    state["saw_dsml"] = True
-                if "to=functions." in low_held or "to=tool." in low_held:
-                    state["saw_harmony"] = True
-            cleaned_full = stripped_full
-            prefix_r = prefix.rstrip()
-            prefix_s = prefix.strip()
-            if cleaned_full.startswith(prefix):
-                remaining = cleaned_full[len(prefix) :]
-            elif prefix_r and cleaned_full == prefix_r:
-                remaining = ""
-            elif prefix_r and cleaned_full.startswith(prefix_r):
-                remaining = cleaned_full[len(prefix_r) :].lstrip()
-            elif prefix_s and cleaned_full == prefix_s:
-                remaining = ""
-            elif prefix_s and cleaned_full.startswith(prefix_s):
-                remaining = cleaned_full[len(prefix_s) :]
-            else:
-                remaining = cleaned_full
+                self._record_markup_flags(state, held_text)
+            remaining = self._remaining_after_prefix(stripped_full, prefix)
             if remaining.strip() or (in_closed_code and remaining):
                 state["emitted_text"] += remaining
                 events.extend(self._emit_non_ws_delta(remaining, state, resolved_model, base))

@@ -91,11 +91,11 @@ def test_cooking_oven_temperature_for_baking_and_spaced_five_day_crypto():
 
 
 def test_bench_duration_bullets_followup_yield_empty_cards_music_track_and_shared_helpers():
-    # R2-F11: single source of truth for _clean_inline and _load_news_helpers
+    # Single source of truth for _clean_inline and _load_news_helpers
     assert bench_core._clean_inline is bench_gates._clean_inline
     assert bench_core._load_news_helpers is bench_gates._load_news_helpers
 
-    # R1-F17: duration-only step bullets must NOT count as measured ingredients in benchmark
+    # Duration-only step bullets must NOT count as measured ingredients in benchmark
     steps_only_html = (
         '<div id="r1" class="widget-container data-card" data-widget-type="data_card">'
         '<div class="answer-prose"><ul><li>Mix for 2 minutes.</li><li>Simmer for 5 minutes.</li></ul>'
@@ -104,12 +104,12 @@ def test_bench_duration_bullets_followup_yield_empty_cards_music_track_and_share
     )
     assert score_quality("give me a soup recipe", steps_only_html, expected_kind="recipe")["passed"] is False
 
-    # R2-F7: identical HTML must fail changed_from_prev
+    # Identical HTML must fail changed_from_prev
     same_html = "<h2>Tikka</h2><div class=answer-prose>Use coconut milk.</div>"
     same_res = score_quality("revise", same_html, prev_component_html=same_html, must_change_from_prev=True)
     assert any(c["name"] == "changed_from_prev" and not c["passed"] for c in same_res["checks"])
 
-    # R2-F8: dairy-free but undoubled revision must fail doubled_yield
+    # Dairy-free but undoubled revision must fail doubled_yield
     turn2 = FULL_SUITE[-1].turns[1]
     base_html = (
         "<div class=answer-prose>Chicken tikka serves 2<h4>Ingredients</h4>"
@@ -132,7 +132,7 @@ def test_bench_duration_bullets_followup_yield_empty_cards_music_track_and_share
     assert undoubled["passed"] is False
     assert any(c["name"] == "doubled_yield" and not c["passed"] for c in undoubled["checks"])
 
-    # R2-F9: empty stock_card shells must fail comparison_substance
+    # Empty stock_card shells must fail comparison_substance
     empty_cards = score_quality(
         "compare NVDA and AMD",
         "<div data-widget-type=stock_card>NVDA</div><div data-widget-type=stock_card>AMD</div>",
@@ -140,7 +140,7 @@ def test_bench_duration_bullets_followup_yield_empty_cards_music_track_and_share
     )
     assert empty_cards["passed"] is False
 
-    # R2-F10: title-only track without path/id must fail music_payload
+    # Title-only track without path/id must fail music_payload
     title_track = score_quality(
         "play some jazz",
         "<div data-widget-type=mini_music_player data-hn-config='{\"tracks\":[{\"title\":\"Jazz\"}]}'></div>",

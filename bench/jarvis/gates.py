@@ -141,6 +141,29 @@ def music_widget_has_payload(parsed: Dict[str, Any], json_object_fn: Callable[[s
     return False
 
 
+def _chart_widget_matches(
+    parsed: Dict[str, Any],
+    idx: int,
+    entities: List[str],
+    want_range: str,
+    chart_config_has_data_fn: Callable[[Dict[str, Any]], bool],
+    json_object_fn: Callable[[str], Optional[Dict[str, Any]]],
+) -> Tuple[bool, bool]:
+    widget = parsed["widgets"][idx]
+    raws = parsed["widget_snapshots"][idx] + parsed["widget_chart_configs"][idx]
+    cfgs = [c for raw in raws if isinstance((c := json_object_fn(raw)), dict)]
+    if not any(chart_config_has_data_fn(c) for c in cfgs):
+        return False, False
+    hay = " ".join(
+        [str(widget.get("id") or ""), str(widget.get("title") or "")]
+        + [str(c.get(k) or "") for c in cfgs for k in ("symbol", "ticker", "name", "coin_id", "title")]
+    ).lower()
+    ent_ok = all(e.lower() in hay for e in entities) if entities else True
+    ranges = {str(c.get("range") or c.get("timeframe") or "").strip().lower() for c in cfgs}
+    rng_ok = (want_range in ranges) if want_range else True
+    return ent_ok, ent_ok and rng_ok
+
+
 def check_chart_gates(
     parsed: Dict[str, Any],
     wtypes: List[str],
@@ -162,25 +185,13 @@ def check_chart_gates(
     if not (entities or want_range):
         return chart_data
 
-    matched_entity = False
-    matched_range = False
+    matched_entity = matched_range = False
     for idx in chart_indices:
-        widget = parsed["widgets"][idx]
-        cfgs = [c for raw in parsed["widget_snapshots"][idx] + parsed["widget_chart_configs"][idx]
-                if isinstance((c := json_object_fn(raw)), dict)]
-        has_obs = any(chart_config_has_data_fn(c) for c in cfgs)
-        if not has_obs:
-            continue
-        hay = " ".join(
-            [str(widget.get("id") or ""), str(widget.get("title") or "")]
-            + [str(c.get(k) or "") for c in cfgs for k in ("symbol", "ticker", "name", "coin_id", "title")]
-        ).lower()
-        ent_ok = all(e.lower() in hay for e in entities) if entities else True
-        ranges = {str(c.get("range") or c.get("timeframe") or "").strip().lower() for c in cfgs}
-        rng_ok = (want_range in ranges) if want_range else True
-        if ent_ok:
-            matched_entity = True
-        if ent_ok and rng_ok:
+        ent_ok, both_ok = _chart_widget_matches(
+            parsed, idx, entities, want_range, chart_config_has_data_fn, json_object_fn
+        )
+        matched_entity = matched_entity or ent_ok
+        if both_ok:
             matched_range = True
             break
 
