@@ -583,6 +583,17 @@ def test_score_news_ignores_prose_citations_hidden_and_unrelated_list_links():
     assert not _check(hidden, "links_3")["passed"]
     assert hidden["metrics"]["publisher_link_count"] == 0
 
+
+
+
+def test_score_news_rejects_hidden_attributes_and_other_widget_links():
+    long_summary = (
+        "Today's top stories cover markets, technology and world events in detail. " * 2
+    ).strip()
+    citations = "".join(
+        f'<li><a href="https://news.example/{i}">Citation {i}</a></li>'
+        for i in range(1, 4)
+    )
     for hidden_block in (
         f"<ul hidden>{citations}</ul>",
         f'</div><div data-widget-type="music"><ul>{citations}</ul></div>',

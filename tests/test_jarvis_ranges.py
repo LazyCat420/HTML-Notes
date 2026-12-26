@@ -189,3 +189,18 @@ async def test_real_router_forwards_compact_month_ranges(monkeypatch):
         assert built is not None and built[0] == "stock_card"
         assert built[2]["range"] == compact
     assert calls == [("NVDA", "3mo"), ("NVDA", "6mo")]
+
+
+def test_clean_crypto_query_strips_hyphenated_and_spaced_windows():
+    from app.crypto import _clean_crypto_query
+    for phrase in (
+        "chart bitcoin 3 mo",
+        "chart bitcoin over the last 3mo",
+        "one-week bitcoin chart",
+        "chart bitcoin year-to-date",
+        "chart of bitcoin 3-month",
+        "7-day bitcoin chart",
+        "bitcoin 24-hour chart",
+        "chart of bitcoin 24 h",
+    ):
+        assert _clean_crypto_query(phrase) == "bitcoin", phrase
