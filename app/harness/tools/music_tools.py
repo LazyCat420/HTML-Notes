@@ -175,16 +175,21 @@ async def _music_play(args: MusicPlayArgs, ctx: HarnessTurnContext) -> Dict[str,
             "is_error": True,
             "error": f"Turn widget limit reached ({ctx.max_turn_widgets} widgets already mounted).",
         }
-    rid, evt, wtype, final_cfg = await commit_widget_to_canvas(
-        ctx.session_id,
-        "mini_music_player",
-        cfg,
-        widget_id="music-player",
-        req_seq=ctx.req_seq,
-        user_message=ctx.user_message,
-    )
+    committed = False
+    try:
+        rid, evt, wtype, final_cfg = await commit_widget_to_canvas(
+            ctx.session_id,
+            "mini_music_player",
+            cfg,
+            widget_id="music-player",
+            req_seq=ctx.req_seq,
+            user_message=ctx.user_message,
+        )
+        committed = bool(evt)
+    finally:
+        if not committed:
+            ctx.release_widget_slot("music-player")
     if not evt:
-        ctx.release_widget_slot("music-player")
         return {"is_error": True, "error": "Failed to mount Walkman player on canvas."}
 
     ctx.canvas_mutated = True

@@ -103,6 +103,22 @@ def check_widget_restrictions(
             f"bare widget hijack: {wtypes} with {prose_chars} prose chars" if only_bare else "ok")
 
 
+_TRACK_RESOURCE_KEYS = ("path", "id", "url", "src", "video_id", "stream_url")
+_SERVINGS_RE = re.compile(
+    r"(?i)\b(?:serves|yields?|makes)\s+(\d+(?:\.\d+)?)\b|\b(\d+(?:\.\d+)?)\s+servings?\b"
+)
+_LEADING_QTY_RE = re.compile(r"^\s*(?:[-*•]\s*)?(\d+(?:\.\d+)?|\d+\s*/\s*\d+|[½¼¾⅓⅔])")
+_FRAC_MAP = {"½": 0.5, "¼": 0.25, "¾": 0.75, "⅓": 1 / 3, "⅔": 2 / 3}
+
+
+def _track_has_resource(track: Any) -> bool:
+    if isinstance(track, str):
+        return bool(track.strip())
+    if not isinstance(track, dict):
+        return False
+    return any(isinstance(track.get(k), str) and track[k].strip() for k in _TRACK_RESOURCE_KEYS)
+
+
 def music_widget_has_payload(parsed: Dict[str, Any], json_object_fn: Callable[[str], Optional[Dict[str, Any]]]) -> bool:
     for i, widget in enumerate(parsed["widgets"]):
         if str(widget.get("type") or "").lower() not in ("mini_music_player", "music_player"):
@@ -111,7 +127,8 @@ def music_widget_has_payload(parsed: Dict[str, Any], json_object_fn: Callable[[s
             cfg = json_object_fn(raw)
             if not isinstance(cfg, dict):
                 continue
-            if isinstance(cfg.get("tracks"), list) and any(cfg["tracks"]):
+            tracks = cfg.get("tracks")
+            if isinstance(tracks, list) and any(_track_has_resource(t) for t in tracks):
                 return True
             if any(isinstance(cfg.get(k), str) and cfg[k].strip() for k in ("genre", "query")):
                 return True
@@ -195,19 +212,48 @@ def _comparison_widget_blob(parsed: Dict[str, Any], idx: int) -> str:
     ])
 
 
+def _financial_card_has_data(
+    parsed: Dict[str, Any],
+    idx: int,
+    chart_config_has_data_fn: Optional[Callable[[Dict[str, Any]], bool]],
+    json_object_fn: Optional[Callable[[str], Optional[Dict[str, Any]]]],
+) -> bool:
+    if json_object_fn is None:
+        return False
+    raws = (parsed["widget_snapshots"][idx] if idx < len(parsed["widget_snapshots"]) else []) + (
+        parsed["widget_chart_configs"][idx] if idx < len(parsed["widget_chart_configs"]) else []
+    )
+    for raw in raws:
+        cfg = json_object_fn(raw)
+        if not isinstance(cfg, dict):
+            continue
+        if chart_config_has_data_fn and chart_config_has_data_fn(cfg):
+            return True
+        if any(isinstance(cfg.get(k), (int, float)) and not isinstance(cfg.get(k), bool)
+               for k in ("price", "change_pct", "last_price", "current_price")):
+            return True
+    return False
+
+
 def _comparison_is_substantive(
     parsed: Dict[str, Any],
+    comp_indices: List[int],
     comp_wtypes: List[str],
     comp_prose_raw: str,
     body_text: str,
     entities: List[str],
     missing: List[str],
+    chart_config_has_data_fn: Optional[Callable[[Dict[str, Any]], bool]] = None,
+    json_object_fn: Optional[Callable[[str], Optional[Dict[str, Any]]]] = None,
 ) -> bool:
     if "not enough comparison data" in body_text.lower():
         return False
     if "versus_card" in comp_wtypes or any(t in ("table", "multi_chart") for t in comp_wtypes):
         return True
-    if sum(1 for t in comp_wtypes if t in ("stock_card", "crypto_card")) >= 2:
+    fin_indices = [idx for idx, t in zip(comp_indices, comp_wtypes) if t in ("stock_card", "crypto_card")]
+    if len(fin_indices) >= 2 and all(
+        _financial_card_has_data(parsed, idx, chart_config_has_data_fn, json_object_fn) for idx in fin_indices
+    ):
         return True
     if "data_card" not in comp_wtypes or missing:
         return False
@@ -224,6 +270,9 @@ def check_comparison_gates(
     wtypes: List[str],
     expected_entities: Iterable[str],
     add: Callable[[str, bool, str], None],
+    *,
+    chart_config_has_data_fn: Optional[Callable[[Dict[str, Any]], bool]] = None,
+    json_object_fn: Optional[Callable[[str], Optional[Dict[str, Any]]]] = None,
 ) -> None:
     comp_types = {"versus_card", "data_card", "table", "multi_chart", "chart", "stock_card", "crypto_card"}
     comp_indices = [i for i, t in enumerate(wtypes) if t in comp_types]
@@ -240,26 +289,69 @@ def check_comparison_gates(
     comp_text_raw = "\n".join(widget_texts[i] for i in comp_indices if i < len(widget_texts))
     comp_prose_raw = "\n".join(parsed["widget_prose"][i] for i in comp_indices if i < len(parsed["widget_prose"]))
     body_text = _clean_inline(comp_text_raw or parsed["answer_prose"])
-    substantive = _comparison_is_substantive(parsed, comp_wtypes, comp_prose_raw, body_text, entities, missing)
+    substantive = _comparison_is_substantive(
+        parsed, comp_indices, comp_wtypes, comp_prose_raw, body_text, entities, missing,
+        chart_config_has_data_fn, json_object_fn,
+    )
     add("comparison_substance", substantive,
         f"{len(body_text)} chars rendered ({comp_wtypes})"
-        + ("" if substantive else " (verdict-only fallback)"))
+        + ("" if substantive else " (verdict-only or empty cards)"))
+
+
+def _parse_qty_token(tok: str) -> Optional[float]:
+    t = (tok or "").strip()
+    if t in _FRAC_MAP:
+        return _FRAC_MAP[t]
+    if "/" in t:
+        parts = t.split("/", 1)
+        try:
+            den = float(parts[1])
+            return float(parts[0]) / den if den else None
+        except ValueError:
+            return None
+    try:
+        return float(t)
+    except ValueError:
+        return None
+
+
+def _extract_yield_signals(parsed: Dict[str, Any]) -> Tuple[Optional[float], float]:
+    body = parsed.get("answer_prose") or parsed.get("text") or ""
+    m = _SERVINGS_RE.search(body)
+    servings = float(m.group(1) or m.group(2)) if m else None
+    qty_sum = 0.0
+    for item in parsed.get("unordered_items") or []:
+        qm = _LEADING_QTY_RE.match(item)
+        val = _parse_qty_token(qm.group(1)) if qm else None
+        if val is not None:
+            qty_sum += val
+    return servings, qty_sum
 
 
 def check_followup_gates(
     parsed: Dict[str, Any],
     chat_text: str,
-    prev_component_html: str,
+    prev_parsed: Optional[Dict[str, Any]],
     must_change_from_prev: bool,
+    expect_doubled_yield: bool,
     required_any_terms: Iterable[str],
     forbidden_terms: Iterable[str],
     add: Callable[[str, bool, str], None],
 ) -> None:
     current_body = _clean_inline(parsed["answer_prose"] or parsed["text"] or chat_text)
-    if must_change_from_prev and prev_component_html:
-        prev_norm = _clean_inline(re.sub(r"<[^>]+>", " ", prev_component_html))
-        changed = bool(current_body) and current_body.lower() != prev_norm.lower()
+    if must_change_from_prev and prev_parsed is not None:
+        prev_body = _clean_inline(prev_parsed.get("answer_prose") or prev_parsed.get("text") or "")
+        changed = bool(current_body) and current_body.lower() != prev_body.lower()
         add("changed_from_prev", changed, "updated from previous turn" if changed else "unchanged from previous turn")
+
+    if expect_doubled_yield and prev_parsed is not None:
+        prev_serv, prev_qty = _extract_yield_signals(prev_parsed)
+        cur_serv, cur_qty = _extract_yield_signals(parsed)
+        serv_ok = bool(prev_serv and cur_serv and cur_serv >= prev_serv * 1.5)
+        qty_ok = bool(prev_qty > 0 and cur_qty >= prev_qty * 1.4)
+        doubled = serv_ok or qty_ok
+        add("doubled_yield", doubled,
+            f"servings {prev_serv}->{cur_serv}, qty_sum {prev_qty:.2f}->{cur_qty:.2f}")
 
     low = current_body.lower()
     req = [str(t).strip().lower() for t in (required_any_terms or ()) if str(t).strip()]

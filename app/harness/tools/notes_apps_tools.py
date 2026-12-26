@@ -214,11 +214,24 @@ async def _apps_open(args: AppsOpenArgs, ctx: HarnessTurnContext) -> Dict[str, A
 async def _park_destructive_action(args: AppsExecuteActionArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
     from app.services.app_actions import build_action_confirm_config, park_pending_action
 
+    if ctx.remaining_widget_slots() < 1:
+        return {
+            "is_error": True,
+            "error": (
+                f"Cannot mount confirmation card for '{args.app_id}.{args.action}': "
+                f"turn widget limit reached ({ctx.max_turn_widgets} widgets already mounted)."
+            ),
+        }
     pending_id = park_pending_action(args.app_id, args.action, args.params)
     cfg = build_action_confirm_config(args.app_id, args.action, args.params, pending_id)
     confirm_id = f"confirm-{pending_id[:8]}"
-    rid = confirm_id
-    if ctx.try_claim_widget_slot(confirm_id):
+    if not ctx.try_claim_widget_slot(confirm_id):
+        return {
+            "is_error": True,
+            "error": f"Cannot mount confirmation card for '{args.app_id}.{args.action}': turn widget limit reached.",
+        }
+    committed = False
+    try:
         rid, evt, wtype, final_cfg = await commit_widget_to_canvas(
             ctx.session_id,
             "action_confirm",
@@ -227,14 +240,20 @@ async def _park_destructive_action(args: AppsExecuteActionArgs, ctx: HarnessTurn
             req_seq=ctx.req_seq,
             user_message=ctx.user_message,
         )
-        if evt:
-            ctx.canvas_mutated = True
-            ctx.record_committed_widget(
-                CommittedWidget(widget_id=rid, widget_type=wtype, title=final_cfg.get("title", "Confirm"), config=final_cfg)
-            )
-            ctx.emit_raw_sse(evt)
-        else:
+        committed = bool(evt)
+    finally:
+        if not committed:
             ctx.release_widget_slot(confirm_id)
+    if not evt:
+        return {
+            "is_error": True,
+            "error": f"Failed to mount confirmation card for '{args.app_id}.{args.action}'.",
+        }
+    ctx.canvas_mutated = True
+    ctx.record_committed_widget(
+        CommittedWidget(widget_id=rid, widget_type=wtype, title=final_cfg.get("title", "Confirm"), config=final_cfg)
+    )
+    ctx.emit_raw_sse(evt)
     return {
         "confirmation_required": True,
         "pending_id": pending_id,

@@ -31,10 +31,10 @@ _COOKING_TEMP_CONTEXT_RE = re.compile(
 )
 _WEATHER_STRICT_RE = re.compile(
     r"\b(?:weather|forecast|outside|outdoors|tomorrow|rain|snow|wind|humidity)\b"
-    r"|\bcheck\s+(?:the\s+)?temperatures?\b"
-    r"|\btemperatures?\s+(?:in|at|for)\s+[a-z]{2,}\b",
+    r"|\bcheck\s+(?:the\s+)?temperatures?\b",
     re.I,
 )
+_LOCATION_TEMP_RE = re.compile(r"\btemperatures?\s+(?:in|at)\s+[a-z]{2,}\b", re.I)
 _APOSTROPHE_TRANS = str.maketrans({"\u2018": "'", "\u2019": "'", "\u02bc": "'", "`": "'"})
 _NEGATED_TARGET = (
     r"(?:(?:a|an|the|any|more|another|me|us|my|stock|crypto|price|market|top|latest)\s+){0,3}"
@@ -101,7 +101,9 @@ def _action_domains(segment: str, *, full_text: str = "") -> set:
     }
     if ("weather" in domains
             and not _WEATHER_STRICT_RE.search(segment)
-            and _COOKING_TEMP_CONTEXT_RE.search(full_text or segment)):
+            and (_COOKING_TEMP_CONTEXT_RE.search(segment)
+                 or (not _LOCATION_TEMP_RE.search(segment)
+                     and _COOKING_TEMP_CONTEXT_RE.search(full_text or segment)))):
         domains.discard("weather")
     if _has_finance_domain(segment):
         domains.add("finance")

@@ -165,6 +165,7 @@ def run_prompt(
     forbid_bare_widgets: Optional[Iterable[str]] = None,
     prev_component_html: str = "",
     must_change_from_prev: bool = False,
+    expect_doubled_yield: bool = False,
     required_any_terms: Optional[Iterable[str]] = None,
     forbidden_terms: Optional[Iterable[str]] = None,
 ) -> Dict[str, Any]:
@@ -204,6 +205,7 @@ def run_prompt(
         forbid_bare_widgets=forbid_bare_widgets,
         prev_component_html=prev_component_html,
         must_change_from_prev=must_change_from_prev,
+        expect_doubled_yield=expect_doubled_yield,
         required_any_terms=required_any_terms,
         forbidden_terms=forbidden_terms,
     )
@@ -262,6 +264,7 @@ def run_case(
             forbid_bare_widgets=turn.forbid_bare_widgets,
             prev_component_html=prev_html,
             must_change_from_prev=turn.must_change_from_prev,
+            expect_doubled_yield=turn.expect_doubled_yield,
             required_any_terms=turn.required_any_terms,
             forbidden_terms=turn.forbidden_terms,
         )

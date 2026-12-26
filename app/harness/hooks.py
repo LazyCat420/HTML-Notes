@@ -88,6 +88,7 @@ class HarnessTurnContext:
     committed_widgets: List[CommittedWidget] = field(default_factory=list)
     reserved_widget_ids: Dict[str, str] = field(default_factory=dict)
     claimed_widget_ids: Set[str] = field(default_factory=set)
+    claimed_widget_counts: Dict[str, int] = field(default_factory=dict)
     emitted_open_apps: Set[str] = field(default_factory=set)
     repeat_counts: Dict[str, int] = field(default_factory=dict)
     total_tool_calls: int = 0
@@ -101,19 +102,28 @@ class HarnessTurnContext:
         return max(0, self.max_turn_widgets - len(self._active_widget_ids()))
 
     def try_claim_widget_slot(self, widget_id: Optional[str]) -> bool:
-        """Reserve a turn widget slot synchronously; updates to existing IDs always pass."""
+        """Reserve a turn widget slot synchronously; refcounted so concurrent claims stay safe."""
         active = self._active_widget_ids()
         if widget_id and widget_id in active:
+            self.claimed_widget_counts[widget_id] = self.claimed_widget_counts.get(widget_id, 0) + 1
             return True
         if len(active) >= self.max_turn_widgets:
             return False
         if widget_id:
             self.claimed_widget_ids.add(widget_id)
+            self.claimed_widget_counts[widget_id] = self.claimed_widget_counts.get(widget_id, 0) + 1
         return True
 
     def release_widget_slot(self, widget_id: Optional[str]) -> None:
-        """Release a claimed slot if commit failed and the widget was not previously committed."""
-        if widget_id and not any(w.widget_id == widget_id for w in self.committed_widgets):
+        """Release one claim on failure/exception; keeps slot if another claim or commit holds it."""
+        if not widget_id:
+            return
+        remaining = max(0, self.claimed_widget_counts.get(widget_id, 0) - 1)
+        if remaining > 0:
+            self.claimed_widget_counts[widget_id] = remaining
+            return
+        self.claimed_widget_counts.pop(widget_id, None)
+        if not any(w.widget_id == widget_id for w in self.committed_widgets):
             self.claimed_widget_ids.discard(widget_id)
 
     def record_committed_widget(self, widget: CommittedWidget) -> None:

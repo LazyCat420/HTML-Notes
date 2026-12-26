@@ -76,14 +76,20 @@ async def _mount_crt_player(ctx: HarnessTurnContext, videos: list, query: str) -
     }
     if not ctx.try_claim_widget_slot("youtube-player"):
         return None
-    rid, evt, wtype, final_cfg = await commit_widget_to_canvas(
-        ctx.session_id,
-        "youtube_player",
-        cfg,
-        widget_id="youtube-player",
-        req_seq=ctx.req_seq,
-        user_message=ctx.user_message,
-    )
+    committed = False
+    try:
+        rid, evt, wtype, final_cfg = await commit_widget_to_canvas(
+            ctx.session_id,
+            "youtube_player",
+            cfg,
+            widget_id="youtube-player",
+            req_seq=ctx.req_seq,
+            user_message=ctx.user_message,
+        )
+        committed = bool(evt)
+    finally:
+        if not committed:
+            ctx.release_widget_slot("youtube-player")
     if evt:
         ctx.canvas_mutated = True
         ctx.record_committed_widget(
@@ -91,7 +97,6 @@ async def _mount_crt_player(ctx: HarnessTurnContext, videos: list, query: str) -
         )
         ctx.emit_raw_sse(evt)
         return rid
-    ctx.release_widget_slot("youtube-player")
     return None
 
 

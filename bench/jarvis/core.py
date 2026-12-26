@@ -20,10 +20,11 @@ from app.jarvis_intent import classify_prompt_bucket  # noqa: E402 — shared se
 from app.presentation.sse.parse import parse_sse_data_line  # noqa: E402 — repo root added for direct execution
 from app.recipe_text import (  # noqa: E402 — repo root added for direct execution
     _BULLET_LINE_RE, _INGREDIENT_HEADING_RE, _NUMBERED_STEP_LINE_RE, _OTHER_SECTION_RE,
-    _QUANTITY_RE, _STEP_HEADING_RE, _STEP_VERB_RE, _recipe_bake_is_complete,
-    _recipe_sections, _substantive_ingredients, _substantive_steps)
+    _QUANTITY_RE, _STEP_HEADING_RE, _STEP_VERB_RE, _is_fallback_ingredient_bullet,
+    _recipe_bake_is_complete, _recipe_sections, _substantive_ingredients, _substantive_steps)
 try:
     from .gates import (
+        _clean_inline,
         _load_news_helpers,
         check_chart_gates,
         check_comparison_gates,
@@ -37,6 +38,7 @@ try:
     from .suites import SWEET_SUITE
 except ImportError:  # direct script execution: python bench/jarvis/run.py
     from gates import (  # type: ignore[import-not-found]
+        _clean_inline,
         _load_news_helpers,
         check_chart_gates,
         check_comparison_gates,
@@ -197,9 +199,6 @@ _BLOCK_TAGS = {
     "section", "article", "header", "footer", "blockquote", "pre", "hr"}
 _SKIP_TAGS = {"script", "style", "template", "svg", "noscript"}
 _WIDGET_CLASSES = {"widget-container", "glass-card", "canvas-widget"}
-
-def _clean_inline(text: str) -> str:
-    return re.sub(r"\s+", " ", text or "").strip()
 
 def _squash_text(raw: str) -> str:
     return "\n".join(line for line in (_clean_inline(x) for x in (raw or "").splitlines()) if line)
@@ -504,14 +503,10 @@ def _recipe_material(parsed: Dict[str, Any],
             steps = [f"{i}. {item}" for i, item in enumerate(ordered, 1)]
             ingredients = [line for line in ingredients if line not in set(steps)]
     bullets = [f"• {m.group(1).strip()}" for raw in prose.splitlines()
-               if (m := _BULLET_LINE_RE.match(raw.strip()))]
+               if (m := _BULLET_LINE_RE.match(raw.strip())) and _is_fallback_ingredient_bullet(raw)]
     if bullets and not has_step_heading and not _substantive_ingredients(ingredients):
         ingredients = bullets
     return ingredients, steps
-
-def _load_news_helpers():
-    from app.news_builder_helpers import is_diagnostic_summary, is_shopping_deals_story
-    return is_diagnostic_summary, is_shopping_deals_story
 
 
 def _check_recipe_gates(parsed: Dict[str, Any], add) -> Dict[str, int]:
@@ -615,6 +610,7 @@ def score_quality(
     forbid_bare_widgets: Optional[Iterable[str]] = None,
     prev_component_html: str = "",
     must_change_from_prev: bool = False,
+    expect_doubled_yield: bool = False,
     required_any_terms: Optional[Iterable[str]] = None,
     forbidden_terms: Optional[Iterable[str]] = None,
 ) -> Dict[str, Any]:
@@ -650,14 +646,19 @@ def score_quality(
         has_payload = music_widget_has_payload(parsed, _json_object)
         add("music_payload", has_payload, "payload present" if has_payload else "empty music payload")
     elif kind == "comparison":
-        check_comparison_gates(prompt, parsed, wtypes, expected_entities or (), add)
+        check_comparison_gates(
+            prompt, parsed, wtypes, expected_entities or (), add,
+            chart_config_has_data_fn=_chart_config_has_data, json_object_fn=_json_object,
+        )
     elif kind in ("general", "negation", "research", "multi_intent"):
         summary_chars = _check_general_gates(kind, prompt, wtypes, prose_chars, add)
     if kind not in ("comparison", "chart") and expected_entities:
         _check_expected_entities(parsed, widgets, chat_text, expected_entities, add)
+    prev_parsed = parse_component_html(prev_component_html) if prev_component_html else None
     check_followup_gates(
-        parsed, chat_text, prev_component_html, must_change_from_prev,
-        required_any_terms or (), forbidden_terms or (), add)
+        parsed, chat_text, prev_parsed, must_change_from_prev, expect_doubled_yield,
+        required_any_terms or (), forbidden_terms or (), add,
+    )
     return {
         "kind": kind, "passed": all(c["passed"] for c in checks), "checks": checks,
         "metrics": {

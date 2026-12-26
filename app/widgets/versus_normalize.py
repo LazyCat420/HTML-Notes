@@ -196,16 +196,25 @@ def _is_canonical_versus_row(row: object, entity_count: int) -> bool:
     return winner is None or (isinstance(winner, int) and not isinstance(winner, bool))
 
 
+def _side_has_metrics(side: object) -> bool:
+    if not isinstance(side, dict):
+        return False
+    return any(k not in ("name", "title", "caption", "subtitle", "image", "icon") and side.get(k) not in (None, "", [], {}) for k in side)
+
+
 def normalize_versus_card_config(config: dict) -> dict:
     """Normalize alternative comparison shapes into canonical versus_card entities + rows."""
     cfg = dict(config or {})
     entities, raw_sides = _versus_extract_entities(cfg)
     raw_rows_all = cfg.get("rows") if isinstance(cfg.get("rows"), list) else []
+    has_side_metrics = any(_side_has_metrics(s) for s in raw_sides)
+    has_list_aliases = any(isinstance(cfg.get(k), list) and cfg.get(k) for k in ("items", "criteria", "points", "comparisons"))
     if (
         len(entities) >= 2
         and raw_rows_all
         and all(_is_canonical_versus_row(r, len(entities)) for r in raw_rows_all)
-        and not raw_sides
+        and not has_side_metrics
+        and not has_list_aliases
         and not any(isinstance(cfg.get(k), dict) for k, _ in _VERSUS_TOP_DICT_FIELDS)
     ):
         out = dict(cfg)
@@ -234,9 +243,11 @@ def normalize_versus_card_config(config: dict) -> dict:
         })
 
     out = {}
-    for key in ("title", "subtitle", "icon", "verdict", "items"):
+    for key in ("title", "subtitle", "icon", "verdict"):
         if cfg.get(key) not in (None, ""):
             out[key] = cfg[key]
+    if not rows and cfg.get("items") not in (None, ""):
+        out["items"] = cfg["items"]
     out["entities"] = entities
     out["rows"] = rows
     return out

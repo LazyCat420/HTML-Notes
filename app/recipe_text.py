@@ -312,6 +312,20 @@ def _is_fallback_cooking_step(body: str) -> bool:
     return len(words) >= 3 and bool(_FALLBACK_STEP_VERB_RE.search(cleaned))
 
 
+def _is_fallback_ingredient_bullet(raw: str) -> bool:
+    """True when a bullet line looks like a real measured ingredient, not a timed step."""
+    cleaned = _clean_recipe_entry(raw)
+    without_durations = _DURATION_ONLY_RE.sub("", cleaned)
+    return bool(
+        cleaned
+        and not _is_ingredient_metadata(cleaned)
+        and not _ADVISORY_STEP_RE.match(cleaned)
+        and not _PLACEHOLDER_RE.search(cleaned)
+        and not _STEP_VERB_RE.match(cleaned)
+        and (_QUANTITY_RE.search(without_durations) or _UNIT_RE.search(without_durations))
+    )
+
+
 def _structural_recipe_fallback(
     lines: list, need_ingredients: bool, need_steps: bool
 ) -> tuple[list, list]:
@@ -340,13 +354,7 @@ def _structural_recipe_fallback(
         if in_other or not raw.strip():
             continue
         if need_ingredients and not in_steps and _BULLET_LINE_RE.match(raw):
-            cleaned = _clean_recipe_entry(raw)
-            without_durations = _DURATION_ONLY_RE.sub("", cleaned)
-            if (cleaned and not _is_ingredient_metadata(cleaned)
-                    and not _ADVISORY_STEP_RE.match(cleaned)
-                    and not _PLACEHOLDER_RE.search(cleaned)
-                    and not _STEP_VERB_RE.match(cleaned)
-                    and (_QUANTITY_RE.search(without_durations) or _UNIT_RE.search(without_durations))):
+            if _is_fallback_ingredient_bullet(raw):
                 fb_ingredients.append(raw.strip())
                 continue
         if need_steps:

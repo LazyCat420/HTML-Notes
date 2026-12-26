@@ -486,3 +486,35 @@ async def commit_widget_to_canvas(
         except Exception as e:
             logger.debug("widget recipe/subject bookkeeping skipped: %s", e)
     return resolved_id, sse_event, wtype, cfg
+
+
+async def claim_and_commit_widget(
+    ctx: Any,
+    widget_type: str,
+    config: Dict[str, Any],
+    *,
+    widget_id: Optional[str] = None,
+    already_hydrated: bool = False,
+    commit_fn: Any = None,
+) -> Tuple[Optional[str], Optional[str], str, Dict[str, Any], bool]:
+    """Claim a turn widget slot, commit to canvas, and release the claim on any failure/exception."""
+    slot_id = widget_id or _resolve_widget_id(widget_type, None)
+    if not ctx.try_claim_widget_slot(slot_id):
+        return None, None, widget_type, dict(config or {}), False
+    committed = False
+    commit_impl = commit_fn or commit_widget_to_canvas
+    try:
+        rid, evt, wtype, cfg = await commit_impl(
+            ctx.session_id,
+            widget_type,
+            config,
+            widget_id=slot_id,
+            req_seq=ctx.req_seq,
+            user_message=ctx.user_message,
+            already_hydrated=already_hydrated,
+        )
+        committed = bool(evt)
+        return rid, evt, wtype, cfg, True
+    finally:
+        if not committed:
+            ctx.release_widget_slot(slot_id)

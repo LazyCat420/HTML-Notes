@@ -16,6 +16,7 @@ class BenchTurn:
     forbidden_widgets: Tuple[str, ...] = ()
     forbid_bare_widgets: Tuple[str, ...] = ()
     must_change_from_prev: bool = False
+    expect_doubled_yield: bool = False
     required_any_terms: Tuple[str, ...] = ()
     forbidden_terms: Tuple[str, ...] = ()
 
@@ -162,6 +163,7 @@ FULL_EXTRA_CASES: Tuple[BenchCase, ...] = (
                 expected_kind="recipe",
                 expected_entities=("tikka",),
                 must_change_from_prev=True,
+                expect_doubled_yield=True,
                 required_any_terms=(
                     "coconut", "dairy-free", "dairy free", "oat milk",
                     "almond milk", "cashew", "plant-based", "vegan",

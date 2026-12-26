@@ -517,12 +517,18 @@ class LLMGateway:
                 if "to=functions." in low_held or "to=tool." in low_held:
                     state["saw_harmony"] = True
             cleaned_full = stripped_full
+            prefix_r = prefix.rstrip()
+            prefix_s = prefix.strip()
             if cleaned_full.startswith(prefix):
                 remaining = cleaned_full[len(prefix) :]
-            elif prefix.rstrip() and cleaned_full == prefix.rstrip():
+            elif prefix_r and cleaned_full == prefix_r:
                 remaining = ""
-            elif prefix.rstrip() and cleaned_full.startswith(prefix.rstrip()):
-                remaining = cleaned_full[len(prefix.rstrip()) :].lstrip()
+            elif prefix_r and cleaned_full.startswith(prefix_r):
+                remaining = cleaned_full[len(prefix_r) :].lstrip()
+            elif prefix_s and cleaned_full == prefix_s:
+                remaining = ""
+            elif prefix_s and cleaned_full.startswith(prefix_s):
+                remaining = cleaned_full[len(prefix_s) :]
             else:
                 remaining = cleaned_full
             if remaining.strip() or (in_closed_code and remaining):

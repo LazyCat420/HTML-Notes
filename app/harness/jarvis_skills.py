@@ -62,7 +62,7 @@ def _requested_range(text: str) -> Optional[str]:
     """Return range tag, "" for none, or None for an unsupported/ambiguous window."""
     from app.services.finance import _range_from_message
     return _range_from_message(text, default="")
-_EXPLICIT_FIVE_DAY_RE = re.compile(r"\b(?:5|five)\s*[- ]?\s*days?\b|\b5d\b", re.I)
+_EXPLICIT_FIVE_DAY_RE = re.compile(r"\b(?:5|five)\s*[- ]?\s*days?\b|\b5\s*d\b", re.I)
 
 
 def _chart_range(text: str, spec_type: str) -> Optional[str]:
