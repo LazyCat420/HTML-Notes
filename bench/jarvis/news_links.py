@@ -26,13 +26,18 @@ def news_widget_indices(widgets: List[Dict[str, Any]]) -> List[int]:
     eligible = [i for i, t in enumerate(types) if t in NEWS_WIDGET_TYPES or "news" in t]
     selected = [
         i for i in eligible
-        if types[i] in ("data_feed", "news", "news_card")
+        if types[i] in ("news", "news_card")
         or "news" in types[i]
         or _news_label(widgets[i])
     ]
-    if not selected and len(eligible) == 1:
-        selected = eligible
-    return selected
+    if selected:
+        return selected
+    feeds = [i for i in eligible if types[i] == "data_feed"]
+    if feeds:
+        return feeds
+    if len(eligible) == 1:
+        return eligible
+    return []
 
 
 def news_story_links(widgets: List[Dict[str, Any]],

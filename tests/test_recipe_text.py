@@ -277,3 +277,32 @@ def test_score_quality_rejects_numbered_ingredients_without_cooking_steps():
     ok = score_quality("pizza recipe", mixed_verbs)
     assert ok["passed"] is True
     assert ok["metrics"]["recipe"] == {"ingredients": 2, "steps": 4}
+
+
+def test_clause_bake_time_handles_rest_stand_mixer_and_rejects_preheat_only():
+    base = "## Ingredients\n- 2 cups flour\n- 1 cup water\n## Steps\n1. Preheat oven to 400°F.\n2. Mix flour and water.\n3. "
+    for valid_step in (
+        "Let the dough rest for 10 minutes, then bake for 25 minutes.",
+        "Combine ingredients in a stand mixer and bake for 30 minutes.",
+        "Let melted butter cool slightly, fold into batter, and bake for 25 minutes.",
+    ):
+        assert _recipe_answer_is_substantive(base + valid_step) is True, valid_step
+    for invalid_step in (
+        "Preheat the oven for 20 minutes, then bake until golden.",
+        "Bake until golden, then leave in the switched-off oven for 20 minutes to cool.",
+    ):
+        assert _recipe_answer_is_substantive(base + invalid_step) is False, invalid_step
+
+
+def test_score_quality_rejects_brown_sugar_numbered_ingredients():
+    from bench.jarvis.core import score_quality
+
+    html = (
+        "<div class=data-card><div class=answer-prose>"
+        "<ul><li>2 cups flour</li><li>1 cup milk</li></ul>"
+        "<ol><li>Brown sugar</li><li>1 tsp salt</li><li>2 tbsp butter</li></ol>"
+        "</div><a href=https://a.com>A</a><a href=https://b.com>B</a></div>"
+    )
+    result = score_quality("pizza recipe", html)
+    assert result["passed"] is False
+    assert result["metrics"]["recipe"]["steps"] == 0

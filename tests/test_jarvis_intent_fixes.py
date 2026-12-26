@@ -115,3 +115,43 @@ def test_r1_f33_comparison_and_mixed_asset_charts_defer(prompt):
 def test_r1_f33_single_asset_charts_still_classify(prompt, kind):
     assert ji.chart_asset_kind(prompt) == kind
     assert ji.is_finance_chart_prompt(prompt)
+
+
+def test_polite_music_title_boundary_preserves_song_two():
+    assert ji.parse_music_intent("play me the song called Song 2 by Blur") == {
+        "mode": "auto", "query": "song 2 by blur",
+    }
+    assert ji.parse_music_intent("play some music called My Way") == {
+        "mode": "auto", "query": "my way",
+    }
+
+
+@pytest.mark.asyncio
+async def test_three_way_mixed_stock_comparison_defers_and_greeting_comma_resolves(monkeypatch):
+    from types import SimpleNamespace
+    import app.main as main
+    from app.harness import jarvis_skills as js
+
+    seen = []
+
+    async def fake_router(spec, session_id, message):
+        seen.append(spec)
+        cfg = {"symbol": "NVDA", "labels": ["Jan"], "values": [100.0]}
+        if spec.get("range"):
+            cfg["range"] = spec["range"]
+        return ("stock_card", "stock", cfg)
+
+    monkeypatch.setattr(main, "build_router_widget", fake_router)
+    req3 = SimpleNamespace(message="chart NVDA vs MSFT vs Apple", session_id="s1")
+    skill3 = js.classify(req3.message)
+    assert skill3 is not None
+    assert await js._prepare_canvas_skill(skill3, req3) is None
+    assert seen == []
+
+    for single in ("Hey Jarvis, chart NVDA", "chart NVDA, 6 months"):
+        req = SimpleNamespace(message=single, session_id="s1")
+        skill = js.classify(single)
+        assert skill is not None, single
+        prepared = await js._prepare_canvas_skill(skill, req)
+        assert prepared is not None, single
+    assert [s["query"] for s in seen] == ["NVDA", "NVDA"]

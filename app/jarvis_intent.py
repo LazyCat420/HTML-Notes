@@ -155,8 +155,8 @@ _MUSIC_SUBJECT_FILLER = frozenset({
     "tunes", "tune", "music", "by",
 })
 _MUSIC_TITLE_BOUNDARY_RE = re.compile(
-    r"^(?:please\s+)?(?:(?:the|a|an)\s+)?(?:songs?|tracks?|tunes?|music|"
-    r"playlist)\b\s+(?:called|named)\b\s*", re.I)
+    r"^(?:please\s+)?(?:me\s+)?(?:(?:the|a|an|some|any)\s+)?"
+    r"(?:songs?|tracks?|tunes?|music|playlist)\b\s+(?:called|named)\b\s*", re.I)
 MUSIC_FAVORITES_RE = re.compile(
     r"\b(?:my\s+)?(?:favorites|favourites|favorite\s+songs?|favourite\s+songs?|"
     r"liked\s+songs?|my\s+likes)\b", re.I)

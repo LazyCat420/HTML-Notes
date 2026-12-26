@@ -162,3 +162,14 @@ def test_editor_summary_with_incoherent_subject_not_discarded():
         "Incoherent content was provided.",
     ):
         assert nbh.is_diagnostic_summary(bad), bad
+
+
+def test_retailer_acquisition_and_tech_ma_headlines_not_filtered_as_shopping():
+    from app import news_builder_helpers as nbh
+
+    for headline in (
+        "Regulators challenge Amazon deal to acquire rival",
+        "Walmart deals with supply chain disruption",
+        "Tech deals rebound in Q4",
+    ):
+        assert nbh.is_shopping_deals_story({"title": headline}) is False, headline

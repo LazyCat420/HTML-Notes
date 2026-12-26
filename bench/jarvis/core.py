@@ -450,7 +450,12 @@ def _ordered_instruction_items(prose: str) -> List[str]:
         match = _NUMBERED_STEP_LINE_RE.match(line)
         if match and not in_other:
             items.append(match.group(1).strip())
-    if not any(_STEP_VERB_RE.match(item) for item in items):
+    if not items:
+        return []
+    quantified = sum(1 for item in items if re.match(r"^\s*(?:\d|[½¼¾⅓⅔])", item))
+    if quantified * 2 >= len(items):
+        return []
+    if not any(_STEP_VERB_RE.match(item) and len(item.split()) >= 3 for item in items):
         return []
     return items
 

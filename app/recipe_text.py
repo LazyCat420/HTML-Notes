@@ -73,9 +73,13 @@ _NON_BAKE_NOUN_RE = re.compile(
     r"pot\s+roast)\b")
 _BAKE_STEP_RE = re.compile(r"(?i)\b(?:bake|baking|roast|roasting|preheat)\b")
 _OVEN_STEP_RE = re.compile(r"(?i)\b(?:oven|bake|baking|roast|roasting|preheat|broil)\b")
+_ACTIVE_BAKE_RE = re.compile(
+    r"(?i)\b(?:bake|baking|roast|roasting|broil|in\s+(?:the\s+)?oven|into\s+(?:the\s+)?oven)\b")
 _POST_BAKE_RE = re.compile(
-    r"(?i)\b(?:cool(?:ing)?|rest(?:ing)?|stand|let\s+(?:it\s+|them\s+)?(?:sit|cool|rest)|"
-    r"remove\s+from\s+(?:the\s+)?oven|take\s+(?:it\s+|them\s+)?out\s+of\s+(?:the\s+)?oven)\b")
+    r"(?i)\b(?:cool(?:ing)?|rest(?:ing)?|let\s+(?:it\s+|them\s+)?(?:sit|cool|rest|stand)|"
+    r"stand\s+for|remove\s+from\s+(?:the\s+)?oven|"
+    r"take\s+(?:it\s+|them\s+)?out\s+of\s+(?:the\s+)?oven|switched[- ]off\s+oven)\b")
+_CLAUSE_SPLIT_RE = re.compile(r"(?i)[.;]|,\s*(?:then\s+)?|\b(?:and\s+then|then)\b")
 _OVEN_TEMP_RE = re.compile(
     r"(?i)\b\d{2,3}\s*(?:°\s*[FC]?|[FC]\b|degrees?\b|fahrenheit\b|celsius\b)")
 _BAKE_TIME_RE = re.compile(
@@ -295,8 +299,14 @@ def _recipe_bake_is_complete(ingredients: list, steps: list) -> bool:
         return True
     oven_steps = [s for s in cleaned_steps if _OVEN_STEP_RE.search(s)]
     oven_text = " ".join(oven_steps)
-    active_oven_text = " ".join(_POST_BAKE_RE.split(s, maxsplit=1)[0] for s in oven_steps)
-    if not (_OVEN_TEMP_RE.search(oven_text) and _BAKE_TIME_RE.search(active_oven_text)):
+    has_active_time = any(
+        _ACTIVE_BAKE_RE.search(clause)
+        and _BAKE_TIME_RE.search(clause)
+        and not _POST_BAKE_RE.search(clause)
+        for step in oven_steps
+        for clause in _CLAUSE_SPLIT_RE.split(step)
+    )
+    if not (_OVEN_TEMP_RE.search(oven_text) and has_active_time):
         return False
     quantified = [e for e in ingredients if _QUANTITY_RE.search(e)]
     return len(quantified) >= 2 and len(quantified) * 2 >= len(ingredients)

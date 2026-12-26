@@ -281,3 +281,17 @@ def test_score_news_keeps_top_stories_beside_daily_news_and_underscore_ids():
         {"type": "data_card", "id": "top_stories_card", "title": ""},
     ):
         assert news_widget_indices([w, {"type": "data_card", "title": "Recipe"}]) == [0]
+
+
+def test_score_news_excludes_unrelated_recipes_data_feed_beside_empty_news():
+    html = (
+        '<div class="data-card" id="news"></div>'
+        '<div data-widget-type="data_feed" data-widget-title="Recipes">'
+        '<div class="answer-prose">' + ("My favorite recipes. " * 8) + "</div>"
+        "<ul>"
+        + "".join(f'<li><a href="https://recipes.example/{i}">Recipe</a></li>' for i in range(3))
+        + "</ul></div>"
+    )
+    result = score_quality("news for the day", html)
+    assert result["passed"] is False
+    assert result["metrics"]["publisher_link_count"] == 0

@@ -178,17 +178,21 @@ async def _prepare_canvas_skill(
         query = req.message
         if skill["spec_type"] == "stock":
             from app.jarvis_intent import COMPARE_RE, _equity_symbols
+            from app.news_builder_helpers import clean_stock_query
             from app.services.finance import _extract_compare_tickers
             tickers = _extract_compare_tickers(req.message)
-            parts = [
-                re.sub(r"\b(?:please|thanks?|thank\s+you|now)\b", "", p, flags=re.I).strip(" .!?")
-                for p in main._COMPARE_SPLIT_RE.split(req.message)
-            ]
-            is_compare = bool(
-                COMPARE_RE.search(req.message) or len([p for p in parts if p]) > 1
-            )
+            cleaned_parts = []
+            for seg in main._COMPARE_SPLIT_RE.split(req.message):
+                no_greet = re.sub(
+                    r"\b(?:hey|hi|hello)\s+jarvis\b|\bjarvis\b|\b(?:thanks?|thank\s+you)\b",
+                    " ", seg, flags=re.I)
+                cleaned = clean_stock_query(no_greet)
+                if cleaned:
+                    cleaned_parts.append(cleaned)
+            is_compare = bool(COMPARE_RE.search(req.message) or len(cleaned_parts) > 1)
             if is_compare:
-                if len(tickers) < 2:
+                needed = max(2, len(cleaned_parts))
+                if len(tickers) < needed:
                     logger.info("jarvis-skill mixed stock comparison deferred")
                     return None
             else:

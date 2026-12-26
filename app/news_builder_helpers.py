@@ -20,7 +20,7 @@ _STOCK_QUERY_FILLER = frozenset({
 })
 _SHOPPING_DEALS_RE = re.compile(
     r"\b(?:best|top)\b[^.|]{0,80}\b(?:gifts?|watches|bargains?|products?|gadgets?)\b"
-    r"|\b(?:best|top|holiday|spring|summer|winter|weekend|tech|amazon|walmart|target)\s+deals?\b"
+    r"|\b(?:best|top|holiday|spring|summer|winter|weekend)\s+deals?\b"
     r"|\bpriced\s+(?:between|under|from)\b"
     r"|\b(?:gift|shopping|buying|deal)\s+(?:guide|roundup|list)\b"
     r"|\b(?:black\s+friday|cyber\s+monday|prime\s+day)\s+deals?\b"
