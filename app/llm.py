@@ -86,18 +86,20 @@ def _ordered_fast_llm_urls() -> list[str]:
     ordered: list[str] = []
     if not custom:
         qwen_configured = qwen in urls
+        shim_configured = shim in urls
         rest = [u for u in urls if u not in (shim, qwen)]
         prefer = str(os.getenv("FAST_LLM_PREFER") or "").strip().lower()
         if prefer == "deepseek":
             base = [u for u in rest if u != default_url]
             rest = [u for u in rest if u == default_url]
-            base.append(shim)
+            if shim_configured:
+                base.append(shim)
             if qwen_configured:
                 base.append(qwen)
         elif prefer == "shim":
-            base = [shim, qwen] if qwen_configured else [shim]
+            base = ([shim] if shim_configured else []) + ([qwen] if qwen_configured else [])
         else:
-            base = [qwen, shim] if qwen_configured else [shim]
+            base = ([qwen] if qwen_configured else []) + ([shim] if shim_configured else [])
         for u in [*base, *rest]:
             _append_unique(ordered, u)
     else:
