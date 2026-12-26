@@ -18,23 +18,7 @@ from app.harness.registry import tool_registry
 from app.harness.safety import audit_note_html, filter_and_rank_news_items, is_pr_spam_item, validate_widget_html_safety
 from app.harness.tools import register_all_tools
 from app.harness.ui_controls import try_handle_ui_control
-
-
-class _FakeGateway:
-    """Deterministic local LLM gateway stub emitting scripted tool calls & text turns."""
-
-    def __init__(self, turns):
-        self.turns = list(turns)
-        self.calls = []
-
-    async def stream_chat(self, messages, **kwargs):
-        self.calls.append({"messages": list(messages), "tools": kwargs.get("tools")})
-        events = self.turns.pop(0) if self.turns else [LLMStreamEvent(kind="finish", finish_reason="stop")]
-        for ev in events:
-            yield ev
-
-    async def complete_text(self, messages, **kwargs):
-        return "Synthesized grounded fallback answer based on verified tool results."
+from tests._harness_fakes import _FakeGateway
 
 
 # ── 1. LLM Gateway Tests ─────────────────────────────────────────────────────

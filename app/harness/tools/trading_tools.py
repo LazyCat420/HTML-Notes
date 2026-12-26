@@ -144,9 +144,17 @@ async def _resolve_briefing_links(headlines: List[Dict[str, Any]]) -> None:
 
 
 async def _build_briefing_card_cfg(brief: Dict[str, Any], limit: int) -> Dict[str, Any]:
-    market_heads = list((brief.get("market_headlines") or [])[:limit])
-    wl_heads = list(((brief.get("watchlist_highlights") or {}).get("headlines") or [])[:3])
+    from app.news_builder_helpers import replace_or_strip_google_news_stubs
+
+    all_market = list(brief.get("market_headlines") or [])
+    market_heads = all_market[:limit]
+    market_backup = all_market[limit:]
+    all_wl = list((brief.get("watchlist_highlights") or {}).get("headlines") or [])
+    wl_heads = all_wl[:3]
+    wl_backup = all_wl[3:]
     await _resolve_briefing_links(market_heads + wl_heads)
+    await replace_or_strip_google_news_stubs(market_heads, market_backup, resolve_fn=_resolve_briefing_links)
+    await replace_or_strip_google_news_stubs(wl_heads, wl_backup, resolve_fn=_resolve_briefing_links)
     items: List[Dict[str, Any]] = [_headline_card_item(h) for h in market_heads]
     items.extend(_headline_card_item(h, badge="Your watchlist") for h in wl_heads)
     return {
@@ -172,24 +180,27 @@ async def _market_briefing(args: MarketBriefingArgs, ctx: HarnessTurnContext) ->
 
         card_cfg = await _build_briefing_card_cfg(brief, args.limit)
         target_id = resolve_or_reserve_widget_id(ctx, "data_card", card_cfg, "market-briefing")
-        rid, evt, wtype, final_cfg = await commit_widget_to_canvas(
-            ctx.session_id,
-            "data_card",
-            card_cfg,
-            widget_id=target_id,
-            req_seq=ctx.req_seq,
-            user_message=ctx.user_message,
-        )
-        if evt:
-            ctx.canvas_mutated = True
-            ctx.record_committed_widget(
-                CommittedWidget(widget_id=rid, widget_type=wtype, title=final_cfg.get("title", "Market Briefing"), config=final_cfg)
+        if ctx.try_claim_widget_slot(target_id):
+            rid, evt, wtype, final_cfg = await commit_widget_to_canvas(
+                ctx.session_id,
+                "data_card",
+                card_cfg,
+                widget_id=target_id,
+                req_seq=ctx.req_seq,
+                user_message=ctx.user_message,
             )
-            ctx.emit_raw_sse(evt)
-            brief["canvas_widget_id"] = rid
-            brief["canvas_note"] = (
-                f"Already mounted on canvas as widget_id='{rid}'; do not call canvas_upsert_widget again for this briefing."
-            )
+            if evt:
+                ctx.canvas_mutated = True
+                ctx.record_committed_widget(
+                    CommittedWidget(widget_id=rid, widget_type=wtype, title=final_cfg.get("title", "Market Briefing"), config=final_cfg)
+                )
+                ctx.emit_raw_sse(evt)
+                brief["canvas_widget_id"] = rid
+                brief["canvas_note"] = (
+                    f"Already mounted on canvas as widget_id='{rid}'; do not call canvas_upsert_widget again for this briefing."
+                )
+            else:
+                ctx.release_widget_slot(target_id)
     return brief
 
 
@@ -206,25 +217,28 @@ async def _stock_analysis(args: StockAnalysisArgs, ctx: HarnessTurnContext) -> D
 
     snap = intel.pop("stock_card_snapshot", None)
     if args.place_card and isinstance(snap, dict) and not snap.get("is_error"):
-        target_id = resolve_or_reserve_widget_id(ctx, "stock_card", {"symbol": intel["symbol"]})
-        rid, evt, wtype, final_cfg = await commit_widget_to_canvas(
-            ctx.session_id,
-            "stock_card",
-            snap,
-            widget_id=target_id or f"stock-{intel['symbol'].lower()}",
-            req_seq=ctx.req_seq,
-            user_message=ctx.user_message,
-        )
-        if evt:
-            ctx.canvas_mutated = True
-            ctx.record_committed_widget(
-                CommittedWidget(widget_id=rid, widget_type=wtype, title=final_cfg.get("name") or intel["symbol"], config=final_cfg)
+        target_id = resolve_or_reserve_widget_id(ctx, "stock_card", {"symbol": intel["symbol"]}) or f"stock-{intel['symbol'].lower()}"
+        if ctx.try_claim_widget_slot(target_id):
+            rid, evt, wtype, final_cfg = await commit_widget_to_canvas(
+                ctx.session_id,
+                "stock_card",
+                snap,
+                widget_id=target_id,
+                req_seq=ctx.req_seq,
+                user_message=ctx.user_message,
             )
-            ctx.emit_raw_sse(evt)
-            intel["canvas_widget_id"] = rid
-            intel["canvas_note"] = (
-                f"Already mounted stock_card on canvas as widget_id='{rid}'; do not call canvas_upsert_widget again for {intel['symbol']}."
-            )
+            if evt:
+                ctx.canvas_mutated = True
+                ctx.record_committed_widget(
+                    CommittedWidget(widget_id=rid, widget_type=wtype, title=final_cfg.get("name") or intel["symbol"], config=final_cfg)
+                )
+                ctx.emit_raw_sse(evt)
+                intel["canvas_widget_id"] = rid
+                intel["canvas_note"] = (
+                    f"Already mounted stock_card on canvas as widget_id='{rid}'; do not call canvas_upsert_widget again for {intel['symbol']}."
+                )
+            else:
+                ctx.release_widget_slot(target_id)
     return intel
 
 
@@ -255,17 +269,20 @@ async def _resolve_and_fetch_coin(raw: str, range_: str) -> Optional[Dict[str, A
 async def _mount_crypto_card(snap: Dict[str, Any], cid: str, ctx: HarnessTurnContext) -> Optional[str]:
     from app.harness.tools.canvas_tools import register_widget_reservations, resolve_or_reserve_widget_id
 
-    target_id = resolve_or_reserve_widget_id(ctx, "crypto_card", snap)
+    target_id = resolve_or_reserve_widget_id(ctx, "crypto_card", snap) or f"crypto-{cid}"
+    if not ctx.try_claim_widget_slot(target_id):
+        return None
     rid, evt, wtype, final_cfg = await commit_widget_to_canvas(
         ctx.session_id,
         "crypto_card",
         snap,
-        widget_id=target_id or f"crypto-{cid}",
+        widget_id=target_id,
         req_seq=ctx.req_seq,
         user_message=ctx.user_message,
         already_hydrated=True,
     )
     if not evt:
+        ctx.release_widget_slot(target_id)
         return None
     register_widget_reservations(ctx, wtype, final_cfg, rid)
     ctx.canvas_mutated = True
@@ -307,7 +324,7 @@ async def _crypto_quote(args: CryptoQuoteArgs, ctx: HarnessTurnContext) -> Dict[
     if not resolved_snaps:
         return {"is_error": True, "error": "Unable to fetch live crypto quotes for any requested asset.", "quotes": errors}
 
-    should_mount_cards = bool(args.place_card and len(resolved_snaps) <= 2)
+    should_mount_cards = bool(args.place_card and len(resolved_snaps) <= ctx.max_turn_widgets)
     quotes: List[Dict[str, Any]] = []
     mounted_ids: List[str] = []
     sources: List[str] = []

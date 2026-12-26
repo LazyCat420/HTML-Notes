@@ -1,0 +1,265 @@
+"""Quality gate evaluators for the JARVIS benchmark suite."""
+from __future__ import annotations
+
+import re
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+
+from app.harness.json_repair import looks_like_tool_markup
+from app.recipe_text import _QUANTITY_RE, _recipe_bake_is_complete, _substantive_ingredients, _substantive_steps
+
+_PLANNING_LEAK_RE = re.compile(
+    r"\blet\s+me\s+add\s+a\s+comparison\s+card\b|^\s*>\s*both\s+stock\s+cards\b",
+    re.I | re.M,
+)
+_DEGENERATE_REPLY_RE = re.compile(
+    r"^(?:continue|</?br\s*/?>|top-level\s+answer|none|null|n/a|\.{1,3})$", re.I
+)
+_SEARCH_FRAGMENT_RE = re.compile(
+    r"^(?:how|why|what|does|do|is|are|can)\b[^.!]{0,90}\?\s+[a-z0-9_-]{2,20}$", re.I
+)
+_TRUNCATED_ELLIPSIS_RE = re.compile(
+    r"(?i)(?:\b(?:a|an|the|and|or|but|of|to|in|on|for|with|by|at|from|as|is|are|"
+    r"was|were|be|your|my|its|their|our|his|her|this|that|these|those|which|who)"
+    r"|\b[a-z]{1,2})\s*(?:\u2026|\.{3})\s*$"
+)
+_TRUNCATED_MIDWORD_RE = re.compile(r",\s*[a-z]{1,2}\.\s*$")
+_DAIRY_FREE_PREFIX_RE = re.compile(
+    r"(?:coconut|oat|almond|soy|cashew|plant(?:-based)?|vegan|non-?dairy|dairy-?free)\s+$",
+    re.I,
+)
+_COMPARE_PAIR_RE = re.compile(
+    r"(?i)\bcompare\s+([a-z0-9][a-z0-9 .+\-]{0,24}?)\s+(?:vs\.?|versus|and)\s+"
+    r"([a-z0-9][a-z0-9 .+\-]{0,24}?)(?:\s+(?:stock|for|over|on|in)\b|[?.!]|$)"
+    r"|\b([a-z0-9][a-z0-9 .+\-]{0,24}?)\s+(?:vs\.?|versus)\s+"
+    r"([a-z0-9][a-z0-9 .+\-]{0,24}?)(?:\s+(?:for|over|on|in)\b|[?.!]|$)"
+)
+
+
+def _clean_inline(text: str) -> str:
+    return re.sub(r"\s+", " ", text or "").strip()
+
+
+def _load_news_helpers() -> Tuple[Callable[..., bool], Callable[..., bool]]:
+    from app.news_builder_helpers import is_diagnostic_summary, is_shopping_deals_story
+
+    return is_diagnostic_summary, is_shopping_deals_story
+
+
+def substantive_prose_chars(parsed: Dict[str, Any], chat_text: str, wtypes: List[str],
+                            forbid_bare_widgets: Iterable[str]) -> int:
+    """Measure substantive answer/chat prose without static widget chrome labels."""
+    answer_len = len(_clean_inline(parsed.get("answer_prose") or ""))
+    chat_len = len(_clean_inline(chat_text or ""))
+    best = max(answer_len, chat_len)
+    bare_forbid = {str(w).strip().lower() for w in (forbid_bare_widgets or ()) if str(w).strip()}
+    if best == 0 and (not bare_forbid or not all(t in bare_forbid for t in wtypes)):
+        return len(_clean_inline(parsed.get("text") or ""))
+    return best
+
+
+def check_universal_gates(parsed: Dict[str, Any], chat_text: str, add: Callable[[str, bool, str], None]) -> None:
+    combined = "\n".join(x for x in (chat_text or "", parsed["text"] or "") if x)
+    has_markup_leak = looks_like_tool_markup(chat_text or "") or looks_like_tool_markup(parsed["text"] or "")
+    plan_leak = _PLANNING_LEAK_RE.search(combined)
+    leak_detail = "tool/DSML markup detected" if has_markup_leak else (
+        f"leaked {plan_leak.group(0)!r}" if plan_leak else "clean"
+    )
+    add("no_tool_leak", (not has_markup_leak) and (plan_leak is None), leak_detail)
+
+    chat_clean = _clean_inline(chat_text)
+    prose_clean = _clean_inline(parsed.get("answer_prose") or "")
+    bad_reply = (
+        (not chat_clean and not parsed["text"].strip() and not parsed["widgets"])
+        or bool(chat_clean and _DEGENERATE_REPLY_RE.match(chat_clean))
+        or bool(prose_clean and _DEGENERATE_REPLY_RE.match(prose_clean))
+        or bool(chat_clean and not parsed["widgets"] and _SEARCH_FRAGMENT_RE.match(chat_clean))
+    )
+    bad_sample = chat_clean[:60] if chat_clean else prose_clean[:60]
+    add("no_degenerate_reply", not bad_reply, f"degenerate reply: {bad_sample!r}" if bad_reply else "ok")
+
+    truncated_text = ""
+    for channel in (chat_clean, prose_clean):
+        if channel and (_TRUNCATED_ELLIPSIS_RE.search(channel) or _TRUNCATED_MIDWORD_RE.search(channel)):
+            truncated_text = channel[-40:]
+            break
+    add("no_truncated_clause", not truncated_text, f"truncated ending: {truncated_text!r}" if truncated_text else "complete")
+
+
+def check_widget_restrictions(
+    wtypes: List[str],
+    prose_chars: int,
+    forbidden_widgets: Iterable[str],
+    forbid_bare_widgets: Iterable[str],
+    add: Callable[[str, bool, str], None],
+) -> None:
+    forbid = {str(w).strip().lower() for w in (forbidden_widgets or ()) if str(w).strip()}
+    if forbid:
+        found = sorted({t for t in wtypes if t in forbid})
+        add("no_forbidden_widget", not found, f"forbidden widgets rendered: {found}" if found else "none")
+    bare_forbid = {str(w).strip().lower() for w in (forbid_bare_widgets or ()) if str(w).strip()}
+    if bare_forbid:
+        only_bare = bool(wtypes) and all(t in bare_forbid for t in wtypes) and prose_chars < 120
+        add("no_bare_widget_hijack", not only_bare,
+            f"bare widget hijack: {wtypes} with {prose_chars} prose chars" if only_bare else "ok")
+
+
+def music_widget_has_payload(parsed: Dict[str, Any], json_object_fn: Callable[[str], Optional[Dict[str, Any]]]) -> bool:
+    for i, widget in enumerate(parsed["widgets"]):
+        if str(widget.get("type") or "").lower() not in ("mini_music_player", "music_player"):
+            continue
+        for raw in parsed["widget_snapshots"][i]:
+            cfg = json_object_fn(raw)
+            if not isinstance(cfg, dict):
+                continue
+            if isinstance(cfg.get("tracks"), list) and any(cfg["tracks"]):
+                return True
+            if any(isinstance(cfg.get(k), str) and cfg[k].strip() for k in ("genre", "query")):
+                return True
+    return False
+
+
+def check_chart_gates(
+    parsed: Dict[str, Any],
+    wtypes: List[str],
+    expected_entities: Iterable[str],
+    expected_range: str,
+    chart_has_data_fn: Callable[[Dict[str, Any]], bool],
+    chart_config_has_data_fn: Callable[[Dict[str, Any]], bool],
+    json_object_fn: Callable[[str], Optional[Dict[str, Any]]],
+    add: Callable[[str, bool, str], None],
+) -> bool:
+    chart_types = {"chart", "multi_chart", "stock_card", "crypto_card"}
+    chart_indices = [i for i, t in enumerate(wtypes) if t in chart_types]
+    chart_data = chart_has_data_fn(parsed)
+    add("chart_widget", bool(chart_indices), f"widget types: {wtypes or ['none']}")
+    add("chart_has_data", chart_data, f"chart data detected: {'yes' if chart_data else 'no'}")
+
+    entities = [str(e).strip() for e in (expected_entities or ()) if str(e).strip()]
+    want_range = (expected_range or "").strip().lower()
+    if not (entities or want_range):
+        return chart_data
+
+    matched_entity = False
+    matched_range = False
+    for idx in chart_indices:
+        widget = parsed["widgets"][idx]
+        cfgs = [c for raw in parsed["widget_snapshots"][idx] + parsed["widget_chart_configs"][idx]
+                if isinstance((c := json_object_fn(raw)), dict)]
+        has_obs = any(chart_config_has_data_fn(c) for c in cfgs)
+        if not has_obs:
+            continue
+        hay = " ".join(
+            [str(widget.get("id") or ""), str(widget.get("title") or "")]
+            + [str(c.get(k) or "") for c in cfgs for k in ("symbol", "ticker", "name", "coin_id", "title")]
+        ).lower()
+        ent_ok = all(e.lower() in hay for e in entities) if entities else True
+        ranges = {str(c.get("range") or c.get("timeframe") or "").strip().lower() for c in cfgs}
+        rng_ok = (want_range in ranges) if want_range else True
+        if ent_ok:
+            matched_entity = True
+        if ent_ok and rng_ok:
+            matched_range = True
+            break
+
+    if entities:
+        add("expected_entities", matched_entity,
+            f"matched {entities} on chart with data" if matched_entity else f"missing {entities} on chart with data")
+    if want_range:
+        add("expected_range", matched_range,
+            f"matched range {want_range!r} on chart" if matched_range else f"missing range {want_range!r} on matching chart")
+    return chart_data
+
+
+def check_comparison_gates(
+    prompt: str,
+    parsed: Dict[str, Any],
+    wtypes: List[str],
+    expected_entities: Iterable[str],
+    add: Callable[[str, bool, str], None],
+) -> None:
+    comp_types = {"versus_card", "data_card", "table", "multi_chart", "chart", "stock_card", "crypto_card"}
+    comp_indices = [i for i, t in enumerate(wtypes) if t in comp_types]
+    add("comparison_widget", bool(comp_indices), f"widget types: {wtypes or ['none']}")
+
+    entities = [str(e).strip() for e in (expected_entities or ()) if str(e).strip()]
+    if not entities:
+        m = _COMPARE_PAIR_RE.search(prompt or "")
+        if m:
+            entities = [s for s in ((m.group(1) or m.group(3) or "").strip(),
+                                    (m.group(2) or m.group(4) or "").strip()) if s]
+
+    widget_blobs = []
+    widget_texts = parsed.get("widget_texts") or []
+    for i in comp_indices:
+        w = parsed["widgets"][i]
+        widget_blobs.append(" ".join([
+            str(w.get("id") or ""),
+            str(w.get("title") or ""),
+            widget_texts[i] if i < len(widget_texts) else "",
+            parsed["widget_prose"][i] if i < len(parsed["widget_prose"]) else "",
+            " ".join(parsed["widget_snapshots"][i]) if i < len(parsed["widget_snapshots"]) else "",
+        ]))
+    widget_haystack = "\n".join(widget_blobs).lower()
+    missing = [e for e in entities if e.lower() not in widget_haystack]
+    add("comparison_entities", bool(entities) and not missing,
+        f"missing entities in comparison widget: {missing}" if missing else f"matched {entities}")
+
+    comp_wtypes = [wtypes[i] for i in comp_indices]
+    comp_text_raw = "\n".join(widget_texts[i] for i in comp_indices if i < len(widget_texts))
+    comp_prose_raw = "\n".join(parsed["widget_prose"][i] for i in comp_indices if i < len(parsed["widget_prose"]))
+    body_text = _clean_inline(comp_text_raw or parsed["answer_prose"])
+    verdict_only = "not enough comparison data" in body_text.lower()
+    has_versus = "versus_card" in comp_wtypes
+    has_multi_entity_cards = len([t for t in comp_wtypes if t in ("stock_card", "crypto_card")]) >= 2
+    has_table_or_multichart = any(t in ("table", "multi_chart") for t in comp_wtypes)
+    has_list_items = len(parsed["ordered_items"]) + len(parsed["unordered_items"]) >= 2
+    prose_lines = [line.strip() for line in comp_prose_raw.splitlines() if line.strip()]
+    prose_low = comp_prose_raw.lower()
+    prose_has_entities = bool(entities) and all(e.lower() in prose_low for e in entities)
+    has_structured_data_card = (
+        "data_card" in comp_wtypes
+        and not missing
+        and (has_list_items or (len(prose_lines) >= 3 and prose_has_entities))
+        and len(_clean_inline(comp_prose_raw)) >= 160
+    )
+    substantive = (not verdict_only) and (
+        has_versus or has_multi_entity_cards or has_table_or_multichart or has_structured_data_card
+    )
+    add("comparison_substance", substantive,
+        f"{len(body_text)} chars rendered ({comp_wtypes})"
+        + (" (verdict-only fallback)" if verdict_only or not substantive else ""))
+
+
+def check_followup_gates(
+    parsed: Dict[str, Any],
+    chat_text: str,
+    prev_component_html: str,
+    must_change_from_prev: bool,
+    required_any_terms: Iterable[str],
+    forbidden_terms: Iterable[str],
+    add: Callable[[str, bool, str], None],
+) -> None:
+    current_body = _clean_inline(parsed["answer_prose"] or parsed["text"] or chat_text)
+    if must_change_from_prev and prev_component_html:
+        prev_norm = _clean_inline(re.sub(r"<[^>]+>", " ", prev_component_html))
+        changed = bool(current_body) and current_body.lower() != prev_norm.lower()
+        add("changed_from_prev", changed, "updated from previous turn" if changed else "unchanged from previous turn")
+
+    low = current_body.lower()
+    req = [str(t).strip().lower() for t in (required_any_terms or ()) if str(t).strip()]
+    if req:
+        hit = next((t for t in req if t in low), "")
+        add("required_revision_terms", bool(hit),
+            f"matched {hit!r}" if hit else f"none of {req[:4]} found")
+
+    forb = [str(t).strip().lower() for t in (forbidden_terms or ()) if str(t).strip()]
+    if forb:
+        violated = []
+        for term in forb:
+            for m in re.finditer(rf"\b{re.escape(term)}\b", low):
+                prefix = low[max(0, m.start() - 20) : m.start()]
+                if not _DAIRY_FREE_PREFIX_RE.search(prefix):
+                    violated.append(term)
+                    break
+        add("forbidden_terms_removed", not violated,
+            f"forbidden terms remain: {violated}" if violated else "clean")

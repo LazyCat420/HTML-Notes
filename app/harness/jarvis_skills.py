@@ -62,6 +62,9 @@ def _requested_range(text: str) -> Optional[str]:
     """Return range tag, "" for none, or None for an unsupported/ambiguous window."""
     from app.services.finance import _range_from_message
     return _range_from_message(text, default="")
+_EXPLICIT_FIVE_DAY_RE = re.compile(r"\b(?:5|five)\s*[- ]?\s*days?\b|\b5d\b", re.I)
+
+
 def _chart_range(text: str, spec_type: str) -> Optional[str]:
     """Normalize a requested range; None defers unsupported/explicit windows."""
     import app.main as main
@@ -70,6 +73,8 @@ def _chart_range(text: str, spec_type: str) -> Optional[str]:
         return None
     if spec_type == "crypto":
         if requested:
+            if requested == "5d" and _EXPLICIT_FIVE_DAY_RE.search(text or ""):
+                return None
             requested = _CRYPTO_RANGE_ALIASES.get(requested, requested)
             return requested if requested in getattr(main, "_CRYPTO_RANGES", {}) else None
         return ""

@@ -298,3 +298,35 @@ def test_parse_component_html_uses_shared_classifier_for_legacy_xdata():
     assert [w["type"] for w in parsed["widgets"]] == [
         "crypto_card", "stock_card", "crypto_card",
     ]
+
+
+def test_score_chart_accepts_flat_legacy_configs_and_rejects_malformed_series():
+    import json
+    from bench.jarvis.core import score_quality
+
+    def score(cfg):
+        return score_quality(
+            "show me a chart of bitcoin price",
+            '<div id="chart-legacy" class="widget-container chart-widget" '
+            'data-widget-type="chart"><pre style="display:none"><code '
+            f'class="language-chart">{json.dumps(cfg)}</code></pre></div>',
+        )
+
+    for cfg in (
+        {"labels": ["a", "b"], "values": [1, 2]},
+        {"chart": {"labels": ["a"], "values": [0]}},
+        {"data": {"labels": ["a"], "datasets": [{"data": [1]}]}},
+    ):
+        valid = score(cfg)
+        assert valid["passed"] is True, cfg
+        assert valid["metrics"]["chart_data"] is True
+
+    for cfg in (
+        {"labels": [], "values": [1, 2]},
+        {"labels": ["a"], "values": ["$50K", None]},
+        {"labels": ["a"], "values": [True]},
+        {"chart": {"labels": ["a", "b"], "values": [None, None]}},
+    ):
+        malformed = score(cfg)
+        assert malformed["passed"] is False, cfg
+        assert malformed["metrics"]["chart_data"] is False

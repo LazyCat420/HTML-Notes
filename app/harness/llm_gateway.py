@@ -398,32 +398,50 @@ class LLMGateway:
         if state["holding_markup"]:
             state["held_parts"].append(content)
             return []
-        safe, tail = _split_safe_streaming_prefix(state["pending_tail"] + content)
-        low_tail = tail.lower()
-        if any(low_tail.startswith(p) for p in _TOOL_TAG_PREFIXES):
+        events: List[LLMStreamEvent] = []
+        buf = state["pending_tail"] + content
+        state["pending_tail"] = ""
+        while buf:
+            safe, tail = _split_safe_streaming_prefix(buf)
+            low_tail = tail.lower()
+            if not any(low_tail.startswith(p) for p in _TOOL_TAG_PREFIXES):
+                state["pending_tail"] = tail
+                if safe:
+                    state["emitted_text"] += safe
+                    events.extend(self._emit_non_ws_delta(safe, state, resolved_model, base))
+                break
             prefix_so_far = state["emitted_text"] + safe
-            if is_position_in_code_span(prefix_so_far + tail, len(prefix_so_far)):
-                state["pending_tail"] = ""
-                state["emitted_text"] = prefix_so_far + tail
-                return self._emit_non_ws_delta(safe + tail, state, resolved_model, base)
-            in_open_code = is_position_in_open_code_span(prefix_so_far + tail, len(prefix_so_far))
+            full_here = prefix_so_far + tail
+            if is_position_in_code_span(full_here, len(prefix_so_far)):
+                # Advance past this closed code span so any subsequent genuine tool marker is still caught.
+                close_end = len(prefix_so_far) + 1
+                for p in _TOOL_TAG_PREFIXES:
+                    if low_tail.startswith(p):
+                        close_end = len(prefix_so_far) + len(p)
+                        break
+                while close_end < len(full_here) and is_position_in_code_span(full_here, close_end):
+                    close_end += 1
+                if close_end < len(full_here) and full_here[close_end] in ("`", "~"):
+                    close_end += 1
+                chunk_out = full_here[len(state["emitted_text"]) : close_end]
+                state["emitted_text"] += chunk_out
+                if chunk_out:
+                    events.extend(self._emit_non_ws_delta(chunk_out, state, resolved_model, base))
+                buf = full_here[close_end:]
+                continue
+            in_open_code = is_position_in_open_code_span(full_here, len(prefix_so_far))
             state["holding_markup"] = True
             if not in_open_code:
                 if "dsml" in low_tail:
                     state["saw_dsml"] = True
                 if low_tail.startswith(("to=functions.", "to=tool.")):
                     state["saw_harmony"] = True
-            state["pending_tail"] = ""
             state["held_parts"].append(tail)
             if safe:
                 state["emitted_text"] = prefix_so_far
-                return self._emit_non_ws_delta(safe, state, resolved_model, base)
-            return []
-        state["pending_tail"] = tail
-        if safe:
-            state["emitted_text"] += safe
-            return self._emit_non_ws_delta(safe, state, resolved_model, base)
-        return []
+                events.extend(self._emit_non_ws_delta(safe, state, resolved_model, base))
+            break
+        return events
 
     async def _consume_sse_response(
         self, resp: httpx.Response, base: str, resolved_model: str,
@@ -484,21 +502,29 @@ class LLMGateway:
             prefix = state["emitted_text"]
             full_text = prefix + held_text
             in_closed_code = is_position_in_code_span(full_text, len(prefix))
-            if not in_closed_code:
-                low_held = held_text.lower()
-                if any(tok in low_held for tok in ("dsml", "｜dsml｜", "<|dsml|", "</|dsml|")):
-                    state["saw_dsml"] = True
-                if "to=functions." in low_held or "to=tool." in low_held:
-                    state["saw_harmony"] = True
             recovered: List[Dict[str, Any]] = []
-            if not in_closed_code and not assembled and allowed_tools:
+            if not assembled and allowed_tools:
                 cleaned_full, recovered = extract_inline_tool_calls(full_text, allowed_names=allowed_tools)
             else:
                 cleaned_full = full_text
             if recovered:
                 assembled = recovered
-            cleaned_full = strip_dangling_tool_markup(cleaned_full)
-            remaining = cleaned_full[len(prefix) :] if cleaned_full.startswith(prefix) else cleaned_full
+            stripped_full = strip_dangling_tool_markup(cleaned_full)
+            if stripped_full != cleaned_full or (not in_closed_code and not recovered):
+                low_held = held_text.lower()
+                if any(tok in low_held for tok in ("dsml", "｜dsml｜", "<|dsml|", "</|dsml|")):
+                    state["saw_dsml"] = True
+                if "to=functions." in low_held or "to=tool." in low_held:
+                    state["saw_harmony"] = True
+            cleaned_full = stripped_full
+            if cleaned_full.startswith(prefix):
+                remaining = cleaned_full[len(prefix) :]
+            elif prefix.rstrip() and cleaned_full == prefix.rstrip():
+                remaining = ""
+            elif prefix.rstrip() and cleaned_full.startswith(prefix.rstrip()):
+                remaining = cleaned_full[len(prefix.rstrip()) :].lstrip()
+            else:
+                remaining = cleaned_full
             if remaining.strip() or (in_closed_code and remaining):
                 state["emitted_text"] += remaining
                 events.extend(self._emit_non_ws_delta(remaining, state, resolved_model, base))

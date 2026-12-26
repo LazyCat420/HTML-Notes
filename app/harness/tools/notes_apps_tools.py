@@ -216,20 +216,25 @@ async def _park_destructive_action(args: AppsExecuteActionArgs, ctx: HarnessTurn
 
     pending_id = park_pending_action(args.app_id, args.action, args.params)
     cfg = build_action_confirm_config(args.app_id, args.action, args.params, pending_id)
-    rid, evt, wtype, final_cfg = await commit_widget_to_canvas(
-        ctx.session_id,
-        "action_confirm",
-        cfg,
-        widget_id=f"confirm-{pending_id[:8]}",
-        req_seq=ctx.req_seq,
-        user_message=ctx.user_message,
-    )
-    if evt:
-        ctx.canvas_mutated = True
-        ctx.committed_widgets.append(
-            CommittedWidget(widget_id=rid, widget_type=wtype, title=final_cfg.get("title", "Confirm"), config=final_cfg)
+    confirm_id = f"confirm-{pending_id[:8]}"
+    rid = confirm_id
+    if ctx.try_claim_widget_slot(confirm_id):
+        rid, evt, wtype, final_cfg = await commit_widget_to_canvas(
+            ctx.session_id,
+            "action_confirm",
+            cfg,
+            widget_id=confirm_id,
+            req_seq=ctx.req_seq,
+            user_message=ctx.user_message,
         )
-        ctx.emit_raw_sse(evt)
+        if evt:
+            ctx.canvas_mutated = True
+            ctx.record_committed_widget(
+                CommittedWidget(widget_id=rid, widget_type=wtype, title=final_cfg.get("title", "Confirm"), config=final_cfg)
+            )
+            ctx.emit_raw_sse(evt)
+        else:
+            ctx.release_widget_slot(confirm_id)
     return {
         "confirmation_required": True,
         "pending_id": pending_id,

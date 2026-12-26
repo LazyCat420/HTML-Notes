@@ -31,18 +31,14 @@ EMPTY = '<div id="dashboard-grid" class="dashboard-grid"></div>'
 
 
 @pytest.fixture(autouse=True)
-def _isolate_watches_db(tmp_path, monkeypatch):
-    """Give every watch test its own SQLite file and clean canvas state."""
-    db_path = str(tmp_path / "watches_isolated.db")
-    monkeypatch.setenv("DATABASE_URL", db_path)
-    monkeypatch.setattr(database, "DATABASE_URL", db_path)
-    database.init_db()
+def _clean_watch_canvas_state():
+    """Rely on conftest._isolated_test_db for SQLite isolation; reset watch session state."""
     yield
     m._session_widget_subjects.pop(SESSION, None)
+    cm.set_session_canvas(SESSION, EMPTY)
 
 
 def _seed():
-    database.init_db()
     with closing(database.get_connection()) as conn:
         cur = conn.cursor()
         cur.execute("DELETE FROM chat_messages WHERE session_id = ?", (SESSION,))

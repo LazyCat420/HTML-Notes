@@ -263,13 +263,12 @@ async def _hydrate_youtube_player(cfg: Dict[str, Any], main: Any) -> Dict[str, A
 
 
 def _is_recipe_request(query_hint: str, cfg: Dict[str, Any]) -> bool:
+    from app.recipe_text import _text_is_excluded_from_recipe
     from app.utils import _data_card_prose, _items_of
 
     query = str(query_hint or "").strip()
     title = str(cfg.get("title") or "").strip()
-    if _FALSE_RECIPE_RE.search(query) or _DIRECT_NUTRITION_QUESTION_RE.search(query):
-        return False
-    if _text_has_non_cooking_intent(query):
+    if query and _text_is_excluded_from_recipe(query):
         return False
     if query and _text_has_cooking_intent(query):
         return True
@@ -318,7 +317,7 @@ async def _synthesize_recipe_card(cfg: Dict[str, Any], query_hint: str,
     if sources:
         merged["items"] = sources
         merged.pop("sources", None)
-    for key in ("title", "subtitle", "icon", "image"):
+    for key in ("title", "subtitle", "overview", "icon", "image"):
         if built.get(key) and not merged.get(key):
             merged[key] = built[key]
     logger.info("[QUALITY] synthesized a substantive recipe answer for %r", q)

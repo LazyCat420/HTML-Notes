@@ -79,9 +79,10 @@ def _event_brief(ev: Dict[str, Any], t0: float) -> Dict[str, Any]:
 
 
 def _collect_stream_events(events: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """Extract tool calls, rendered HTML, chat chunks, errors and done state."""
+    """Extract tool calls, rendered HTML, canvas version, chat chunks, errors and done state."""
     tool_calls: List[Dict[str, Any]] = []
     component_html = ""
+    canvas_version: Optional[int] = None
     chat_parts: List[str] = []
     sse_errors: List[str] = []
     has_done = False
@@ -101,11 +102,15 @@ def _collect_stream_events(events: List[Dict[str, Any]]) -> Dict[str, Any]:
             html = ev.get("content") or ev.get("html") or ""
             if isinstance(html, str) and html:
                 component_html = html
+            ver = ev.get("version")
+            if isinstance(ver, int) and not isinstance(ver, bool):
+                canvas_version = ver
         elif etype == "chunk" and isinstance(ev.get("content"), str):
             chat_parts.append(ev["content"])
     return {
         "tool_calls": tool_calls,
         "component_html": component_html,
+        "canvas_version": canvas_version,
         "chat_text": "".join(chat_parts),
         "sse_errors": sse_errors,
         "has_done": has_done,
@@ -123,8 +128,13 @@ def run_prompt(
     canvas_version: int = 0,
     expected_kind: Optional[str] = None,
     expected_entities: Optional[Iterable[str]] = None,
+    expected_range: str = "",
     forbidden_widgets: Optional[Iterable[str]] = None,
     forbid_bare_widgets: Optional[Iterable[str]] = None,
+    prev_component_html: str = "",
+    must_change_from_prev: bool = False,
+    required_any_terms: Optional[Iterable[str]] = None,
+    forbidden_terms: Optional[Iterable[str]] = None,
 ) -> Dict[str, Any]:
     """Run one prompt against the live SSE endpoint (fresh or shared session)."""
     sid = session_id or f"bench-{uuid.uuid4().hex[:8]}"
@@ -179,8 +189,13 @@ def run_prompt(
         chat_text,
         expected_kind=expected_kind,
         expected_entities=expected_entities,
+        expected_range=expected_range,
         forbidden_widgets=forbidden_widgets,
         forbid_bare_widgets=forbid_bare_widgets,
+        prev_component_html=prev_component_html,
+        must_change_from_prev=must_change_from_prev,
+        required_any_terms=required_any_terms,
+        forbidden_terms=forbidden_terms,
     )
     if error:
         quality["passed"] = False
@@ -201,6 +216,7 @@ def run_prompt(
         "component_text_chars": len(parsed["text"]),
         "component_html_chars": len(component_html),
         "component_html": component_html,
+        "canvas_version": collected["canvas_version"],
         "timings": timings,
         "event_count": len(events),
         "event_timeline": [_event_brief(ev, t0) for ev in events],
@@ -217,6 +233,8 @@ def run_case(
     """Run all turns of a benchmark case on a single session."""
     sid = f"bench-{uuid.uuid4().hex[:8]}"
     canvas = DEFAULT_CANVAS
+    canvas_version = 0
+    prev_html = ""
     results: List[Dict[str, Any]] = []
     for turn_idx, turn in enumerate(case.turns):
         res = run_prompt(
@@ -226,16 +244,24 @@ def run_case(
             client=client,
             session_id=sid,
             current_canvas=canvas,
-            canvas_version=turn_idx,
+            canvas_version=canvas_version,
             expected_kind=turn.expected_kind,
             expected_entities=turn.expected_entities,
+            expected_range=turn.expected_range,
             forbidden_widgets=turn.forbidden_widgets,
             forbid_bare_widgets=turn.forbid_bare_widgets,
+            prev_component_html=prev_html,
+            must_change_from_prev=turn.must_change_from_prev,
+            required_any_terms=turn.required_any_terms,
+            forbidden_terms=turn.forbidden_terms,
         )
         res["case_id"] = case.id
         res["turn_index"] = turn_idx
         if res.get("component_html"):
+            prev_html = res["component_html"]
             canvas = res["component_html"]
+        if isinstance(res.get("canvas_version"), int):
+            canvas_version = res["canvas_version"]
         results.append(res)
     return results
 

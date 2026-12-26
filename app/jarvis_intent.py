@@ -29,7 +29,13 @@ _COOKING_TEMP_CONTEXT_RE = re.compile(
     r"internal|cook(?:ing)?|grill(?:ing)?|broil(?:ing)?|smoker?|preheat)\b",
     re.I,
 )
-_WEATHER_STRICT_RE = re.compile(r"\b(?:weather|forecast)\b", re.I)
+_WEATHER_STRICT_RE = re.compile(
+    r"\b(?:weather|forecast|outside|outdoors|tomorrow|rain|snow|wind|humidity)\b"
+    r"|\bcheck\s+(?:the\s+)?temperatures?\b"
+    r"|\btemperatures?\s+(?:in|at|for)\s+[a-z]{2,}\b",
+    re.I,
+)
+_APOSTROPHE_TRANS = str.maketrans({"\u2018": "'", "\u2019": "'", "\u02bc": "'", "`": "'"})
 _NEGATED_TARGET = (
     r"(?:(?:a|an|the|any|more|another|me|us|my|stock|crypto|price|market|top|latest)\s+){0,3}"
     r"(?:charts?|graphs?|plots?|recipes?|news|headlines?)"
@@ -47,7 +53,8 @@ _NEGATION_RE = re.compile(
 
 def is_negated_request(text: str) -> bool:
     """True when the utterance explicitly refuses or negates a fast-path widget."""
-    return bool(_NEGATION_RE.search((text or "").strip()))
+    normalized = (text or "").translate(_APOSTROPHE_TRANS).strip()
+    return bool(_NEGATION_RE.search(normalized))
 _ACTION_DOMAIN_PATTERNS = {
     "music": re.compile(
         r"\b(?:play(?:ing)?|listen(?:ing)?(?:\s+to)?|music|songs?|tracks?|"

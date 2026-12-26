@@ -12,8 +12,12 @@ class BenchTurn:
     prompt: str
     expected_kind: str
     expected_entities: Tuple[str, ...] = ()
+    expected_range: str = ""
     forbidden_widgets: Tuple[str, ...] = ()
     forbid_bare_widgets: Tuple[str, ...] = ()
+    must_change_from_prev: bool = False
+    required_any_terms: Tuple[str, ...] = ()
+    forbidden_terms: Tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -141,6 +145,7 @@ FULL_EXTRA_CASES: Tuple[BenchCase, ...] = (
                 "NVDA 5d chart",
                 expected_kind="chart",
                 expected_entities=("NVDA",),
+                expected_range="5d",
             ),
         ),
     ),
@@ -150,10 +155,21 @@ FULL_EXTRA_CASES: Tuple[BenchCase, ...] = (
             BenchTurn(
                 "give me a chicken tikka masala recipe",
                 expected_kind="recipe",
+                expected_entities=("tikka",),
             ),
             BenchTurn(
                 "make it dairy-free and double the servings",
                 expected_kind="recipe",
+                expected_entities=("tikka",),
+                must_change_from_prev=True,
+                required_any_terms=(
+                    "coconut", "dairy-free", "dairy free", "oat milk",
+                    "almond milk", "cashew", "plant-based", "vegan",
+                ),
+                forbidden_terms=(
+                    "heavy cream", "whole milk", "plain yogurt", "greek yogurt",
+                    "butter", "ghee", "cream", "milk", "yogurt",
+                ),
             ),
         ),
     ),

@@ -635,19 +635,7 @@ async def test_two_widget_cap_notice_quoted_fast_finish_and_tool_json_guard():
     from app.harness.loop import AgentHarness
     from app.harness.prompt import build_system_prompt
     from app.harness.tools.trading_tools import StockAnalysisArgs
-
-    class _StubGateway:
-        def __init__(self, turns):
-            self._turns = list(turns)
-            self.calls = []
-
-        async def stream_chat(self, messages, **kwargs):
-            self.calls.append({"messages": list(messages), **kwargs})
-            for ev in (self._turns.pop(0) if self._turns else []):
-                yield ev
-
-        async def complete_text(self, messages, **kwargs):
-            return "NVDA is $140 and AMD is $120."
+    from tests._harness_fakes import _FakeGateway
 
     # Quoted bare-title summary must not trigger _fast_finish_spoken
     ctx_q = HarnessTurnContext(session_id="s-q", user_message="NVDA stock")
@@ -667,11 +655,16 @@ async def test_two_widget_cap_notice_quoted_fast_finish_and_tool_json_guard():
     sid = "sess-2w-cap"
     database.create_chat_session(sid, "Two Widget Cap")
     reg = register_all_tools()
-    raw_tool_json = '{"name": "canvas_upsert_widget", "arguments": {"widget_type": "data_card", "config": {"title": "Extra", "answer": "' + ("x" * 200) + '"}}}'
-    gw = _StubGateway([[
-        LLMStreamEvent(kind="text_delta", text=raw_tool_json),
+    raw_tool_json = json.dumps({
+        "arguments": {"config": {"answer": "x" * 200}, "widget_type": "data_card"},
+        "name": "canvas_upsert_widget",
+    })
+    # Split across deltas with identifying keys arriving past 160 chars
+    gw = _FakeGateway([[
+        LLMStreamEvent(kind="text_delta", text=raw_tool_json[:180]),
+        LLMStreamEvent(kind="text_delta", text=raw_tool_json[180:]),
         LLMStreamEvent(kind="finish", finish_reason="stop"),
-    ]])
+    ]], fallback_text="NVDA is $140 and AMD is $120.")
     ctx = HarnessTurnContext(session_id=sid, user_message="Compare NVDA and AMD")
     ctx.canvas_mutated = True
     ctx.committed_widgets = [

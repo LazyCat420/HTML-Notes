@@ -235,16 +235,26 @@ async def _canvas_upsert_widget(args: CanvasUpsertWidgetArgs, ctx: HarnessTurnCo
     wtype, hydrated_cfg = await hydrate_widget_config(args.widget_type, args.config, query_hint=ctx.user_message)
     # Reconcile canonical identity AFTER single hydration pass so concurrent BTC + bitcoin calls merge onto one ID.
     target_widget_id = resolve_or_reserve_widget_id(ctx, wtype, hydrated_cfg, args.widget_id)
+    slot_id = target_widget_id or _resolve_widget_id(wtype, None)
+    if not ctx.try_claim_widget_slot(slot_id):
+        return {
+            "is_error": True,
+            "error": (
+                f"Turn widget limit reached ({ctx.max_turn_widgets} widgets already mounted). "
+                "Update an existing widget by widget_id or summarize directly in chat."
+            ),
+        }
     rid, evt, wtype, cfg = await commit_widget_to_canvas(
         ctx.session_id,
         wtype,
         hydrated_cfg,
-        widget_id=target_widget_id,
+        widget_id=target_widget_id or slot_id,
         req_seq=ctx.req_seq,
         user_message=ctx.user_message,
         already_hydrated=True,
     )
     if not evt:
+        ctx.release_widget_slot(slot_id)
         return {"is_error": True, "error": f"Failed to commit widget '{wtype}' to canvas."}
     register_widget_reservations(ctx, wtype, cfg, rid)
     spoken = _trim_spoken_summary(args.spoken_summary)

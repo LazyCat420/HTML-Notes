@@ -74,6 +74,8 @@ async def _mount_crt_player(ctx: HarnessTurnContext, videos: list, query: str) -
             if (v.get("video_id") or v.get("id"))
         ],
     }
+    if not ctx.try_claim_widget_slot("youtube-player"):
+        return None
     rid, evt, wtype, final_cfg = await commit_widget_to_canvas(
         ctx.session_id,
         "youtube_player",
@@ -84,11 +86,12 @@ async def _mount_crt_player(ctx: HarnessTurnContext, videos: list, query: str) -
     )
     if evt:
         ctx.canvas_mutated = True
-        ctx.committed_widgets.append(
+        ctx.record_committed_widget(
             CommittedWidget(widget_id=rid, widget_type=wtype, title=final_cfg.get("title", "YouTube"), config=final_cfg)
         )
         ctx.emit_raw_sse(evt)
         return rid
+    ctx.release_widget_slot("youtube-player")
     return None
 
 

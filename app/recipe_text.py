@@ -120,6 +120,7 @@ _CALORIE_CONSTRAINT_RE = re.compile(
     re.I)
 
 
+_APOSTROPHE_TRANS = str.maketrans({"\u2018": "'", "\u2019": "'", "\u02bc": "'", "`": "'"})
 _EXPLANATORY_QUESTION_RE = re.compile(
     r"^\s*(?:why\s+(?:do|does|did|is|are|should|would|can)\b"
     r"|explain\s+(?:why|the\s+(?:science|reason|difference))\b"
@@ -132,11 +133,8 @@ _SUBSTITUTION_QUESTION_RE = re.compile(
     r"|\bwhat\s+(?:can|could|should)\s+i\s+(?:use|substitute)\s+(?:instead\s+of|for)\b",
     re.I,
 )
-_NEGATED_RECIPE_RE = re.compile(
-    r"(?:^|\b(?:i|we|please)\s+)(?:don'?t|do\s+not|never|stop)\b"
-    r"|\b(?:don'?t|do\s+not)\s+(?:want|need|give|show|make)\b"
-    r"|\b(?:no|not|without)\s+(?:a\s+|an\s+|the\s+|any\s+)?recipes?\b",
-    re.I,
+_DURATION_ONLY_RE = re.compile(
+    r"(?i)\b\d+(?:\s*[-–]\s*\d+)?\s*(?:seconds?|secs?|minutes?|mins?|hours?|hrs?)\b"
 )
 _COMPONENT_HEADING_RE = re.compile(
     r"(?i)^\s*(?:>\s*)?(?:#{1,6}\s*)?[*_]*"
@@ -172,15 +170,27 @@ _NON_VERB_FOOD_PHRASE_RE = re.compile(
 )
 
 
+def _text_is_excluded_from_recipe(text: str) -> bool:
+    """True when text is negated, explanatory, substitution-only, or non-cooking."""
+    from app.jarvis_intent import is_negated_request
+
+    normalized = (text or "").translate(_APOSTROPHE_TRANS).strip()
+    if not normalized:
+        return True
+    if (_FALSE_RECIPE_RE.search(normalized)
+            or _DIRECT_NUTRITION_QUESTION_RE.search(normalized)
+            or _text_has_non_cooking_intent(normalized)):
+        return True
+    return bool(
+        is_negated_request(normalized)
+        or _EXPLANATORY_QUESTION_RE.search(normalized)
+        or _SUBSTITUTION_QUESTION_RE.search(normalized)
+    )
+
+
 def _text_is_explicit_cooking_request(text: str) -> bool:
     text = (text or "").strip()
-    if not text or _FALSE_RECIPE_RE.search(text):
-        return False
-    if (_NEGATED_RECIPE_RE.search(text)
-            or _EXPLANATORY_QUESTION_RE.search(text)
-            or _SUBSTITUTION_QUESTION_RE.search(text)):
-        return False
-    if _DIRECT_NUTRITION_QUESTION_RE.search(text) or _text_has_non_cooking_intent(text):
+    if _text_is_excluded_from_recipe(text):
         return False
     if _RECIPE_WORD_RE.search(text):
         return True
@@ -194,8 +204,7 @@ def _text_is_explicit_cooking_request(text: str) -> bool:
 
 def _text_has_cooking_intent(text: str) -> bool:
     text = (text or "").strip()
-    if (not text or _DIRECT_NUTRITION_QUESTION_RE.search(text)
-            or _text_has_non_cooking_intent(text)):
+    if _text_is_excluded_from_recipe(text):
         return False
     if _text_is_explicit_cooking_request(text):
         return True
@@ -239,7 +248,7 @@ def _recipe_heading_matches(raw: str, state: str) -> tuple:
     if ing and _STEP_VERB_RE.match(_strip_ingredient_heading_prefix(raw)):
         ing = None
     stp = _STEP_HEADING_RE.match(raw)
-    if stp and _STEP_PREFIX_LINE_RE.match(raw):
+    if stp and _INNER_STEP_PREFIX_RE.match(raw.strip("*_ ")):
         stp = None
     # Bare numbered lines inside steps are instructions (e.g.
     # "1. Gather Ingredients"), never a heading rollback. Explicit
@@ -316,7 +325,7 @@ def _structural_recipe_fallback(
             in_other = True
             in_steps = False
             continue
-        if _STEP_HEADING_RE.match(raw) and not _STEP_PREFIX_LINE_RE.match(raw):
+        if _STEP_HEADING_RE.match(raw) and not _INNER_STEP_PREFIX_RE.match(raw.strip("*_ ")):
             in_other = False
             in_steps = True
             continue
@@ -332,10 +341,12 @@ def _structural_recipe_fallback(
             continue
         if need_ingredients and not in_steps and _BULLET_LINE_RE.match(raw):
             cleaned = _clean_recipe_entry(raw)
+            without_durations = _DURATION_ONLY_RE.sub("", cleaned)
             if (cleaned and not _is_ingredient_metadata(cleaned)
                     and not _ADVISORY_STEP_RE.match(cleaned)
                     and not _PLACEHOLDER_RE.search(cleaned)
-                    and (_QUANTITY_RE.search(cleaned) or _UNIT_RE.search(cleaned))):
+                    and not _STEP_VERB_RE.match(cleaned)
+                    and (_QUANTITY_RE.search(without_durations) or _UNIT_RE.search(without_durations))):
                 fb_ingredients.append(raw.strip())
                 continue
         if need_steps:

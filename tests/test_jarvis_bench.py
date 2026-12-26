@@ -423,14 +423,23 @@ def test_score_chart_finance_snapshot_and_legacy_configs():
 
 
 def test_score_music_requires_mini_music_player_and_payload():
+    jazz_cfg = html_escape(json.dumps({"genre": "jazz", "autoplay": True}))
     player = (
-        '<div id="music-1" class="widget-container" data-widget-type="mini_music_player"'
-        ' data-widget-title="Jazz"></div>'
+        f'<div id="music-1" class="widget-container" data-widget-type="mini_music_player"'
+        f' data-widget-title="Jazz" data-hn-config="{jazz_cfg}"></div>'
     )
     ok = score_quality("play some jazz", player)
     assert ok["passed"] is True
     assert _check(ok, "mini_music_player_widget")["passed"]
     assert _check(ok, "music_payload")["passed"]
+
+    title_only = (
+        '<div id="music-title-only" class="widget-container" data-widget-type="mini_music_player"'
+        ' data-widget-title="Jazz"></div>'
+    )
+    bad_title_only = score_quality("play some jazz", title_only)
+    assert bad_title_only["passed"] is False
+    assert not _check(bad_title_only, "music_payload")["passed"]
 
     empty_cfg = html_escape(json.dumps({"genre": "", "tracks": []}))
     empty_player = (
@@ -501,17 +510,25 @@ def test_score_universal_gates_and_decoupled_expected_kind():
     wrong_ticker = (
         '<div id="stock-aapl" class="widget-container stock-card" data-widget-type="stock_card" '
         'data-widget-title="AAPL" '
-        f"data-hn-config='{json.dumps({'symbol': 'AAPL', 'labels': ['d1'], 'values': [210.0]})}'></div>"
+        f"data-hn-config='{json.dumps({'symbol': 'AAPL', 'range': '5d', 'labels': ['d1'], 'values': [210.0]})}'></div>"
     )
     bad_chart_entity = score_quality(
-        "NVDA 5d chart", wrong_ticker, expected_kind="chart", expected_entities=("NVDA",)
+        "NVDA 5d chart", wrong_ticker, "Here is your NVDA chart.",
+        expected_kind="chart", expected_entities=("NVDA",), expected_range="5d",
     )
     assert bad_chart_entity["passed"] is False
     assert not _check(bad_chart_entity, "expected_entities")["passed"]
 
+    wrong_range = wrong_ticker.replace("AAPL", "NVDA").replace('"5d"', '"1mo"')
+    bad_chart_range = score_quality(
+        "NVDA 5d chart", wrong_range, expected_kind="chart", expected_entities=("NVDA",), expected_range="5d",
+    )
+    assert bad_chart_range["passed"] is False
+    assert not _check(bad_chart_range, "expected_range")["passed"]
+
     right_ticker = wrong_ticker.replace("AAPL", "NVDA")
     assert score_quality(
-        "NVDA 5d chart", right_ticker, expected_kind="chart", expected_entities=("NVDA",)
+        "NVDA 5d chart", right_ticker, expected_kind="chart", expected_entities=("NVDA",), expected_range="5d",
     )["passed"] is True
 
     off_topic_news = _news_html(
@@ -548,19 +565,24 @@ def test_score_comparison_and_unknown_prompt():
     )
     assert ok["passed"] is True
 
+    # Long custom verdict-only fallback must fail comparison_substance
     verdict_only = render_versus_card("cmp-2", {
         "title": "FastAPI vs Litestar",
         "entities": [],
         "rows": [],
-        "verdict": "Litestar is fast.",
+        "verdict": "Choose Litestar for this project. It is the best choice for your specific application and the framework I would recommend to your engineering team.",
     })
-    bad = score_quality(
-        "compare FastAPI vs Litestar",
-        verdict_only,
-        expected_kind="comparison",
-        expected_entities=("FastAPI", "Litestar"),
-    )
-    assert bad["passed"] is False
+    assert score_quality(
+        "compare FastAPI vs Litestar", verdict_only,
+        expected_kind="comparison", expected_entities=("FastAPI", "Litestar"),
+    )["passed"] is False
+
+    # Unrelated card with matching chat ack must fail comparison_entities
+    unrelated_card = '<div id="cmp-3" data-widget-type="data_card" class="widget-container data-card">' + ("A description of Django and Flask. " * 6) + "</div>"
+    assert score_quality(
+        "compare FastAPI vs Litestar", unrelated_card, "Here is FastAPI vs Litestar.",
+        expected_kind="comparison", expected_entities=("FastAPI", "Litestar"),
+    )["passed"] is False
 
     empty = score_quality("what time is it")
     assert empty["kind"] == "other"
@@ -592,7 +614,7 @@ def test_run_prompt_and_multiturn_suite_runner():
     body = _sse_body([
         {"type": "debug", "path": "jarvis-skill"},
         {"type": "status", "phase": "routing", "message": "preparing recipe…"},
-        {"type": "component", "content": _recipe_html()},
+        {"type": "component", "content": _recipe_html(), "version": 42},
         {"type": "chunk", "content": "Pizza recipe ready."},
         {"type": "done"},
     ])
@@ -603,14 +625,29 @@ def test_run_prompt_and_multiturn_suite_runner():
     assert result["quality"]["passed"] is True
     assert result["timings"]["hydration_render_ms"] is None
 
+    tikka_t1 = (
+        '<div id="recipe-1" class="widget-container data-card" data-widget-type="data_card" data-widget-title="Chicken Tikka Masala">'
+        '<div class="answer-prose"><h4>Ingredients</h4><ul><li>2 lbs chicken thighs</li><li>1 cup heavy cream</li><li>1 cup plain yogurt</li></ul>'
+        '<h4>Instructions</h4><ol><li>Marinate the chicken in yogurt.</li><li>Simmer the sauce with cream for 15 minutes.</li><li>Serve hot over rice.</li></ol></div>'
+        '<a href="https://recipes.example/1">Ref 1</a><a href="https://recipes.example/2">Ref 2</a></div>'
+    )
+    tikka_t2_df = (
+        '<div id="recipe-1" class="widget-container data-card" data-widget-type="data_card" data-widget-title="Dairy-Free Chicken Tikka Masala (Doubled)">'
+        '<div class="answer-prose"><h4>Ingredients</h4><ul><li>4 lbs chicken thighs</li><li>2 cups full-fat coconut milk</li><li>2 cups coconut yogurt</li></ul>'
+        '<h4>Instructions</h4><ol><li>Marinate the chicken in coconut yogurt.</li><li>Simmer the sauce with coconut milk for 20 minutes.</li><li>Serve hot over rice.</li></ol></div>'
+        '<a href="https://recipes.example/1">Ref 1</a><a href="https://recipes.example/2">Ref 2</a></div>'
+    )
     seen_payloads = []
     def multi_handler(request):
+        idx = len(seen_payloads)
         seen_payloads.append(json.loads(request.content.decode("utf-8")))
-        return httpx.Response(
-            200,
-            content=body.encode("utf-8"),
-            headers={"content-type": "text/event-stream"},
-        )
+        html_out = tikka_t1 if idx == 0 else tikka_t2_df
+        turn_body = _sse_body([
+            {"type": "component", "content": html_out, "version": 42 + idx},
+            {"type": "chunk", "content": "Tikka masala ready."},
+            {"type": "done"},
+        ])
+        return httpx.Response(200, content=turn_body.encode("utf-8"), headers={"content-type": "text/event-stream"})
 
     multi_case = next(c for c in FULL_SUITE if len(c.turns) == 2)
     with httpx.Client(transport=httpx.MockTransport(multi_handler)) as client:
@@ -618,11 +655,30 @@ def test_run_prompt_and_multiturn_suite_runner():
     assert len(turns) == 2
     assert turns[0]["session_id"] == turns[1]["session_id"]
     assert seen_payloads[0]["canvas_version"] == 0
-    assert seen_payloads[1]["canvas_version"] == 1
-    assert "recipe-1" in seen_payloads[1]["current_canvas"]
+    assert seen_payloads[1]["canvas_version"] == 42
+    assert turns[0]["quality"]["passed"] is True
+    assert turns[1]["quality"]["passed"] is True
+
+    # Unchanged dairy recipe on Turn 2 must FAIL
+    unchanged = score_quality(
+        multi_case.turns[1].prompt, tikka_t1,
+        expected_kind="recipe",
+        expected_entities=multi_case.turns[1].expected_entities,
+        prev_component_html=tikka_t1,
+        must_change_from_prev=True,
+        required_any_terms=multi_case.turns[1].required_any_terms,
+        forbidden_terms=multi_case.turns[1].forbidden_terms,
+    )
+    assert unchanged["passed"] is False
 
 
 def test_run_prompt_error_and_missing_done_handling():
+    # Empty HTTP 200 stream fails cleanly without done event
+    with _mock_client("") as client:
+        empty_res = run_prompt("http://bench.test", "give me a pizza recipe", client=client)
+    assert empty_res["http_status"] == 200
+    assert "done" in (empty_res["error"] or "").lower()
+    assert empty_res["quality"]["passed"] is False
     err_body = _sse_body([
         {"type": "error", "code": "LLM_UNAVAILABLE", "message": "Local LLM unavailable"},
         {"type": "done"},

@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
+import { extractObject } from "./_music_widget_harness.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const rootDir = join(here, "..");
@@ -48,31 +49,6 @@ function durationMs(shorthand) {
   const m = shorthand.match(/(\d*\.?\d+)(ms|s)\b/);
   if (!m) return NaN;
   return m[2] === "ms" ? Number(m[1]) : Number(m[1]) * 1000;
-}
-
-function extractObject(source, marker) {
-  const start = source.indexOf(marker);
-  assert.ok(start >= 0, `${marker} must exist`);
-  const open = source.indexOf("{", start);
-  let depth = 0;
-  let quote = null;
-  for (let i = open; i < source.length; i++) {
-    const ch = source[i];
-    if (quote) {
-      if (ch === "\\") { i++; continue; }
-      if (ch === quote) quote = null;
-      continue;
-    }
-    if (ch === "'" || ch === '"' || ch === "`") { quote = ch; continue; }
-    if (ch === "/" && source[i + 1] === "/") { i = source.indexOf("\n", i); if (i < 0) break; continue; }
-    if (ch === "/" && source[i + 1] === "*") { i = source.indexOf("*/", i + 2) + 1; if (i <= 0) break; continue; }
-    if (ch === "{") depth++;
-    else if (ch === "}") {
-      depth--;
-      if (depth === 0) return source.slice(start, i + 1);
-    }
-  }
-  throw new Error(`unbalanced object after ${marker}`);
 }
 
 // ─── Fast close: WidgetManager.dismiss + media CSS + teardown release ───────

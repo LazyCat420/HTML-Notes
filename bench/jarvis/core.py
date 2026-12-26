@@ -23,38 +23,35 @@ from app.recipe_text import (  # noqa: E402 — repo root added for direct execu
     _QUANTITY_RE, _STEP_HEADING_RE, _STEP_VERB_RE, _recipe_bake_is_complete,
     _recipe_sections, _substantive_ingredients, _substantive_steps)
 try:
+    from .gates import (
+        _load_news_helpers,
+        check_chart_gates,
+        check_comparison_gates,
+        check_followup_gates,
+        check_universal_gates,
+        check_widget_restrictions,
+        music_widget_has_payload,
+        substantive_prose_chars,
+    )
     from .news_links import news_story_links, news_widget_indices
+    from .suites import SWEET_SUITE
 except ImportError:  # direct script execution: python bench/jarvis/run.py
+    from gates import (  # type: ignore[import-not-found]
+        _load_news_helpers,
+        check_chart_gates,
+        check_comparison_gates,
+        check_followup_gates,
+        check_universal_gates,
+        check_widget_restrictions,
+        music_widget_has_payload,
+        substantive_prose_chars,
+    )
     from news_links import news_story_links, news_widget_indices  # type: ignore[import-not-found] — direct script execution
+    from suites import SWEET_SUITE  # type: ignore[import-not-found]
 
-STANDARD_PROMPTS = ["give me a pizza recipe", "give me a chicken pot pie recipe",
-                    "news for the day please", "show me a chart of bitcoin price", "play some jazz"]
+STANDARD_PROMPTS = [case.prompt for case in SWEET_SUITE]
 _GOOGLE_NEWS_HOST_RE = re.compile(r"^https?://(?:[^/]+\.)?news\.google\.com(?:[/?#]|$)", re.I)
 _STEP_LABEL_PREFIX_RE = re.compile(r"^\s*(?:step|phase)\s+\d+\s*[:.)\-–—]\s*", re.I)
-_TOOL_LEAK_RE = re.compile(
-    r"\bto=(?:functions|tool)\.[a-z0-9_.-]+"
-    r"|\(commentary\)\s*code\s*:"
-    r"|<[\|｜]DSML[\|｜]"
-    r"|</?tool_call\b"
-    r"|\blet\s+me\s+add\s+a\s+comparison\s+card\b"
-    r"|^\s*>\s*both\s+stock\s+cards\b",
-    re.I | re.M,
-)
-_DEGENERATE_REPLY_RE = re.compile(
-    r"^(?:continue|</?br\s*/?>|top-level\s+answer|none|null|n/a|\.{1,3})$", re.I)
-_SEARCH_FRAGMENT_RE = re.compile(
-    r"^(?:how|why|what|does|do|is|are|can)\b[^.!]{0,90}\?\s+[a-z0-9_-]{2,20}$", re.I)
-_TRUNCATED_ELLIPSIS_RE = re.compile(
-    r"(?i)(?:\b(?:a|an|the|and|or|but|of|to|in|on|for|with|by|at|from|as|is|are|"
-    r"was|were|be|your|my|its|their|our|his|her|this|that|these|those|which|who)"
-    r"|\b[a-z]{1,2})\s*(?:\u2026|\.{3})\s*$")
-_TRUNCATED_MIDWORD_RE = re.compile(r",\s*[a-z]{1,2}\.\s*$")
-_COMPARE_PAIR_RE = re.compile(
-    r"(?i)\bcompare\s+([a-z0-9][a-z0-9 .+\-]{0,24}?)\s+(?:vs\.?|versus|and)\s+"
-    r"([a-z0-9][a-z0-9 .+\-]{0,24}?)(?:\s+(?:stock|for|over|on|in)\b|[?.!]|$)"
-    r"|\b([a-z0-9][a-z0-9 .+\-]{0,24}?)\s+(?:vs\.?|versus)\s+"
-    r"([a-z0-9][a-z0-9 .+\-]{0,24}?)(?:\s+(?:for|over|on|in)\b|[?.!]|$)")
-_GENERIC_MUSIC_TITLES = frozenset({"", "music", "music player", "mini music player", "player"})
 
 def classify_prompt(prompt: str) -> str:
     """Map an utterance from the shared server/bench intent bucket classifier."""
@@ -226,6 +223,7 @@ class _ComponentParser(HTMLParser):
         self.links, self.visible_links, self.story_links = [], [], []
         self.widget_links: Dict[str, List[str]] = {}
         self.widget_prose_parts: Dict[str, List[str]] = {}
+        self.widget_text_parts: Dict[str, List[str]] = {}
         self.widget_snapshots: Dict[str, List[str]] = {}
         self.widget_chart_configs: Dict[str, List[str]] = {}
         self.widget_story_links: Dict[str, List[str]] = {}
@@ -361,6 +359,8 @@ class _ComponentParser(HTMLParser):
             if t in ("ul", "ol") and self._list_stack: self._list_stack.pop()
             if t in _BLOCK_TAGS and self._skip_depth == 0 and self._chart_depth == 0:
                 self.text_parts.append("\n"); self._append_prose("\n")
+                if self._widget_keys:
+                    self.widget_text_parts.setdefault(self._widget_keys[-1], []).append("\n")
 
     def handle_data(self, data: str) -> None:
         if not data: return
@@ -368,6 +368,8 @@ class _ComponentParser(HTMLParser):
             self._chart_buf.append(data); return
         if self._skip_depth > 0: return
         self.text_parts.append(data); self._append_prose(data)
+        if self._widget_keys:
+            self.widget_text_parts.setdefault(self._widget_keys[-1], []).append(data)
         if self._li_entries: self._li_entries[-1][1].append(data)
 
 def parse_component_html(html: str) -> Dict[str, Any]:
@@ -385,6 +387,8 @@ def parse_component_html(html: str) -> Dict[str, Any]:
         "visible_links": unique(parser.visible_links),
         "widget_links": [unique(parser.widget_links.get(k, [])) for k in widget_keys],
         "widget_prose": [_squash_text("".join(parser.widget_prose_parts.get(k, [])))
+                         for k in widget_keys],
+        "widget_texts": [_squash_text("".join(parser.widget_text_parts.get(k, [])))
                          for k in widget_keys],
         "widget_snapshots": [list(parser.widget_snapshots.get(k, [])) for k in widget_keys],
         "widget_chart_configs": [list(parser.widget_chart_configs.get(k, []))
@@ -510,64 +514,6 @@ def _load_news_helpers():
     return is_diagnostic_summary, is_shopping_deals_story
 
 
-def _music_widget_has_payload(parsed: Dict[str, Any]) -> bool:
-    for i, widget in enumerate(parsed["widgets"]):
-        if str(widget.get("type") or "").lower() not in ("mini_music_player", "music_player"):
-            continue
-        snapshots = parsed["widget_snapshots"][i]
-        if snapshots:
-            for raw in snapshots:
-                cfg = _json_object(raw)
-                if not isinstance(cfg, dict):
-                    continue
-                if isinstance(cfg.get("tracks"), list) and any(cfg["tracks"]):
-                    return True
-                if any(isinstance(cfg.get(k), str) and cfg[k].strip()
-                       for k in ("genre", "title", "query", "queueLabel", "queue_label")):
-                    return True
-            continue
-        if str(widget.get("title") or "").strip().lower() not in _GENERIC_MUSIC_TITLES:
-            return True
-    return False
-
-def _prompt_compare_entities(prompt: str) -> List[str]:
-    match = _COMPARE_PAIR_RE.search(prompt or "")
-    if not match:
-        return []
-    return [s for s in ((match.group(1) or match.group(3) or "").strip(),
-                        (match.group(2) or match.group(4) or "").strip()) if s]
-
-def _check_universal_gates(parsed: Dict[str, Any], chat_text: str, add) -> None:
-    combined = "\n".join(x for x in (chat_text or "", parsed["text"] or "") if x)
-    leak = _TOOL_LEAK_RE.search(combined)
-    add("no_tool_leak", leak is None, f"leaked {leak.group(0)!r}" if leak else "clean")
-    chat_clean = _clean_inline(chat_text)
-    bad_reply = (
-        (not chat_clean and not parsed["text"].strip() and not parsed["widgets"])
-        or bool(chat_clean and _DEGENERATE_REPLY_RE.match(chat_clean))
-        or bool(chat_clean and not parsed["widgets"] and _SEARCH_FRAGMENT_RE.match(chat_clean)))
-    add("no_degenerate_reply", not bad_reply,
-        f"degenerate reply: {chat_clean[:60]!r}" if bad_reply else "ok")
-    truncated = bool(chat_clean and (_TRUNCATED_ELLIPSIS_RE.search(chat_clean)
-                                     or _TRUNCATED_MIDWORD_RE.search(chat_clean)))
-    add("no_truncated_clause", not truncated,
-        f"truncated ending: {chat_clean[-40:]!r}" if truncated else "complete")
-
-def _check_widget_restrictions(wtypes: List[str], prose_chars: int,
-                               forbidden_widgets: Iterable[str],
-                               forbid_bare_widgets: Iterable[str], add) -> None:
-    forbid = {str(w).strip().lower() for w in (forbidden_widgets or ()) if str(w).strip()}
-    if forbid:
-        found = sorted({t for t in wtypes if t in forbid})
-        add("no_forbidden_widget", not found,
-            f"forbidden widgets rendered: {found}" if found else "none")
-    bare_forbid = {str(w).strip().lower() for w in (forbid_bare_widgets or ()) if str(w).strip()}
-    if bare_forbid:
-        only_bare = bool(wtypes) and all(t in bare_forbid for t in wtypes) and prose_chars < 120
-        add("no_bare_widget_hijack", not only_bare,
-            f"bare widget hijack: {wtypes} with {prose_chars} prose chars" if only_bare else "ok")
-
-
 def _check_recipe_gates(parsed: Dict[str, Any], add) -> Dict[str, int]:
     recipe_index = _recipe_widget_index(parsed)
     ingredients, steps = _recipe_material(parsed, recipe_index)
@@ -621,35 +567,6 @@ def _check_news_gates(
     return publisher_links, stub_links, summary_chars
 
 
-def _check_comparison_gates(
-    prompt: str,
-    parsed: Dict[str, Any],
-    wtypes: List[str],
-    chat_text: str,
-    expected_entities: Iterable[str],
-    add,
-) -> None:
-    comp_types = {"versus_card", "data_card", "table", "multi_chart", "chart", "stock_card"}
-    has_widget = any(t in comp_types for t in wtypes)
-    add("comparison_widget", has_widget, f"widget types: {wtypes or ['none']}")
-    entities = [e.strip() for e in (expected_entities or ()) if str(e).strip()]
-    if not entities:
-        entities = _prompt_compare_entities(prompt)
-    haystack = f"{parsed['text']}\n{parsed['answer_prose']}\n{chat_text}".lower()
-    missing = [e for e in entities if e.lower() not in haystack]
-    add("comparison_entities", bool(entities) and not missing,
-        f"missing entities: {missing}" if missing else f"matched {entities}")
-    body_text = _clean_inline(parsed["text"] or parsed["answer_prose"])
-    verdict_only = "not enough comparison data" in body_text.lower()
-    substantive = (not verdict_only) and (
-        len(body_text) >= 160
-        or len(parsed["ordered_items"]) + len(parsed["unordered_items"]) >= 2
-        or len([line for line in parsed["text"].splitlines() if line.strip()]) >= 6
-    )
-    add("comparison_substance", substantive,
-        f"{len(body_text)} chars rendered" + (" (verdict-only fallback)" if verdict_only else ""))
-
-
 def _check_expected_entities(parsed: Dict[str, Any], widgets: List[Dict[str, str]],
                              chat_text: str, expected_entities: Iterable[str], add) -> None:
     entities = [str(e).strip() for e in (expected_entities or ()) if str(e).strip()]
@@ -669,13 +586,10 @@ def _check_expected_entities(parsed: Dict[str, Any], widgets: List[Dict[str, str
 def _check_general_gates(
     kind: str,
     prompt: str,
-    parsed: Dict[str, Any],
     wtypes: List[str],
-    chat_text: str,
+    body_chars: int,
     add,
 ) -> int:
-    body = _clean_inline(parsed["answer_prose"] or parsed["text"] or chat_text)
-    body_chars = len(body)
     if kind == "multi_intent":
         has_multi_widgets = len(set(wtypes)) >= 2
         ok = has_multi_widgets or body_chars >= 120
@@ -696,8 +610,13 @@ def score_quality(
     *,
     expected_kind: Optional[str] = None,
     expected_entities: Optional[Iterable[str]] = None,
+    expected_range: str = "",
     forbidden_widgets: Optional[Iterable[str]] = None,
     forbid_bare_widgets: Optional[Iterable[str]] = None,
+    prev_component_html: str = "",
+    must_change_from_prev: bool = False,
+    required_any_terms: Optional[Iterable[str]] = None,
+    forbidden_terms: Optional[Iterable[str]] = None,
 ) -> Dict[str, Any]:
     """Pure quality verdict for one prompt from component HTML + chat text."""
     kind = (expected_kind or "").strip().lower() or classify_prompt(prompt)
@@ -711,9 +630,9 @@ def score_quality(
     def add(name: str, ok: bool, detail: str) -> None:
         checks.append({"name": name, "passed": bool(ok), "detail": detail})
     add("known_prompt", kind != "other", f"classified as {kind}")
-    _check_universal_gates(parsed, chat_text, add)
-    prose_chars = len(_clean_inline(parsed["answer_prose"] or parsed["text"] or chat_text))
-    _check_widget_restrictions(
+    check_universal_gates(parsed, chat_text, add)
+    prose_chars = substantive_prose_chars(parsed, chat_text, wtypes, forbid_bare_widgets or ())
+    check_widget_restrictions(
         wtypes, prose_chars, forbidden_widgets or (), forbid_bare_widgets or (), add)
     recipe_counts, summary_chars, chart_data = {"ingredients": 0, "steps": 0}, 0, False
     if kind == "recipe":
@@ -722,21 +641,23 @@ def score_quality(
         publisher_links, stub_links, summary_chars = _check_news_gates(
             parsed, widgets, wtypes, chat_text, add)
     elif kind == "chart":
-        chart_widgets = [t for t in wtypes if t in ("chart", "multi_chart", "stock_card", "crypto_card")]
-        chart_data = _chart_widget_has_data(parsed)
-        add("chart_widget", bool(chart_widgets), f"widget types: {wtypes or ['none']}")
-        add("chart_has_data", chart_data, f"chart data detected: {'yes' if chart_data else 'no'}")
+        chart_data = check_chart_gates(
+            parsed, wtypes, expected_entities or (), expected_range,
+            _chart_widget_has_data, _chart_config_has_data, _json_object, add)
     elif kind == "music":
         has_player = any(t in ("mini_music_player", "music_player") for t in wtypes)
         add("mini_music_player_widget", has_player, f"widget types: {wtypes or ['none']}")
-        has_payload = _music_widget_has_payload(parsed)
+        has_payload = music_widget_has_payload(parsed, _json_object)
         add("music_payload", has_payload, "payload present" if has_payload else "empty music payload")
     elif kind == "comparison":
-        _check_comparison_gates(prompt, parsed, wtypes, chat_text, expected_entities or (), add)
+        check_comparison_gates(prompt, parsed, wtypes, expected_entities or (), add)
     elif kind in ("general", "negation", "research", "multi_intent"):
-        summary_chars = _check_general_gates(kind, prompt, parsed, wtypes, chat_text, add)
-    if kind != "comparison" and expected_entities:
+        summary_chars = _check_general_gates(kind, prompt, wtypes, prose_chars, add)
+    if kind not in ("comparison", "chart") and expected_entities:
         _check_expected_entities(parsed, widgets, chat_text, expected_entities, add)
+    check_followup_gates(
+        parsed, chat_text, prev_component_html, must_change_from_prev,
+        required_any_terms or (), forbidden_terms or (), add)
     return {
         "kind": kind, "passed": all(c["passed"] for c in checks), "checks": checks,
         "metrics": {

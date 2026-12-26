@@ -272,6 +272,39 @@ def parse_llm_json_object(
     return None, "Arguments must be a JSON object."
 
 
+def could_be_incomplete_tool_json(text: str) -> bool:
+    """True while `text` starts with a raw/fenced JSON object that hasn't closed yet."""
+    m = _TOOL_JSON_START_RE.match(text or "")
+    if not m:
+        return False
+    body = text[m.end() :]
+    if _looks_like_tool_json_payload(text):
+        return True
+    # Hold while the leading JSON object is still open so late-arriving keys
+    # ("widget_type", "name", "config", "arguments") cannot stream live into chat.
+    depth = 0
+    in_string = False
+    escaped = False
+    for ch in body:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return False
+    return True
+
+
 def _looks_like_tool_json_payload(text: str) -> bool:
     """True if `text` starts with a raw or fenced JSON object shaped like a tool call or widget payload."""
     m = _TOOL_JSON_START_RE.match(text)
@@ -363,11 +396,19 @@ _ECHO_STOPWORDS = frozenset({
 _AFFIRM_START_RE = re.compile(r"^(?:yes|no|sure|actually|certainly|indeed)\b", re.IGNORECASE)
 
 
+_NUMERIC_ANSWER_START_RE = re.compile(r"^(?:about|around|approx\.?|roughly|~)?\s*[+-]?[$€£¥]?\d", re.IGNORECASE)
+_NUMBER_TOKEN_RE = re.compile(r"\b\d+(?:[.,]\d+)?%?\b")
+
+
 def _is_search_query_fragment(clean_reply: str, r_words: List[str], u_words: List[str]) -> bool:
     """Catch leaked search-query fragments echoing the user prompt without prose answer structure."""
     if not (3 <= len(r_words) <= 12):
         return False
-    if _AFFIRM_START_RE.match(clean_reply):
+    if _AFFIRM_START_RE.match(clean_reply) or _NUMERIC_ANSWER_START_RE.match(clean_reply):
+        return False
+    r_nums = set(_NUMBER_TOKEN_RE.findall(clean_reply))
+    u_nums = set(_NUMBER_TOKEN_RE.findall(" ".join(u_words)))
+    if r_nums - u_nums:
         return False
     r_content = {w for w in r_words if w not in _ECHO_STOPWORDS}
     u_content = {w for w in u_words if w not in _ECHO_STOPWORDS}

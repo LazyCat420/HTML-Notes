@@ -183,15 +183,34 @@ def _versus_rows_from_lists(cfg: dict, entities: list[dict]) -> list[dict]:
     return rows
 
 
+def _is_canonical_versus_row(row: Any, entity_count: int) -> bool:
+    if not isinstance(row, dict):
+        return False
+    label = row.get("label")
+    values = row.get("values")
+    winner = row.get("winner")
+    if not (isinstance(label, str) and label.strip()):
+        return False
+    if not (isinstance(values, list) and len(values) == entity_count):
+        return False
+    return winner is None or (isinstance(winner, int) and not isinstance(winner, bool))
+
+
 def normalize_versus_card_config(config: dict) -> dict:
     """Normalize alternative comparison shapes into canonical versus_card entities + rows."""
     cfg = dict(config or {})
     entities, raw_sides = _versus_extract_entities(cfg)
-    raw_rows = [r for r in (cfg.get("rows") or []) if isinstance(r, dict) and isinstance(r.get("values"), list)]
-    if len(entities) >= 2 and raw_rows:
+    raw_rows_all = cfg.get("rows") if isinstance(cfg.get("rows"), list) else []
+    if (
+        len(entities) >= 2
+        and raw_rows_all
+        and all(_is_canonical_versus_row(r, len(entities)) for r in raw_rows_all)
+        and not raw_sides
+        and not any(isinstance(cfg.get(k), dict) for k, _ in _VERSUS_TOP_DICT_FIELDS)
+    ):
         out = dict(cfg)
         out["entities"] = entities
-        out["rows"] = raw_rows
+        out["rows"] = list(raw_rows_all)
         return out
     if len(entities) < 2:
         return cfg
