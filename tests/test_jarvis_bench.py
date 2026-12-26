@@ -583,6 +583,21 @@ def test_score_news_ignores_prose_citations_hidden_and_unrelated_list_links():
     assert not _check(hidden, "links_3")["passed"]
     assert hidden["metrics"]["publisher_link_count"] == 0
 
+    for hidden_block in (
+        f"<ul hidden>{citations}</ul>",
+        f'</div><div data-widget-type="music"><ul>{citations}</ul></div>',
+    ):
+        card = f"""
+        <div id="news-1" class="widget-container data-card" data-widget-type="data_card"
+             data-widget-title="News">
+          <div class="answer-prose"><p>{long_summary}</p></div>
+          {hidden_block}
+        </div>
+        """
+        result = score_quality("news for the day please", card)
+        assert not _check(result, "links_3")["passed"], hidden_block
+        assert result["metrics"]["publisher_link_count"] == 0, hidden_block
+
 
 def _chart_html(points=True, wtype="chart", values=None, labels=None, datasets=None):
     if datasets is None:

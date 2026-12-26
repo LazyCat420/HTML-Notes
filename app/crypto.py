@@ -27,7 +27,7 @@ from typing import Optional
 
 import httpx
 
-from app.intent_lexicon import EVM_ADDR_RE, MAJORS
+from app.intent_lexicon import EVM_ADDR_RE, MAJORS, TIME_WINDOW_PHRASE_RE
 
 logger = logging.getLogger("html-notes.crypto")
 
@@ -522,19 +522,11 @@ _CRYPTO_FILLER = {
 # id. This makes the majors bulletproof and instant — they never depend on a
 # CoinGecko search call (which can rate-limit) and so can NEVER resolve to a
 # DexScreener impostor named "Ethereum" with a $75k pool.
-_TIME_WINDOW_PHRASE_RE = re.compile(
-    r"\b(?:(?:over|for|in|during)\s+)?(?:(?:the\s+)?(?:last|past|previous)\s+)?"
-    r"(?:(?:a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\d+)\s*)?"
-    r"(?:hours?|days?|weeks?|months?|quarters?|years?)\b|"
-    r"\b(?:ytd|year[- ]to[- ]date|1mo|3mo|6mo|[0-9]+(?:mo|[hdwmy]))\b",
-    re.I)
-
-
 def _clean_crypto_query(query: str) -> str:
     """Strip chart wording and time windows so a name/symbol search sees just
     the token words. Keeps $CASHTAGs and addresses intact (caller handles
     those before this)."""
-    trimmed = _TIME_WINDOW_PHRASE_RE.sub(" ", query or "")
+    trimmed = TIME_WINDOW_PHRASE_RE.sub(" ", query or "")
     words = re.split(r"[^A-Za-z0-9$]+", trimmed)
     kept = [w for w in words if w and w.lower() not in _CRYPTO_FILLER]
     return " ".join(kept).strip() or (trimmed or "").strip()

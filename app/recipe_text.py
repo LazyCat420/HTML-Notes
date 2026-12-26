@@ -50,7 +50,7 @@ _STEP_VERB_RE = re.compile(
     r"rinse|preheat|roast|grill|serve|garnish|cover|cool|melt|fold|knead|"
     r"pour|place|transfer|bring|reduce|toss)\b")
 _INGREDIENT_HEADING_RE = re.compile(
-    r"(?i)^\s*(?:>\s*)?(?:#{1,6}\s*)?[*_]*"
+    r"(?i)^\s*(?:>\s*)?(?:#{1,6}\s*)?[*_]*(?:\d+[.)]\s*)?"
     r"(?:(?-i:(?:[A-Z][A-Za-z/&'-]*\s+){1,3}))?"
     r"ingredients?[*_]*\s*(?:\([^)]*\))?[*_]*"
     r"(?:(?::\s*|—\s*|-\s+)(.*)"

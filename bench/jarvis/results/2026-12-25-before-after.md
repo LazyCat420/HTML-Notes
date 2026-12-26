@@ -33,7 +33,7 @@ the recomputation.
 
 Recomputation notes: the retained `event_timeline` has per-event `t_ms` but no
 run-level `t_end`, so `total_ms` falls back to the `done` event timestamp
-(0.1-0.2 ms below the originally recorded `total_ms`). Hydration was originally
+(0.1-0.3 ms below the originally recorded `total_ms`). Hydration was originally
 recorded as `0.0` ms from a component-to-next-event gap; the current scorer only
 accepts an explicit `rendering`/`hydrating` status, which the timeline lacks, so
 recomputed `hydration_render_ms` is `null` (`-`). For the chicken pot pie run,

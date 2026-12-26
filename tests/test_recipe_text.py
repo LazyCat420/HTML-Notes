@@ -68,3 +68,14 @@ def test_numbered_steps_mentioning_ingredients_do_not_reset_section():
         "3. Bake until golden."
     )
     assert _recipe_answer_is_substantive(recipe2) is True
+
+
+def test_numbered_markdown_ingredient_heading_still_valid():
+    recipe = (
+        "## 1. Ingredients\n- 2 cups flour\n- 1 cup water\n\n"
+        "## Steps\n"
+        "1. Mix ingredients thoroughly.\n"
+        "2. Bake until golden.\n"
+        "3. Serve warm."
+    )
+    assert _recipe_answer_is_substantive(recipe) is True

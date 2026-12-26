@@ -37,12 +37,12 @@ _RANGE_NUMBERS = {
     "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11,
     "twelve": 12,
 }
-_QUANTIFIED_WINDOW_RE = re.compile(
-    r"\b(a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\d+)"
-    r"\s*[- ]?\s*(hours?|days?|weeks?|months?|quarters?|years?|decades?)\b", re.I)
-_COMPACT_WINDOW_RE = re.compile(r"\b(\d+)\s*(mo|[hdwmy])\b", re.I)
-_DAY_PHRASE_RE = re.compile(r"\b(?:today|24\s*h)\b", re.I)
-from app.intent_lexicon import CRYPTO_RANGE_ALIASES as _CRYPTO_RANGE_ALIASES
+from app.intent_lexicon import (
+    COMPACT_WINDOW_RE as _COMPACT_WINDOW_RE,
+    CRYPTO_RANGE_ALIASES as _CRYPTO_RANGE_ALIASES,
+    DAY_PHRASE_RE as _DAY_PHRASE_RE,
+    QUANTIFIED_WINDOW_RE as _QUANTIFIED_WINDOW_RE,
+)
 _CURRENCY_SYMBOLS = {
     "USD": "$", "EUR": "€", "GBP": "£", "JPY": "¥", "CNY": "¥", "CAD": "C$",
     "AUD": "A$", "NZD": "NZ$", "CHF": "CHF ", "INR": "₹", "KRW": "₩", "BRL": "R$",

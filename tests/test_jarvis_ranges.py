@@ -42,12 +42,6 @@ async def test_real_router_forwards_stock_snapshot_range(monkeypatch):
 
     monkeypatch.setattr(cb, "_resolve_ticker", resolve_ticker)
     monkeypatch.setattr(cb, "stock_snapshot", snapshot)
-    for compact in ("3mo", "6mo"):
-        built = await cb.build_router_widget(
-            {"type": "stock", "query": "NVDA", "range": compact}, "sess", f"NVDA chart {compact}")
-        assert built is not None and built[0] == "stock_card"
-        assert calls["snapshot"] == ("NVDA", compact)
-        assert built[2]["range"] == compact
     built = await cb.build_router_widget(
         {"type": "stock", "query": "NVDA", "range": "1y"}, "sess", "NVDA chart 1y")
     assert built is not None and built[0] == "stock_card"
@@ -150,18 +144,31 @@ async def test_real_router_cleans_crypto_query_for_canonical_range(monkeypatch):
     monkeypatch.setattr(cb.cryptolib, "cg_coin", cg_coin)
     monkeypatch.setattr(cb.cryptolib, "cg_search", cg_search)
     monkeypatch.setattr(cb, "_crypto_snapshot", snapshot)
-    built = await cb.build_router_widget(
-        {"type": "crypto", "query": "chart of bitcoin over the last three months",
-         "range": "90d"},
-        "sess", "chart of bitcoin over the last three months")
-    assert built is not None and built[0] == "crypto_card"
-    assert calls.get("coin_id") == "bitcoin"
-    assert "search" not in calls
-    assert calls["snapshot"] == ("bitcoin", "90d")
+    from app.harness import jarvis_skills as js
+    cases = (
+        ("chart of bitcoin over the last three months", "90d"),
+        ("chart of bitcoin 3-month", "90d"),
+        ("chart of bitcoin 3 mo", "90d"),
+        ("chart of bitcoin 7-day", "7d"),
+        ("chart of bitcoin 24-hour", "1d"),
+        ("chart of bitcoin year-to-date", "1y"),
+    )
+    for phrase, expected_range in cases:
+        calls.clear()
+        spec = js.classify(phrase)
+        assert spec is not None and spec["range"] == expected_range, (phrase, spec)
+        router_spec = {"type": spec["spec_type"], "query": phrase, "range": spec["range"]}
+        built = await cb.build_router_widget(router_spec, "sess", phrase)
+        assert built is not None and built[0] == "crypto_card", phrase
+        assert calls.get("coin_id") == "bitcoin", (phrase, calls)
+        assert "search" not in calls, (phrase, calls)
+        assert calls["snapshot"] == ("bitcoin", expected_range), (phrase, calls)
 
 
 @pytest.mark.asyncio
 async def test_real_router_forwards_compact_month_ranges(monkeypatch):
+    """Classifier-to-builder integration: compact months survive parsing."""
+    from app.harness import jarvis_skills as js
     calls = []
 
     async def resolve_ticker(text):
@@ -174,9 +181,11 @@ async def test_real_router_forwards_compact_month_ranges(monkeypatch):
     monkeypatch.setattr(cb, "_resolve_ticker", resolve_ticker)
     monkeypatch.setattr(cb, "stock_snapshot", snapshot)
     for compact in ("3mo", "6mo"):
-        built = await cb.build_router_widget(
-            {"type": "stock", "query": "NVDA", "range": compact},
-            "sess", f"chart NVDA {compact}")
+        spec = js.classify(f"chart NVDA {compact}")
+        assert spec is not None and spec["range"] == compact
+        router_spec = {"type": spec["spec_type"], "query": "NVDA",
+                       "range": spec["range"]}
+        built = await cb.build_router_widget(router_spec, "sess", f"chart NVDA {compact}")
         assert built is not None and built[0] == "stock_card"
         assert built[2]["range"] == compact
     assert calls == [("NVDA", "3mo"), ("NVDA", "6mo")]

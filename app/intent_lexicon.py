@@ -87,6 +87,22 @@ MAJORS = {
 KNOWN_CRYPTO_MAJORS = frozenset(MAJORS)
 CRYPTO_RANGE_ALIASES = {"5d": "7d", "1mo": "30d", "3mo": "90d"}
 
+# Shared chart-window syntax used by both the deterministic classifier and the
+# crypto query cleaner so recognized phrases never leak into asset lookup.
+_RANGE_QTY = r"(?:a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\d+)"
+_RANGE_UNIT = r"(?:hours?|days?|weeks?|months?|quarters?|years?|decades?)"
+QUANTIFIED_WINDOW_RE = re.compile(
+    rf"\b({_RANGE_QTY})\s*[- ]?\s*({_RANGE_UNIT})\b", re.I)
+COMPACT_WINDOW_RE = re.compile(r"\b(\d+)\s*(mo|[hdwmy])\b", re.I)
+DAY_PHRASE_RE = re.compile(r"\b(?:today|24\s*h)\b", re.I)
+TIME_WINDOW_PHRASE_RE = re.compile(
+    rf"(?:\b(?:over|for|in|during)\s+)?(?:\b(?:the\s+)?(?:last|past|previous)\s+)?"
+    rf"(?:\b{_RANGE_QTY}\s*[- ]?\s*{_RANGE_UNIT}\b"
+    rf"|\b\d+\s*(?:mo|[hdwmy])\b"
+    rf"|\b(?:today|24\s*h)\b"
+    rf"|\b(?:ytd|year[- ]to[- ]date|half\s+(?:a\s+)?year|"
+    rf"weeks?|months?|quarters?|years?|decades?)\b)", re.I)
+
 # ── Tickers ──────────────────────────────────────────────────────────────────
 _TICKER_TOKEN_RE = re.compile(r"\b[A-Z]{3,5}\b")
 
