@@ -1504,6 +1504,7 @@ async def build_answer_config(query: str, results: Optional[list] = None,
         instruction, max_tokens=max_tokens,
         endpoint_timeout=35.0 if recipe else None,
         prefer="deepseek" if recipe else None,
+        race=recipe,
     )
 
     def summarised_items(indices=None):

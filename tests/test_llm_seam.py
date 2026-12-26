@@ -127,10 +127,11 @@ def test_read_timeout_is_bounded():
     is exactly how one measured turn reached 201s. The timeout is now the
     caller's budget, defaulting to 20s — no literal 90 anywhere."""
     src = inspect.getsource(m.fast_llm_json)
+    attempt_src = inspect.getsource(m._fast_llm_json_one)
     import re
-    assert "httpx.Timeout(" in src, "no httpx.Timeout(...) found in fast_llm_json"
-    assert "endpoint_timeout" in src, "the caller budget must feed httpx.Timeout"
-    literals = [float(x) for x in re.findall(r"httpx\.Timeout\(\s*([0-9.]+)", src)]
+    assert "httpx.Timeout(" in attempt_src, "no httpx.Timeout(...) found in fast_llm_json helper"
+    assert "endpoint_timeout" in attempt_src, "the caller budget must feed httpx.Timeout"
+    literals = [float(x) for x in re.findall(r"httpx\.Timeout\(\s*([0-9.]+)", attempt_src)]
     assert all(v <= 30.0 for v in literals), f"hardcoded read timeout {literals}"
     # The default when no caller budget is given must also stay sane.
     assert re.search(r"endpoint_timeout = 20\.0", src), src

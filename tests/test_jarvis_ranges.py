@@ -99,15 +99,15 @@ async def test_recipe_answer_synthesis_prefers_deepseek(monkeypatch):
     async def fake_answer_request(q, results, read_top, hooks):
         return "recipe prompt", 1800
 
-    async def fake_llm(instruction, max_tokens=1024, endpoint_timeout=None, prefer=None):
-        calls.update(max_tokens=max_tokens, endpoint_timeout=endpoint_timeout, prefer=prefer)
+    async def fake_llm(instruction, max_tokens=1024, endpoint_timeout=None, prefer=None, race=False):
+        calls.update(max_tokens=max_tokens, endpoint_timeout=endpoint_timeout, prefer=prefer, race=race)
         return {"title": "Pizza", "format": "recipe", "answer": "## Ingredients\n- flour\n- water\n## Steps\n1. Mix.\n2. Bake."}
 
     monkeypatch.setattr(cb, "web_search", fake_search)
     monkeypatch.setattr(cb, "fast_llm_json", fake_llm)
     monkeypatch.setattr(cb, "_answer_request", fake_answer_request)
     cfg = await cb.build_answer_config("give me a pizza recipe", read_top=2)
-    assert calls == {"max_tokens": 1800, "endpoint_timeout": 35.0, "prefer": "deepseek"}
+    assert calls == {"max_tokens": 1800, "endpoint_timeout": 35.0, "prefer": "deepseek", "race": True}
     assert cfg["answer"].startswith("## Ingredients")
 
 
