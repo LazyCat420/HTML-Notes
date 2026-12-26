@@ -84,3 +84,42 @@ async def test_explicit_default_vllm_url_does_not_inject_shim(monkeypatch):
     configured = m._configured_vllm_urls()
     assert all("vllm-shim" not in url for url in ordered), ordered
     assert set(ordered) <= set(configured), (ordered, configured)
+
+
+@pytest.mark.asyncio
+async def test_recipe_answer_synthesis_prefers_deepseek(monkeypatch):
+    from app import main as m
+
+    calls = {}
+
+    async def fake_search(query, limit=6):
+        return [{"title": "Allrecipes", "url": "https://example.com/recipe",
+                 "snippet": "Ingredients and steps", "body": "Ingredients: flour, water. Steps: mix, bake."}]
+
+    async def fake_answer_request(q, results, read_top, hooks):
+        return "recipe prompt", 1800
+
+    async def fake_llm(instruction, max_tokens=1024, endpoint_timeout=None, prefer=None):
+        calls.update(max_tokens=max_tokens, endpoint_timeout=endpoint_timeout, prefer=prefer)
+        return {"title": "Pizza", "format": "recipe", "answer": "## Ingredients\n- flour\n- water\n## Steps\n1. Mix.\n2. Bake."}
+
+    monkeypatch.setattr(cb, "web_search", fake_search)
+    monkeypatch.setattr(cb, "fast_llm_json", fake_llm)
+    monkeypatch.setattr(cb, "_answer_request", fake_answer_request)
+    cfg = await cb.build_answer_config("give me a pizza recipe", read_top=2)
+    assert calls == {"max_tokens": 1800, "endpoint_timeout": 35.0, "prefer": "deepseek"}
+    assert cfg["answer"].startswith("## Ingredients")
+
+
+def test_deepseek_preference_puts_configured_deepseek_first(monkeypatch):
+    from app import main as m
+
+    default = m._DEFAULT_VLLM_URL
+    monkeypatch.setenv("VLLM_URL", default)
+    monkeypatch.setattr(m, "VLLM_URL", default)
+    monkeypatch.setattr(m, "VLLM_ENDPOINTS", [default, "http://10.0.0.37:8888",
+                                              "http://10.0.0.131:8888", "http://10.0.0.30:8000"])
+    monkeypatch.setattr(m, "_ENDPOINT_LAST_FAILURE", {})
+    ordered = m._ordered_fast_llm_urls(prefer="deepseek")
+    assert ordered[0] == "http://10.0.0.37:8888", ordered
+    assert ordered.index("http://10.0.0.37:8888") < ordered.index("http://10.0.0.30:8000")

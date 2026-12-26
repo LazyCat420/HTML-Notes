@@ -66,7 +66,7 @@ def _configured_vllm_urls() -> list[str]:
     return urls
 
 
-def _ordered_fast_llm_urls() -> list[str]:
+def _ordered_fast_llm_urls(prefer: Optional[str] = None) -> list[str]:
     """Candidates for fast_llm_json: Qwen4 first when configured, custom override leads.
 
     Reorders only hosts that are actually configured: Qwen4 is promoted to the
@@ -88,7 +88,7 @@ def _ordered_fast_llm_urls() -> list[str]:
         qwen_configured = qwen in urls
         shim_configured = shim in urls
         rest = [u for u in urls if u not in (shim, qwen)]
-        prefer = str(os.getenv("FAST_LLM_PREFER") or "").strip().lower()
+        prefer = str(prefer or os.getenv("FAST_LLM_PREFER") or "").strip().lower()
         if prefer == "deepseek":
             base = [u for u in rest if u != default_url]
             rest = [u for u in rest if u == default_url]
@@ -162,7 +162,8 @@ async def discover_fallback_vllm_model() -> Optional[tuple[str, str]]:
 
 
 async def fast_llm_json(instruction: str, max_tokens: int = 1024,
-                        endpoint_timeout: Optional[float] = None) -> Optional[dict]:
+                        endpoint_timeout: Optional[float] = None,
+                        prefer: Optional[str] = None) -> Optional[dict]:
     """One tool-free completion against the local vLLM, parsed as JSON.
     Rotates through available local vLLM endpoints before failing open.
     Reasoning is disabled (see NO_THINKING) — measured 15x faster on the real
@@ -171,7 +172,7 @@ async def fast_llm_json(instruction: str, max_tokens: int = 1024,
     `endpoint_timeout` is the caller's per-endpoint budget (default: the generic
     20s). Tier 2 passes ROUTER_ENDPOINT_TIMEOUT_S so a dead box costs seconds,
     not a minute, before the agent fallback."""
-    urls = _ordered_fast_llm_urls()
+    urls = _ordered_fast_llm_urls(prefer)
     if endpoint_timeout is None:
         endpoint_timeout = 20.0
     endpoint_timeout = max(1.0, float(endpoint_timeout))

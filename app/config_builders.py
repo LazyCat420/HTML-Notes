@@ -1499,9 +1499,11 @@ async def build_answer_config(query: str, results: Optional[list] = None,
             "host_of": _host_of,
         },
     )
+    recipe = _is_recipe_query(q)
     data = await fast_llm_json(
         instruction, max_tokens=max_tokens,
-        endpoint_timeout=35.0 if _is_recipe_query(q) else None,
+        endpoint_timeout=35.0 if recipe else None,
+        prefer="deepseek" if recipe else None,
     )
 
     def summarised_items(indices=None):
