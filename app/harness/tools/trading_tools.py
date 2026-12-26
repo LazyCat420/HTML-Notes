@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Literal, Optional, Tuple
 from pydantic import BaseModel, Field
 
 from app.harness.hooks import CommittedWidget, HarnessTurnContext
-from app.harness.hydration import commit_widget_to_canvas
+from app.harness.hydration import claim_and_commit_widget, commit_widget_to_canvas
 from app.harness.registry import EmptyToolArgs, ToolRegistry, ToolSpec, tool_registry
 from app.services.hub.trading_hub import trading_hub
 
@@ -180,31 +180,23 @@ async def _market_briefing(args: MarketBriefingArgs, ctx: HarnessTurnContext) ->
 
         card_cfg = await _build_briefing_card_cfg(brief, args.limit)
         target_id = resolve_or_reserve_widget_id(ctx, "data_card", card_cfg, "market-briefing")
-        if ctx.try_claim_widget_slot(target_id):
-            committed = False
-            try:
-                rid, evt, wtype, final_cfg = await commit_widget_to_canvas(
-                    ctx.session_id,
-                    "data_card",
-                    card_cfg,
-                    widget_id=target_id,
-                    req_seq=ctx.req_seq,
-                    user_message=ctx.user_message,
-                )
-                committed = bool(evt)
-            finally:
-                if not committed:
-                    ctx.release_widget_slot(target_id)
-            if evt:
-                ctx.canvas_mutated = True
-                ctx.record_committed_widget(
-                    CommittedWidget(widget_id=rid, widget_type=wtype, title=final_cfg.get("title", "Market Briefing"), config=final_cfg)
-                )
-                ctx.emit_raw_sse(evt)
-                brief["canvas_widget_id"] = rid
-                brief["canvas_note"] = (
-                    f"Already mounted on canvas as widget_id='{rid}'; do not call canvas_upsert_widget again for this briefing."
-                )
+        rid, evt, wtype, final_cfg, claimed = await claim_and_commit_widget(
+            ctx,
+            "data_card",
+            card_cfg,
+            widget_id=target_id,
+            commit_fn=commit_widget_to_canvas,
+        )
+        if claimed and evt:
+            ctx.canvas_mutated = True
+            ctx.record_committed_widget(
+                CommittedWidget(widget_id=rid, widget_type=wtype, title=final_cfg.get("title", "Market Briefing"), config=final_cfg)
+            )
+            ctx.emit_raw_sse(evt)
+            brief["canvas_widget_id"] = rid
+            brief["canvas_note"] = (
+                f"Already mounted on canvas as widget_id='{rid}'; do not call canvas_upsert_widget again for this briefing."
+            )
     return brief
 
 
@@ -222,31 +214,23 @@ async def _stock_analysis(args: StockAnalysisArgs, ctx: HarnessTurnContext) -> D
     snap = intel.pop("stock_card_snapshot", None)
     if args.place_card and isinstance(snap, dict) and not snap.get("is_error"):
         target_id = resolve_or_reserve_widget_id(ctx, "stock_card", {"symbol": intel["symbol"]}) or f"stock-{intel['symbol'].lower()}"
-        if ctx.try_claim_widget_slot(target_id):
-            committed = False
-            try:
-                rid, evt, wtype, final_cfg = await commit_widget_to_canvas(
-                    ctx.session_id,
-                    "stock_card",
-                    snap,
-                    widget_id=target_id,
-                    req_seq=ctx.req_seq,
-                    user_message=ctx.user_message,
-                )
-                committed = bool(evt)
-            finally:
-                if not committed:
-                    ctx.release_widget_slot(target_id)
-            if evt:
-                ctx.canvas_mutated = True
-                ctx.record_committed_widget(
-                    CommittedWidget(widget_id=rid, widget_type=wtype, title=final_cfg.get("name") or intel["symbol"], config=final_cfg)
-                )
-                ctx.emit_raw_sse(evt)
-                intel["canvas_widget_id"] = rid
-                intel["canvas_note"] = (
-                    f"Already mounted stock_card on canvas as widget_id='{rid}'; do not call canvas_upsert_widget again for {intel['symbol']}."
-                )
+        rid, evt, wtype, final_cfg, claimed = await claim_and_commit_widget(
+            ctx,
+            "stock_card",
+            snap,
+            widget_id=target_id,
+            commit_fn=commit_widget_to_canvas,
+        )
+        if claimed and evt:
+            ctx.canvas_mutated = True
+            ctx.record_committed_widget(
+                CommittedWidget(widget_id=rid, widget_type=wtype, title=final_cfg.get("name") or intel["symbol"], config=final_cfg)
+            )
+            ctx.emit_raw_sse(evt)
+            intel["canvas_widget_id"] = rid
+            intel["canvas_note"] = (
+                f"Already mounted stock_card on canvas as widget_id='{rid}'; do not call canvas_upsert_widget again for {intel['symbol']}."
+            )
     return intel
 
 
@@ -278,24 +262,15 @@ async def _mount_crypto_card(snap: Dict[str, Any], cid: str, ctx: HarnessTurnCon
     from app.harness.tools.canvas_tools import register_widget_reservations, resolve_or_reserve_widget_id
 
     target_id = resolve_or_reserve_widget_id(ctx, "crypto_card", snap) or f"crypto-{cid}"
-    if not ctx.try_claim_widget_slot(target_id):
-        return None
-    committed = False
-    try:
-        rid, evt, wtype, final_cfg = await commit_widget_to_canvas(
-            ctx.session_id,
-            "crypto_card",
-            snap,
-            widget_id=target_id,
-            req_seq=ctx.req_seq,
-            user_message=ctx.user_message,
-            already_hydrated=True,
-        )
-        committed = bool(evt)
-    finally:
-        if not committed:
-            ctx.release_widget_slot(target_id)
-    if not evt:
+    rid, evt, wtype, final_cfg, claimed = await claim_and_commit_widget(
+        ctx,
+        "crypto_card",
+        snap,
+        widget_id=target_id,
+        already_hydrated=True,
+        commit_fn=commit_widget_to_canvas,
+    )
+    if not (claimed and evt):
         return None
     register_widget_reservations(ctx, wtype, final_cfg, rid)
     ctx.canvas_mutated = True

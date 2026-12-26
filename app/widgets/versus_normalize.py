@@ -209,12 +209,17 @@ def normalize_versus_card_config(config: dict) -> dict:
     raw_rows_all = cfg.get("rows") if isinstance(cfg.get("rows"), list) else []
     has_side_metrics = any(_side_has_metrics(s) for s in raw_sides)
     has_list_aliases = any(isinstance(cfg.get(k), list) and cfg.get(k) for k in ("items", "criteria", "points", "comparisons"))
+    has_unresolved_winner = (
+        cfg.get("winner") is not None
+        and not any(isinstance(r, dict) and r.get("winner") is not None for r in raw_rows_all)
+    )
     if (
         len(entities) >= 2
         and raw_rows_all
         and all(_is_canonical_versus_row(r, len(entities)) for r in raw_rows_all)
         and not has_side_metrics
         and not has_list_aliases
+        and not has_unresolved_winner
         and not any(isinstance(cfg.get(k), dict) for k, _ in _VERSUS_TOP_DICT_FIELDS)
     ):
         out = dict(cfg)

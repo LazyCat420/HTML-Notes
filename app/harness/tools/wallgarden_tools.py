@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field
 
 from app.harness.hooks import CommittedWidget, HarnessTurnContext
-from app.harness.hydration import commit_widget_to_canvas
+from app.harness.hydration import claim_and_commit_widget, commit_widget_to_canvas
 from app.harness.registry import ToolRegistry, ToolSpec, tool_registry
 from app.services.hub.wallgarden_hub import wallgarden_hub
 
@@ -74,23 +74,14 @@ async def _mount_crt_player(ctx: HarnessTurnContext, videos: list, query: str) -
             if (v.get("video_id") or v.get("id"))
         ],
     }
-    if not ctx.try_claim_widget_slot("youtube-player"):
-        return None
-    committed = False
-    try:
-        rid, evt, wtype, final_cfg = await commit_widget_to_canvas(
-            ctx.session_id,
-            "youtube_player",
-            cfg,
-            widget_id="youtube-player",
-            req_seq=ctx.req_seq,
-            user_message=ctx.user_message,
-        )
-        committed = bool(evt)
-    finally:
-        if not committed:
-            ctx.release_widget_slot("youtube-player")
-    if evt:
+    rid, evt, wtype, final_cfg, claimed = await claim_and_commit_widget(
+        ctx,
+        "youtube_player",
+        cfg,
+        widget_id="youtube-player",
+        commit_fn=commit_widget_to_canvas,
+    )
+    if claimed and evt:
         ctx.canvas_mutated = True
         ctx.record_committed_widget(
             CommittedWidget(widget_id=rid, widget_type=wtype, title=final_cfg.get("title", "YouTube"), config=final_cfg)

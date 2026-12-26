@@ -34,7 +34,7 @@ _WEATHER_STRICT_RE = re.compile(
     r"|\bcheck\s+(?:the\s+)?temperatures?\b",
     re.I,
 )
-_LOCATION_TEMP_RE = re.compile(r"\btemperatures?\s+(?:in|at)\s+[a-z]{2,}\b", re.I)
+_LOCATION_TEMP_RE = re.compile(r"\btemperatures?\s+(?:in|at|for)\s+[a-z]{2,}\b", re.I)
 _APOSTROPHE_TRANS = str.maketrans({"\u2018": "'", "\u2019": "'", "\u02bc": "'", "`": "'"})
 _NEGATED_TARGET = (
     r"(?:(?:a|an|the|any|more|another|me|us|my|stock|crypto|price|market|top|latest)\s+){0,3}"

@@ -103,20 +103,23 @@ def check_widget_restrictions(
             f"bare widget hijack: {wtypes} with {prose_chars} prose chars" if only_bare else "ok")
 
 
-_TRACK_RESOURCE_KEYS = ("path", "id", "url", "src", "video_id", "stream_url")
 _SERVINGS_RE = re.compile(
     r"(?i)\b(?:serves|yields?|makes)\s+(\d+(?:\.\d+)?)\b|\b(\d+(?:\.\d+)?)\s+servings?\b"
 )
-_LEADING_QTY_RE = re.compile(r"^\s*(?:[-*•]\s*)?(\d+(?:\.\d+)?|\d+\s*/\s*\d+|[½¼¾⅓⅔])")
+_LEADING_QTY_RE = re.compile(
+    r"^\s*(?:[-*•]\s*)?(\d+\s+\d+\s*/\s*\d+|\d+\s*/\s*\d+|\d+\s*[½¼¾⅓⅔]|[½¼¾⅓⅔]|\d+(?:\.\d+)?)"
+)
 _FRAC_MAP = {"½": 0.5, "¼": 0.25, "¾": 0.75, "⅓": 1 / 3, "⅔": 2 / 3}
 
 
 def _track_has_resource(track: Any) -> bool:
-    if isinstance(track, str):
-        return bool(track.strip())
+    """Align with widgets.js asTrack: local needs path/id; YouTube needs id/youtubeId/youtube:// track_id."""
     if not isinstance(track, dict):
         return False
-    return any(isinstance(track.get(k), str) and track[k].strip() for k in _TRACK_RESOURCE_KEYS)
+    if any(isinstance(track.get(k), str) and track[k].strip() for k in ("path", "id", "youtubeId", "video_id")):
+        return True
+    tid = track.get("track_id")
+    return isinstance(tid, str) and tid.strip().lower().startswith("youtube://") and len(tid.strip()) > len("youtube://")
 
 
 def music_widget_has_payload(parsed: Dict[str, Any], json_object_fn: Callable[[str], Optional[Dict[str, Any]]]) -> bool:
@@ -229,8 +232,10 @@ def _financial_card_has_data(
             continue
         if chart_config_has_data_fn and chart_config_has_data_fn(cfg):
             return True
-        if any(isinstance(cfg.get(k), (int, float)) and not isinstance(cfg.get(k), bool)
-               for k in ("price", "change_pct", "last_price", "current_price")):
+        if any(
+            isinstance(cfg.get(k), (int, float)) and not isinstance(cfg.get(k), bool) and cfg[k] > 0
+            for k in ("price", "last_price", "current_price")
+        ):
             return True
     return False
 
@@ -299,14 +304,26 @@ def check_comparison_gates(
 
 
 def _parse_qty_token(tok: str) -> Optional[float]:
-    t = (tok or "").strip()
+    t = re.sub(r"\s+", " ", (tok or "").strip())
+    if not t:
+        return None
     if t in _FRAC_MAP:
         return _FRAC_MAP[t]
+    for sym, fval in _FRAC_MAP.items():
+        if t.endswith(sym):
+            head = t[: -len(sym)].strip()
+            try:
+                return (float(head) if head else 0.0) + fval
+            except ValueError:
+                return None
     if "/" in t:
-        parts = t.split("/", 1)
+        parts = t.split()
         try:
-            den = float(parts[1])
-            return float(parts[0]) / den if den else None
+            if len(parts) == 2 and "/" in parts[1]:
+                num, den = parts[1].split("/", 1)
+                return float(parts[0]) + (float(num) / float(den) if float(den) else 0.0)
+            num, den = t.replace(" ", "").split("/", 1)
+            return float(num) / float(den) if float(den) else None
         except ValueError:
             return None
     try:
@@ -347,9 +364,10 @@ def check_followup_gates(
     if expect_doubled_yield and prev_parsed is not None:
         prev_serv, prev_qty = _extract_yield_signals(prev_parsed)
         cur_serv, cur_qty = _extract_yield_signals(parsed)
-        serv_ok = bool(prev_serv and cur_serv and cur_serv >= prev_serv * 1.5)
-        qty_ok = bool(prev_qty > 0 and cur_qty >= prev_qty * 1.4)
-        doubled = serv_ok or qty_ok
+        if prev_serv and cur_serv:
+            doubled = cur_serv >= prev_serv * 1.8
+        else:
+            doubled = bool(prev_qty > 0 and cur_qty >= prev_qty * 1.8)
         add("doubled_yield", doubled,
             f"servings {prev_serv}->{cur_serv}, qty_sum {prev_qty:.2f}->{cur_qty:.2f}")
 

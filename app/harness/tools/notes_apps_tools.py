@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
 from app.harness.hooks import CommittedWidget, HarnessTurnContext
-from app.harness.hydration import commit_widget_to_canvas
+from app.harness.hydration import claim_and_commit_widget, commit_widget_to_canvas
 from app.harness.registry import EmptyToolArgs, ToolRegistry, ToolSpec, tool_registry
 
 
@@ -225,25 +225,18 @@ async def _park_destructive_action(args: AppsExecuteActionArgs, ctx: HarnessTurn
     pending_id = park_pending_action(args.app_id, args.action, args.params)
     cfg = build_action_confirm_config(args.app_id, args.action, args.params, pending_id)
     confirm_id = f"confirm-{pending_id[:8]}"
-    if not ctx.try_claim_widget_slot(confirm_id):
+    rid, evt, wtype, final_cfg, claimed = await claim_and_commit_widget(
+        ctx,
+        "action_confirm",
+        cfg,
+        widget_id=confirm_id,
+        commit_fn=commit_widget_to_canvas,
+    )
+    if not claimed:
         return {
             "is_error": True,
             "error": f"Cannot mount confirmation card for '{args.app_id}.{args.action}': turn widget limit reached.",
         }
-    committed = False
-    try:
-        rid, evt, wtype, final_cfg = await commit_widget_to_canvas(
-            ctx.session_id,
-            "action_confirm",
-            cfg,
-            widget_id=confirm_id,
-            req_seq=ctx.req_seq,
-            user_message=ctx.user_message,
-        )
-        committed = bool(evt)
-    finally:
-        if not committed:
-            ctx.release_widget_slot(confirm_id)
     if not evt:
         return {
             "is_error": True,
