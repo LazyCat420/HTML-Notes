@@ -43,62 +43,51 @@ class HedgeOutcome:
     elapsed_ms: int = 0
 
 
-async def run_hedged_attempts(
-    attempts: List[Tuple[str, str]],
+async def _cancel_tasks(tasks: List[Optional[asyncio.Task[Any]]]) -> None:
+    still_open = [t for t in tasks if t is not None and not t.done()]
+    for task in still_open:
+        task.cancel()
+    if still_open:
+        await asyncio.gather(*still_open, return_exceptions=True)
+
+
+async def _race_hedged_pair(
+    primary: Tuple[str, str],
+    backup: Tuple[str, str],
     runner: Callable[[str, str], Awaitable[List[Any]]],
     retryable_exc: type[Exception],
-    *,
-    hedge_delay_s: Optional[float] = None,
-) -> HedgeOutcome:
-    """Race primary + hedged backup across `attempts`; cancel the loser on first valid result."""
-    if not attempts:
-        raise retryable_exc("No local vLLM attempts available")
-
-    delay = resolve_hedge_delay_s(hedge_delay_s)
-    t0 = time.monotonic()
+    delay: float,
+    t0: float,
+) -> Tuple[Optional[HedgeOutcome], str, str]:
+    """Race primary + delayed backup; return `(outcome_or_none, last_error, failover_reason)`."""
+    primary_base, primary_model = primary
+    backup_base, backup_model = backup
     last_error = NO_ENDPOINT_ERROR
-
-    # Fast path: single candidate or hedging disabled
-    if len(attempts) == 1:
-        base, model = attempts[0]
-        events = await runner(base, model)
-        return HedgeOutcome(
-            events=events,
-            winning_base=base,
-            winning_model=model,
-            hedged=False,
-            elapsed_ms=int((time.monotonic() - t0) * 1000),
-        )
-
-    # Hedged pair: primary = attempts[0], backup = attempts[1]; remaining attempts are sequential fallbacks.
-    primary_base, primary_model = attempts[0]
-    backup_base, backup_model = attempts[1]
-    hedged = False
     failover_reason = ""
-
     primary_task: asyncio.Task[List[Any]] = asyncio.create_task(runner(primary_base, primary_model))
     backup_task: Optional[asyncio.Task[List[Any]]] = None
 
     try:
-        # Wait up to `delay` for primary to finish cleanly before firing the backup.
         done, _ = await asyncio.wait({primary_task}, timeout=delay)
         if primary_task in done:
             try:
                 events = primary_task.result()
-                return HedgeOutcome(
-                    events=events,
-                    winning_base=primary_base,
-                    winning_model=primary_model,
-                    hedged=False,
-                    elapsed_ms=int((time.monotonic() - t0) * 1000),
+                return (
+                    HedgeOutcome(
+                        events=events,
+                        winning_base=primary_base,
+                        winning_model=primary_model,
+                        hedged=False,
+                        elapsed_ms=int((time.monotonic() - t0) * 1000),
+                    ),
+                    last_error,
+                    failover_reason,
                 )
             except retryable_exc as e:
                 failover_reason = str(e)
                 last_error = failover_reason
                 logger.warning("Hedge primary failed fast (%s); escalating to %s", primary_base, backup_base)
 
-        # Launch hedged backup (either primary is still slow or primary already failed retryably).
-        hedged = True
         backup_task = asyncio.create_task(runner(backup_base, backup_model))
         pending: set[asyncio.Task[List[Any]]] = {backup_task}
         if not primary_task.done():
@@ -119,28 +108,56 @@ async def run_hedged_attempts(
                         failover_reason = err_msg
                     logger.warning("Hedged attempt failed (%s): %s", t_base, err_msg)
                     continue
-                # Winner! Cancel any remaining in-flight task.
-                for loser in pending:
-                    loser.cancel()
-                if pending:
-                    await asyncio.gather(*pending, return_exceptions=True)
-                return HedgeOutcome(
-                    events=events,
-                    winning_base=t_base,
-                    winning_model=t_model,
-                    hedged=hedged,
-                    failover_reason=failover_reason,
-                    elapsed_ms=int((time.monotonic() - t0) * 1000),
+                await _cancel_tasks(list(pending))
+                return (
+                    HedgeOutcome(
+                        events=events,
+                        winning_base=t_base,
+                        winning_model=t_model,
+                        hedged=True,
+                        failover_reason=failover_reason,
+                        elapsed_ms=int((time.monotonic() - t0) * 1000),
+                    ),
+                    last_error,
+                    failover_reason,
                 )
     finally:
-        for task in (primary_task, backup_task):
-            if task is not None and not task.done():
-                task.cancel()
-        still_open = [t for t in (primary_task, backup_task) if t is not None and not t.done()]
-        if still_open:
-            await asyncio.gather(*still_open, return_exceptions=True)
+        await _cancel_tasks([primary_task, backup_task])
 
-    # Sequential failover across any remaining candidates beyond the hedged pair.
+    return None, last_error, failover_reason
+
+
+async def run_hedged_attempts(
+    attempts: List[Tuple[str, str]],
+    runner: Callable[[str, str], Awaitable[List[Any]]],
+    retryable_exc: type[Exception],
+    *,
+    hedge_delay_s: Optional[float] = None,
+) -> HedgeOutcome:
+    """Race primary + hedged backup across `attempts`; cancel the loser on first valid result."""
+    if not attempts:
+        raise retryable_exc("No local vLLM attempts available")
+
+    delay = resolve_hedge_delay_s(hedge_delay_s)
+    t0 = time.monotonic()
+
+    if len(attempts) == 1:
+        base, model = attempts[0]
+        events = await runner(base, model)
+        return HedgeOutcome(
+            events=events,
+            winning_base=base,
+            winning_model=model,
+            hedged=False,
+            elapsed_ms=int((time.monotonic() - t0) * 1000),
+        )
+
+    outcome, last_error, failover_reason = await _race_hedged_pair(
+        attempts[0], attempts[1], runner, retryable_exc, delay, t0
+    )
+    if outcome is not None:
+        return outcome
+
     for base, model in attempts[2:]:
         try:
             events = await runner(base, model)

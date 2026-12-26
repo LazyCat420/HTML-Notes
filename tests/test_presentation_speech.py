@@ -66,3 +66,24 @@ def test_trim_spoken_summary_enforces_sentence_and_word_limits():
     assert clamped.endswith("…")
     assert trim_spoken_summary(text, max_sentences=0) == ""
     assert trim_spoken_summary(text, max_words=0) == ""
+
+
+def test_trim_spoken_summary_prefers_complete_first_sentence_and_strips_dangling_tail():
+    two_sentences = (
+        "Crisp homemade pizza baked until golden and bubbly in minutes. "
+        "Serve immediately with fresh basil, extra virgin olive oil, grated parmesan, "
+        "and crushed red pepper flakes on top for extra flavor."
+    )
+    assert trim_spoken_summary(two_sentences, max_words=25) == (
+        "Crisp homemade pizza baked until golden and bubbly in minutes."
+    )
+
+    single_long = (
+        "Simmer the crushed tomatoes gently with garlic, basil, olive oil, sea salt, "
+        "black pepper, and oregano over low heat until the sauce thickens and "
+        "becomes rich, fragrant, and ready for stretching over your dough."
+    )
+    clamped = trim_spoken_summary(single_long, max_words=24)
+    assert clamped.endswith("…")
+    last_word = clamped.rstrip("…").split()[-1].lower()
+    assert last_word not in {"and", "or", "but", "the", "with", "to", "of", "for"}

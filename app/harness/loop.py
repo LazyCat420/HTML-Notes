@@ -17,6 +17,7 @@ from typing import Any, AsyncGenerator, Dict, List, Optional, Tuple
 from app.harness.hooks import HarnessTurnContext, HookPipeline, _needs_fallback_synthesis, _serialize_tool_payload
 from app.harness.json_repair import (
     clean_spoken_reply,
+    could_be_incomplete_tool_json,
     extract_inline_tool_calls,
     looks_like_tool_markup,
     offered_tool_names,
@@ -172,8 +173,9 @@ def _fast_finish_spoken(
         (w.spoken_summary for w in reversed(candidates) if w.turn_complete and w.spoken_summary),
         "",
     )
-    if spoken and not _needs_fallback_synthesis(spoken, ctx):
-        return clean_spoken_reply(spoken)
+    cleaned = clean_spoken_reply(spoken)
+    if cleaned and not _needs_fallback_synthesis(cleaned, ctx):
+        return cleaned
     return ""
 
 
@@ -205,7 +207,7 @@ class AgentHarness:
         if rejection is not None:
             parsed_args, parse_err = parse_llm_json_object(raw_args)
             safe_args = parsed_args if (parse_err is None and isinstance(parsed_args, dict)) else {}
-            final_res = await self.hooks.post_tool(ctx, tool_name, safe_args, rejection)
+            final_res = await self.hooks.post_tool(ctx, tool_name, safe_args, rejection, consumed_budget=False)
             return call_id, tool_name, safe_args, final_res
 
         args_dict = validated.model_dump(mode="json")
@@ -254,7 +256,11 @@ class AgentHarness:
                     continue
                 state.buffer.append(ev.text)
                 joined_buf = "".join(state.buffer)
-                if len(joined_buf) > threshold:
+                if (
+                    len(joined_buf) > threshold
+                    and not looks_like_tool_markup(joined_buf)
+                    and not could_be_incomplete_tool_json(joined_buf)
+                ):
                     state.buffer_flushed = True
                     state.streamed_live = True
                     state.buffer.clear()
@@ -352,12 +358,12 @@ class AgentHarness:
             return None
         if not (ctx.canvas_mutated and ctx.committed_widgets):
             return openai_tools
+        # Cap multi-widget turns at 2 committed widgets BEFORE checking tool errors
+        # so a failed follow-up call cannot reopen tools once the cap is reached.
+        if len(ctx.committed_widgets) >= ctx.max_turn_widgets:
+            return None
         if ctx.tool_history and ctx.tool_history[-1].is_error:
             return openai_tools
-        # Cap multi-widget turns at 2 committed widgets; after the first widget, drop
-        # open-ended web-research tools so single-card turns finish fast while 2-card asks still work.
-        if len(ctx.committed_widgets) >= 2:
-            return None
         filtered = [t for t in openai_tools if t.get("function", {}).get("name") not in _RESEARCH_LOOP_TOOLS]
         return filtered or None
 
@@ -388,6 +394,16 @@ class AgentHarness:
             for iteration in range(ctx.max_iterations):
                 state = _IterationState()
                 iter_tools = self._select_iter_tools(ctx, openai_tools, iteration)
+                if iter_tools is None and len(ctx.committed_widgets) >= 2 and iteration < (ctx.max_iterations - 1):
+                    # Use role="user" rather than a second role="system" message so vLLM Jinja templates accept it.
+                    messages.append({
+                        "role": "user",
+                        "content": (
+                            "The 2-widget canvas limit for this turn is reached and tools are now disabled. "
+                            "Write a concise final comparison or summary directly in 1-2 short sentences "
+                            "without announcing or attempting to create another card."
+                        ),
+                    })
                 async for line in self._stream_iteration(ctx, messages, iter_tools, state):
                     yield line
 

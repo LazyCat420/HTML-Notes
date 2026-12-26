@@ -62,6 +62,9 @@ def _requested_range(text: str) -> Optional[str]:
     """Return range tag, "" for none, or None for an unsupported/ambiguous window."""
     from app.services.finance import _range_from_message
     return _range_from_message(text, default="")
+_EXPLICIT_FIVE_DAY_RE = re.compile(r"\b(?:5|five)\s*[- ]?\s*days?\b|\b5\s*d\b", re.I)
+
+
 def _chart_range(text: str, spec_type: str) -> Optional[str]:
     """Normalize a requested range; None defers unsupported/explicit windows."""
     import app.main as main
@@ -70,6 +73,8 @@ def _chart_range(text: str, spec_type: str) -> Optional[str]:
         return None
     if spec_type == "crypto":
         if requested:
+            if requested == "5d" and _EXPLICIT_FIVE_DAY_RE.search(text or ""):
+                return None
             requested = _CRYPTO_RANGE_ALIASES.get(requested, requested)
             return requested if requested in getattr(main, "_CRYPTO_RANGES", {}) else None
         return ""
@@ -222,7 +227,7 @@ async def _prepare_canvas_skill(
 _first_sentences = first_sentences
 def _sentence(text: str) -> str:
     text = (text or "").strip()
-    return text + "." if text and text[-1] not in ".!?" else text
+    return text + "." if text and text[-1] not in ".!?…" else text
 def _chart_title(cfg: Dict[str, Any]) -> str:
     return str(cfg.get("title") or cfg.get("name") or cfg.get("symbol") or "").strip()
 def _currency_symbol(code: Any) -> str:
@@ -264,7 +269,7 @@ def _canvas_reply(
 ) -> str:
     name = skill["skill"]
     if name == "recipe":
-        overview = str(cfg.get("subtitle") or cfg.get("overview") or "").strip()
+        overview = str(cfg.get("overview") or cfg.get("subtitle") or "").strip()
         if overview:
             spoken = trim_spoken_summary(overview)
             if spoken:

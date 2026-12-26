@@ -343,3 +343,49 @@ def test_recipe_reply_speaks_overview_not_ingredients():
     assert "Ingredients" not in reply
     assert "flaky crust" in reply
     assert len(reply.split()) <= 26
+
+
+def test_restored_stock_ranges_parse_and_classify():
+    from app.harness import jarvis_skills as js
+    from app.services.finance import _range_from_message
+
+    for phrase, expected in (
+        ("NVDA 5d chart", "5d"),
+        ("AAPL 5y chart", "5y"),
+        ("MSFT 10 years", "10y"),
+        ("MSFT 10y chart", "10y"),
+        ("show me a chart of NVDA over the last five years", "5y"),
+    ):
+        assert _range_from_message(phrase, default="") == expected, phrase
+        skill = js.classify(phrase)
+        assert skill is not None and skill["spec_type"] == "stock", phrase
+        assert skill["range"] == expected, (phrase, skill)
+
+
+def test_recipe_reply_prefers_full_overview_over_truncated_subtitle():
+    from app.harness import jarvis_skills as js
+
+    cfg = {
+        "title": "Homemade Pizza",
+        "subtitle": "Crisp homemade pizza baked until golden, bu",
+        "overview": (
+            "Crisp homemade pizza baked until golden and bubbly. "
+            "Topped with crushed San Marzano tomatoes, fresh mozzarella, and basil leaves."
+        ),
+    }
+    reply = js._canvas_reply({"skill": "recipe"}, "data_card", cfg, "pizza recipe")
+    assert "bu." not in reply
+    assert not reply.endswith("….")
+    assert reply == cfg["overview"]
+
+    long_cfg = {
+        "title": "Homemade Pizza",
+        "subtitle": "Crisp homemade pizza baked until golden, bu",
+        "overview": (
+            "Crisp homemade pizza baked until golden and bubbly. "
+            "Topped with crushed San Marzano tomatoes, fresh mozzarella, fragrant basil leaves, "
+            "extra virgin olive oil, and flaky sea salt straight from the hot oven."
+        ),
+    }
+    long_reply = js._canvas_reply({"skill": "recipe"}, "data_card", long_cfg, "pizza recipe")
+    assert long_reply == "Crisp homemade pizza baked until golden and bubbly."

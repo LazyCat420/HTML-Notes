@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
 from app.harness.hooks import CommittedWidget, HarnessTurnContext
-from app.harness.hydration import commit_widget_to_canvas
+from app.harness.hydration import claim_and_commit_widget, commit_widget_to_canvas
 from app.harness.registry import EmptyToolArgs, ToolRegistry, ToolSpec, tool_registry
 
 
@@ -214,22 +214,39 @@ async def _apps_open(args: AppsOpenArgs, ctx: HarnessTurnContext) -> Dict[str, A
 async def _park_destructive_action(args: AppsExecuteActionArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
     from app.services.app_actions import build_action_confirm_config, park_pending_action
 
+    if ctx.remaining_widget_slots() < 1:
+        return {
+            "is_error": True,
+            "error": (
+                f"Cannot mount confirmation card for '{args.app_id}.{args.action}': "
+                f"turn widget limit reached ({ctx.max_turn_widgets} widgets already mounted)."
+            ),
+        }
     pending_id = park_pending_action(args.app_id, args.action, args.params)
     cfg = build_action_confirm_config(args.app_id, args.action, args.params, pending_id)
-    rid, evt, wtype, final_cfg = await commit_widget_to_canvas(
-        ctx.session_id,
+    confirm_id = f"confirm-{pending_id[:8]}"
+    rid, evt, wtype, final_cfg, claimed = await claim_and_commit_widget(
+        ctx,
         "action_confirm",
         cfg,
-        widget_id=f"confirm-{pending_id[:8]}",
-        req_seq=ctx.req_seq,
-        user_message=ctx.user_message,
+        widget_id=confirm_id,
+        commit_fn=commit_widget_to_canvas,
     )
-    if evt:
-        ctx.canvas_mutated = True
-        ctx.committed_widgets.append(
-            CommittedWidget(widget_id=rid, widget_type=wtype, title=final_cfg.get("title", "Confirm"), config=final_cfg)
-        )
-        ctx.emit_raw_sse(evt)
+    if not claimed:
+        return {
+            "is_error": True,
+            "error": f"Cannot mount confirmation card for '{args.app_id}.{args.action}': turn widget limit reached.",
+        }
+    if not evt:
+        return {
+            "is_error": True,
+            "error": f"Failed to mount confirmation card for '{args.app_id}.{args.action}'.",
+        }
+    ctx.canvas_mutated = True
+    ctx.record_committed_widget(
+        CommittedWidget(widget_id=rid, widget_type=wtype, title=final_cfg.get("title", "Confirm"), config=final_cfg)
+    )
+    ctx.emit_raw_sse(evt)
     return {
         "confirmation_required": True,
         "pending_id": pending_id,

@@ -109,11 +109,21 @@ def test_score_news_distinguishes_publisher_links_from_google_stubs():
         "Today's top stories cover markets, technology and world events in detail. " * 2
     ).strip()
 
+    clean_ok = score_quality(
+        "news for the day please", _news_html(long_summary, links=3, stubs=0)
+    )
+    assert clean_ok["passed"] is True
+    assert _check(clean_ok, "links_3")["passed"]
+    assert _check(clean_ok, "no_stub_links")["passed"]
+    assert clean_ok["metrics"]["publisher_link_count"] == 3
+    assert clean_ok["metrics"]["stub_link_count"] == 0
+
     mixed_ok = score_quality(
         "news for the day please", _news_html(long_summary, links=4, stubs=1)
     )
-    assert mixed_ok["passed"] is True
+    assert mixed_ok["passed"] is False
     assert _check(mixed_ok, "links_3")["passed"]
+    assert not _check(mixed_ok, "no_stub_links")["passed"]
     assert mixed_ok["metrics"]["publisher_link_count"] == 3
     assert mixed_ok["metrics"]["stub_link_count"] == 1
 

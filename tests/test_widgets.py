@@ -438,3 +438,182 @@ console.log(JSON.stringify({ afterSlider, afterMute, afterUnmute, rehydrated }))
     assert out["rehydrated"]["isMuted"] is False
     assert out["rehydrated"]["audioVolume"] == pytest.approx(0.35)
 
+
+@pytest.mark.asyncio
+async def test_versus_card_normalizes_left_right_shape_and_renders_versus_widget():
+    from app.harness.hydration import hydrate_widget_config
+
+    raw = {
+        "title": "FastAPI vs Litestar: High-Throughput SSE Streaming",
+        "left": {
+            "name": "FastAPI",
+            "description": "Mature framework built on Starlette and Pydantic.",
+            "pros": ["Huge ecosystem", "Built-in Pydantic integration"],
+            "cons": ["Manual SSE via StreamingResponse"],
+            "best_for": "Teams prioritizing ecosystem maturity.",
+        },
+        "right": {
+            "name": "Litestar",
+            "description": "Performance-first ASGI framework with native SSE.",
+            "pros": ["Built-in SSE support", "Lower per-request overhead"],
+            "cons": ["Smaller community"],
+            "best_for": "Performance-critical SSE streaming backends.",
+        },
+        "verdict": "Litestar edges out FastAPI for raw SSE throughput.",
+        "winner": "Litestar",
+    }
+    wtype, cfg = await hydrate_widget_config("versus_card", raw)
+    assert wtype == "versus_card"
+    assert [e["name"] for e in cfg["entities"]] == ["FastAPI", "Litestar"]
+    labels = [r["label"] for r in cfg["rows"]]
+    assert "Overview" in labels and "Pros" in labels and "Cons" in labels and "Best For" in labels
+    overall = next(r for r in cfg["rows"] if r["label"] == "Overall")
+    assert overall["winner"] == 1
+    assert cfg["verdict"] == raw["verdict"]
+
+    # Direct renderer call (without prior hydration) is also protected.
+    html = generate_widget_html("versus_card", "versus-1", raw)
+    assert "versus-widget" in html
+    assert "Not enough comparison data." not in html
+    assert "FastAPI" in html and "Litestar" in html
+    assert "Built-in SSE support" in html
+
+
+def test_versus_card_normalizes_ab_top_level_dicts_and_criteria_lists():
+    from app.widgets.factory import normalize_versus_card_config
+
+    ab_cfg = normalize_versus_card_config({
+        "title": "PostgreSQL vs SQLite",
+        "a": "PostgreSQL",
+        "b": "SQLite",
+        "pros": {"PostgreSQL": ["Concurrent writes"], "SQLite": ["Zero config"]},
+        "cons": {"left": ["Needs server"], "right": ["Single writer"]},
+        "criteria": [
+            {"label": "Deployment", "a": "Server process", "b": "Embedded file", "winner": "SQLite"},
+        ],
+    })
+    assert [e["name"] for e in ab_cfg["entities"]] == ["PostgreSQL", "SQLite"]
+    by_label = {r["label"]: r for r in ab_cfg["rows"]}
+    assert by_label["Pros"]["values"] == ["Concurrent writes", "Zero config"]
+    assert by_label["Cons"]["values"] == ["Needs server", "Single writer"]
+    assert by_label["Deployment"]["values"] == ["Server process", "Embedded file"]
+    assert by_label["Deployment"]["winner"] == 1
+
+    entity_keyed_rows = normalize_versus_card_config({
+        "title": "FastAPI vs Litestar",
+        "entities": ["FastAPI", "Litestar"],
+        "rows": [{"label": "SSE", "FastAPI": "Manual", "Litestar": "Built-in", "winner": "Litestar"}],
+    })
+    assert entity_keyed_rows["rows"] == [{"label": "SSE", "values": ["Manual", "Built-in"], "winner": 1}]
+
+
+def test_versus_card_catalog_and_tool_schema_document_contract():
+    from app.harness.hydration import WIDGET_CATALOG
+    from app.harness.tools.canvas_tools import CanvasUpsertWidgetArgs
+
+    entry = next(w for w in WIDGET_CATALOG if w["type"] == "versus_card")
+    assert "entities:" in entry["description"]
+    assert "rows:" in entry["description"]
+    assert "verdict?" in entry["description"]
+
+    cfg_desc = CanvasUpsertWidgetArgs.model_fields["config"].description or ""
+    assert "versus_card=" in cfg_desc
+    assert "entities:" in cfg_desc and "rows:" in cfg_desc
+
+
+@pytest.mark.asyncio
+async def test_crypto_report_degraded_no_name_error_and_word_boundary_subtitle(monkeypatch):
+    import app.config_builders as cb
+
+    async def fake_resolve(_msg):
+        return {"ref": "bitcoin", "name": "Bitcoin", "symbol": "BTC"}
+
+    async def fake_snap(_ref):
+        return {
+            "name": "Bitcoin", "symbol": "BTC", "price_str": "$95,000",
+            "change_pct": 2.4, "market_cap": "$1.9T", "market_cap_rank": 1,
+            "volume": "$40B", "ath": "$109,000", "ath_change_pct": -12.8,
+            "platforms": {}, "image": "",
+        }
+
+    async def fake_cg(_ref):
+        return {"description": {"en": "Decentralized digital currency."}}
+
+    async def fake_graph(_arg):
+        return None
+
+    async def fake_search(_q, limit=5):
+        return []
+
+    monkeypatch.setattr(cb.cryptolib, "resolve_crypto", fake_resolve)
+    monkeypatch.setattr(cb, "_crypto_snapshot", fake_snap)
+    monkeypatch.setattr(cb.cryptolib, "cg_coin", fake_cg)
+    monkeypatch.setattr(cb, "build_wallet_graph_config", fake_graph)
+    monkeypatch.setattr(cb, "web_search", fake_search)
+
+    # Degraded path: empty LLM response must not raise NameError on `coin_id`.
+    async def empty_llm(_prompt, **kw):
+        return None
+
+    monkeypatch.setattr(cb, "fast_llm_json", empty_llm)
+    degraded = await cb.build_crypto_report_config("bitcoin report")
+    assert degraded["subtitle"] == "Snapshot"
+    assert "Bitcoin" in degraded["answer"]
+
+    # Normal path: long overview clamps on a word boundary and preserves full `overview`.
+    long_overview = (
+        "Bitcoin remains the dominant decentralized asset with deep institutional liquidity, "
+        "strong long-term holder conviction, and recurring golden bull-market catalysts across global exchanges."
+    )
+
+    async def full_llm(_prompt, **kw):
+        return {
+            "title": "Bitcoin (BTC) — Report",
+            "overview": long_overview,
+            "answer": "## Snapshot\nBitcoin trades at $95,000.\n\n**Not financial advice.**",
+        }
+
+    monkeypatch.setattr(cb, "fast_llm_json", full_llm)
+    report = await cb.build_crypto_report_config("bitcoin report")
+    assert report["overview"] == long_overview
+    assert len(report["subtitle"]) <= 141
+    assert report["subtitle"].endswith("…")
+    assert not report["subtitle"].endswith("bu…")
+    # Word right before ellipsis must be a complete word from the overview.
+    last_word = report["subtitle"].rstrip("…").split()[-1].strip(".,;:")
+    assert last_word in long_overview.replace(",", "").replace(".", "").split()
+
+
+@pytest.mark.asyncio
+async def test_answer_config_word_boundary_subtitle_and_overview(monkeypatch):
+    import app.config_builders as cb
+
+    async def fake_answer_request(q, results, read_top, hooks):
+        return "prompt", 1000
+
+    long_overview = (
+        "Bake the sourdough loaf at 475F covered for twenty minutes until the crust turns deep golden, "
+        "bubbly, and aromatic with a crisp caramelized ear across the scored top."
+    )
+
+    async def fake_llm(prompt, **kw):
+        return {
+            "format": "recipe",
+            "title": "Sourdough Bread",
+            "overview": long_overview,
+            "answer": "## Ingredients\n- 500g flour\n## Steps\n1. Mix and bake at 475F.",
+            "sources": [0],
+        }
+
+    monkeypatch.setattr(cb, "_answer_request", fake_answer_request)
+    monkeypatch.setattr(cb, "fast_llm_json", fake_llm)
+    res = await cb.build_answer_config(
+        "sourdough bread recipe",
+        results=[{"title": "Sourdough", "url": "https://ex.com/bread", "snippet": "Flour and water."}],
+    )
+    assert res["overview"] == long_overview
+    assert len(res["subtitle"]) <= 141
+    assert res["subtitle"].endswith("…")
+    assert not res["subtitle"].endswith("bu…")
+
+

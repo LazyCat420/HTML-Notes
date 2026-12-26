@@ -48,6 +48,7 @@ class CanvasUpsertWidgetArgs(BaseModel):
         description=(
             "Widget payload JSON object (hydrated server-side). Common shapes: "
             "data_card={title, overview, answer, items:[{title,url,description}]}; "
+            "versus_card={title, subtitle?, entities:[{name, caption?, image?}], rows:[{label, values:[...], winner?: 0|1|null}], verdict?}; "
             "checklist={title, items:[str]}; table={title, columns:[str], rows:[[...]]}; "
             "stock_card={symbol}; youtube_player={video_id, title, query}."
         ),
@@ -229,20 +230,27 @@ def resolve_or_reserve_widget_id(
 
 
 async def _canvas_upsert_widget(args: CanvasUpsertWidgetArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
-    from app.harness.hydration import hydrate_widget_config
+    from app.harness.hydration import claim_and_commit_widget, hydrate_widget_config
 
     wtype, hydrated_cfg = await hydrate_widget_config(args.widget_type, args.config, query_hint=ctx.user_message)
     # Reconcile canonical identity AFTER single hydration pass so concurrent BTC + bitcoin calls merge onto one ID.
     target_widget_id = resolve_or_reserve_widget_id(ctx, wtype, hydrated_cfg, args.widget_id)
-    rid, evt, wtype, cfg = await commit_widget_to_canvas(
-        ctx.session_id,
+    rid, evt, wtype, cfg, claimed = await claim_and_commit_widget(
+        ctx,
         wtype,
         hydrated_cfg,
         widget_id=target_widget_id,
-        req_seq=ctx.req_seq,
-        user_message=ctx.user_message,
         already_hydrated=True,
+        commit_fn=commit_widget_to_canvas,
     )
+    if not claimed:
+        return {
+            "is_error": True,
+            "error": (
+                f"Turn widget limit reached ({ctx.max_turn_widgets} widgets already mounted). "
+                "Update an existing widget by widget_id or summarize directly in chat."
+            ),
+        }
     if not evt:
         return {"is_error": True, "error": f"Failed to commit widget '{wtype}' to canvas."}
     register_widget_reservations(ctx, wtype, cfg, rid)

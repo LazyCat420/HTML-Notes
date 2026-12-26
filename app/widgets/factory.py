@@ -2272,14 +2272,14 @@ def render_timeline(widget_id: str, config: dict) -> str:
     """
 
 
-def render_versus_card(widget_id: str, config: dict) -> str:
-    """Side-by-side comparison of 2-4 entities with aligned stat rows and
-    winner highlighting — the answer shape for 'X vs Y, which is better'.
-    Before this, comparisons were a text-only Markdown table with no per-row
-    winner marking and no verdict line.
+from app.widgets.versus_normalize import normalize_versus_card_config
 
-    Contract: {title, subtitle?, icon?, entities:[{name, caption?, image?}],
-    rows:[{label, values:[…], winner?: idx|null}], verdict?}."""
+
+def render_versus_card(widget_id: str, config: dict) -> str:
+    """Side-by-side comparison of 2-4 entities with aligned stat rows and winner highlighting.
+
+    Contract: {title, subtitle?, icon?, entities:[{name, caption?, image?}], rows:[{label, values:[…], winner?: idx|null}], verdict?}."""
+    config = normalize_versus_card_config(config)
     title = config.get("title", "Comparison")
     subtitle = config.get("subtitle", "")
     icon = config.get("icon", "compare_arrows")

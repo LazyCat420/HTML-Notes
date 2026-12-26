@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Literal, Optional, Tuple
 from pydantic import BaseModel, Field
 
 from app.harness.hooks import CommittedWidget, HarnessTurnContext
-from app.harness.hydration import commit_widget_to_canvas
+from app.harness.hydration import claim_and_commit_widget, commit_widget_to_canvas
 from app.harness.registry import ToolRegistry, ToolSpec, tool_registry
 from app.services.hub.music_hub import VALID_SMART_MIXES, music_hub
 
@@ -170,19 +170,23 @@ async def _music_play(args: MusicPlayArgs, ctx: HarnessTurnContext) -> Dict[str,
     if is_radio:
         resolved_mode = "radio"
 
-    rid, evt, wtype, final_cfg = await commit_widget_to_canvas(
-        ctx.session_id,
+    rid, evt, wtype, final_cfg, claimed = await claim_and_commit_widget(
+        ctx,
         "mini_music_player",
         cfg,
         widget_id="music-player",
-        req_seq=ctx.req_seq,
-        user_message=ctx.user_message,
+        commit_fn=commit_widget_to_canvas,
     )
+    if not claimed:
+        return {
+            "is_error": True,
+            "error": f"Turn widget limit reached ({ctx.max_turn_widgets} widgets already mounted).",
+        }
     if not evt:
         return {"is_error": True, "error": "Failed to mount Walkman player on canvas."}
 
     ctx.canvas_mutated = True
-    ctx.committed_widgets.append(
+    ctx.record_committed_widget(
         CommittedWidget(
             widget_id=rid,
             widget_type=wtype,

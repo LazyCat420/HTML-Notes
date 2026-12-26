@@ -62,6 +62,7 @@ class ToolExecutionRecord:
     args: Dict[str, Any]
     result: Dict[str, Any]
     is_error: bool = False
+    consumed_budget: bool = True
 
 
 @dataclass
@@ -78,6 +79,7 @@ class HarnessTurnContext:
     # canvas write, and one recipe-rejection retry all fit in the budget.
     max_iterations: int = 7
     max_tool_calls: int = 6
+    max_turn_widgets: int = 2
 
     # Mutable turn state
     canvas_context_block: str = ""
@@ -85,14 +87,49 @@ class HarnessTurnContext:
     tool_history: List[ToolExecutionRecord] = field(default_factory=list)
     committed_widgets: List[CommittedWidget] = field(default_factory=list)
     reserved_widget_ids: Dict[str, str] = field(default_factory=dict)
+    claimed_widget_ids: Set[str] = field(default_factory=set)
+    claimed_widget_counts: Dict[str, int] = field(default_factory=dict)
     emitted_open_apps: Set[str] = field(default_factory=set)
     repeat_counts: Dict[str, int] = field(default_factory=dict)
     total_tool_calls: int = 0
     pending_sse: List[str] = field(default_factory=list)
     canvas_mutated: bool = False
 
+    def _active_widget_ids(self) -> Set[str]:
+        return {w.widget_id for w in self.committed_widgets if w.widget_id} | set(self.claimed_widget_ids)
+
+    def remaining_widget_slots(self) -> int:
+        return max(0, self.max_turn_widgets - len(self._active_widget_ids()))
+
+    def try_claim_widget_slot(self, widget_id: Optional[str]) -> bool:
+        """Reserve a turn widget slot synchronously; refcounted so concurrent claims stay safe."""
+        active = self._active_widget_ids()
+        if widget_id and widget_id in active:
+            self.claimed_widget_counts[widget_id] = self.claimed_widget_counts.get(widget_id, 0) + 1
+            return True
+        if len(active) >= self.max_turn_widgets:
+            return False
+        if widget_id:
+            self.claimed_widget_ids.add(widget_id)
+            self.claimed_widget_counts[widget_id] = self.claimed_widget_counts.get(widget_id, 0) + 1
+        return True
+
+    def release_widget_slot(self, widget_id: Optional[str]) -> None:
+        """Release one claim on failure/exception; keeps slot if another claim or commit holds it."""
+        if not widget_id:
+            return
+        remaining = max(0, self.claimed_widget_counts.get(widget_id, 0) - 1)
+        if remaining > 0:
+            self.claimed_widget_counts[widget_id] = remaining
+            return
+        self.claimed_widget_counts.pop(widget_id, None)
+        if not any(w.widget_id == widget_id for w in self.committed_widgets):
+            self.claimed_widget_ids.discard(widget_id)
+
     def record_committed_widget(self, widget: CommittedWidget) -> None:
         """Record or replace a committed widget in place by `widget_id`."""
+        if widget.widget_id:
+            self.claimed_widget_ids.add(widget.widget_id)
         for idx, existing in enumerate(self.committed_widgets):
             if existing.widget_id == widget.widget_id:
                 self.committed_widgets[idx] = widget
@@ -168,8 +205,32 @@ class HookPipeline:
         not None, execution is skipped and `rejection_dict` is handed back to the
         model as the tool result.
         """
-        # 1. Total call budget
-        if ctx.total_tool_calls >= ctx.max_tool_calls:
+        # 1. Total call budget: reserve final research slot for canvas commit and grant
+        # canvas_upsert_widget dedicated commit/retry slots unaffected by errored research calls.
+        if tool_name == "canvas_upsert_widget":
+            errored_research = sum(
+                1 for rec in ctx.tool_history
+                if rec.consumed_budget and rec.is_error and rec.tool != "canvas_upsert_widget"
+            )
+            effective_calls = max(0, ctx.total_tool_calls - errored_research)
+            if effective_calls >= (ctx.max_tool_calls + 2):
+                return None, None, {
+                    "is_error": True,
+                    "error": (
+                        f"Tool call budget reached ({ctx.max_tool_calls}). "
+                        "Synthesize your final response now from the data already collected."
+                    ),
+                }
+        elif not ctx.canvas_mutated and ctx.max_tool_calls >= 2 and ctx.total_tool_calls >= (ctx.max_tool_calls - 1):
+            return None, None, {
+                "is_error": True,
+                "error": (
+                    f"Research tool budget reached ({ctx.total_tool_calls}/{ctx.max_tool_calls}); "
+                    "remaining slots are reserved for rendering. Call `canvas_upsert_widget` now "
+                    "from the data already collected."
+                ),
+            }
+        elif ctx.total_tool_calls >= ctx.max_tool_calls:
             return None, None, {
                 "is_error": True,
                 "error": (
@@ -224,6 +285,8 @@ class HookPipeline:
         tool_name: str,
         args_dict: Dict[str, Any],
         result: Dict[str, Any],
+        *,
+        consumed_budget: bool = True,
     ) -> Dict[str, Any]:
         """Record tool telemetry and keep tool payloads bounded for local context windows."""
         is_err = bool(isinstance(result, dict) and result.get("is_error"))
@@ -233,6 +296,7 @@ class HookPipeline:
                 args=args_dict,
                 result=result if isinstance(result, dict) else {"value": result},
                 is_error=is_err,
+                consumed_budget=consumed_budget,
             )
         )
         return _truncate_tool_payload(result)
@@ -372,11 +436,19 @@ def _widget_fallback_summary(w: CommittedWidget, ctx: Optional[HarnessTurnContex
         if cleaned:
             return cleaned
     cfg = w.config or {}
-    for key in ("answer", "overview"):
+    from app.presentation.speech import trim_spoken_summary
+    from app.recipe_text import _recipe_answer_is_substantive
+
+    is_recipe_card = bool(cfg.get("answer")) and _recipe_answer_is_substantive(str(cfg.get("answer") or ""))
+    candidate_keys = ("overview", "subtitle") if is_recipe_card else ("overview", "answer", "subtitle")
+    for key in candidate_keys:
         if cfg.get(key):
-            cleaned = _clean_valid(str(cfg[key]).strip()[:800])
+            trimmed = trim_spoken_summary(str(cfg[key]).strip(), max_sentences=2, max_words=35)
+            cleaned = _clean_valid(trimmed)
             if cleaned:
                 return cleaned
+    if is_recipe_card and w.title:
+        return f"Added the {w.title} recipe to your canvas."
     if w.widget_type == "mini_music_player":
         label = cfg.get("queueLabel") or cfg.get("genre") or "your music"
         return f"Started playing {label} in the Walkman player."

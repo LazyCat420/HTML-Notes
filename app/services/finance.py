@@ -5,7 +5,7 @@ from app.config import scraper_headers, scraper_request_kwargs
 from app.intent_lexicon import COMPACT_WINDOW_RE, DAY_PHRASE_RE, QUANTIFIED_WINDOW_RE
 _RANGE_NUMBERS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12}
 _COMPACT_UNITS = {"h": "hour", "d": "day", "w": "week", "m": "month", "mo": "month", "y": "year"}
-_RANGE_DAYS = {"hour": {24: "1d"}, "day": {1: "1d", 7: "7d", 30: "30d", 90: "90d"}, "week": {1: "5d"}, "month": {1: "1mo", 3: "3mo", 6: "6mo", 12: "1y"}, "quarter": {1: "3mo"}, "year": {1: "1y"}}
+_RANGE_DAYS = {"hour": {24: "1d"}, "day": {1: "1d", 5: "5d", 7: "7d", 30: "30d", 90: "90d"}, "week": {1: "5d"}, "month": {1: "1mo", 3: "3mo", 6: "6mo", 12: "1y"}, "quarter": {1: "3mo"}, "year": {1: "1y", 5: "5y", 10: "10y"}}
 
 
 def _sma(values: list, window: int) -> Optional[float]:

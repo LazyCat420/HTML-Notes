@@ -50,6 +50,7 @@ from app.recipe_text import (  # noqa: F401 — re-exported for existing callers
     _text_is_explicit_cooking_request,
 )
 from app.widgets.factory import WIDGET_RENDERERS, generate_widget_html
+from app.widgets.versus_normalize import normalize_versus_card_config
 
 logger = logging.getLogger("html_notes.harness.hydration")
 
@@ -88,7 +89,7 @@ WIDGET_CATALOG: Tuple[Dict[str, Any], ...] = (
     {"type": "scoreboard", "description": "Live sports scores card", "is_singleton": False},
     {"type": "image", "description": "Visual image gallery (ONLY when pictures are requested or paired with an answer)", "is_singleton": False},
     {"type": "timeline", "description": "Chronological timeline card (title, events[])", "is_singleton": False},
-    {"type": "versus_card", "description": "Side-by-side comparison card", "is_singleton": False},
+    {"type": "versus_card", "description": "Side-by-side comparison card (title, subtitle?, entities:[{name, caption?, image?}], rows:[{label, values:[...], winner?: 0|1|null}], verdict?)", "is_singleton": False},
     {"type": "profile_card", "description": "Entity or person profile summary card", "is_singleton": False},
     {"type": "progress", "description": "Progress bar / tracker card", "is_singleton": False},
     {"type": "notes", "description": "Editable note viewer/editor card", "is_singleton": False},
@@ -200,6 +201,10 @@ async def _hydrate_weather(cfg: Dict[str, Any], main: Any) -> Dict[str, Any]:
     return cfg
 
 
+def _hydrate_versus_card(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    return normalize_versus_card_config(cfg)
+
+
 def _hydrate_checklist(cfg: Dict[str, Any]) -> Dict[str, Any]:
     raw_items = cfg.get("items")
     if isinstance(raw_items, list):
@@ -258,13 +263,12 @@ async def _hydrate_youtube_player(cfg: Dict[str, Any], main: Any) -> Dict[str, A
 
 
 def _is_recipe_request(query_hint: str, cfg: Dict[str, Any]) -> bool:
+    from app.recipe_text import _text_is_excluded_from_recipe
     from app.utils import _data_card_prose, _items_of
 
     query = str(query_hint or "").strip()
     title = str(cfg.get("title") or "").strip()
-    if _FALSE_RECIPE_RE.search(query) or _DIRECT_NUTRITION_QUESTION_RE.search(query):
-        return False
-    if _text_has_non_cooking_intent(query):
+    if query and _text_is_excluded_from_recipe(query):
         return False
     if query and _text_has_cooking_intent(query):
         return True
@@ -313,7 +317,7 @@ async def _synthesize_recipe_card(cfg: Dict[str, Any], query_hint: str,
     if sources:
         merged["items"] = sources
         merged.pop("sources", None)
-    for key in ("title", "subtitle", "icon", "image"):
+    for key in ("title", "subtitle", "overview", "icon", "image"):
         if built.get(key) and not merged.get(key):
             merged[key] = built[key]
     logger.info("[QUALITY] synthesized a substantive recipe answer for %r", q)
@@ -331,10 +335,9 @@ async def _hydrate_data_card(cfg: Dict[str, Any], query_hint: str, main: Any) ->
             synthesized = await _synthesize_recipe_card(cfg, hint, main)
             if synthesized is None:
                 raise ValueError(
-                    "Incomplete recipe data_card rejected: a recipe request must commit a "
-                    "substantive `answer` containing ingredients and numbered steps. "
-                    "`items`/`sources` are supporting links only — write "
-                    "the full recipe into `answer` and retry."
+                    "Recipe data_card requires '## Ingredients' (with measurements) and "
+                    "'## Steps' (with numbered instructions and bake temperature if baked) "
+                    "inside config.answer."
                 )
             return synthesized
         # Normalize prose carried in summary/overview so the quality floor and
@@ -376,6 +379,8 @@ async def hydrate_widget_config(
         cfg = await async_hydrators[wtype](cfg, main)
     elif wtype == "checklist":
         cfg = _hydrate_checklist(cfg)
+    elif wtype == "versus_card":
+        cfg = _hydrate_versus_card(cfg)
     elif wtype == "mini_music_player":
         cfg.setdefault("autoplay", True)
     elif wtype == "data_card":
@@ -481,3 +486,35 @@ async def commit_widget_to_canvas(
         except Exception as e:
             logger.debug("widget recipe/subject bookkeeping skipped: %s", e)
     return resolved_id, sse_event, wtype, cfg
+
+
+async def claim_and_commit_widget(
+    ctx: Any,
+    widget_type: str,
+    config: Dict[str, Any],
+    *,
+    widget_id: Optional[str] = None,
+    already_hydrated: bool = False,
+    commit_fn: Any = None,
+) -> Tuple[Optional[str], Optional[str], str, Dict[str, Any], bool]:
+    """Claim a turn widget slot, commit to canvas, and release the claim on any failure/exception."""
+    slot_id = widget_id or _resolve_widget_id(widget_type, None)
+    if not ctx.try_claim_widget_slot(slot_id):
+        return None, None, widget_type, dict(config or {}), False
+    committed = False
+    commit_impl = commit_fn or commit_widget_to_canvas
+    try:
+        rid, evt, wtype, cfg = await commit_impl(
+            ctx.session_id,
+            widget_type,
+            config,
+            widget_id=slot_id,
+            req_seq=ctx.req_seq,
+            user_message=ctx.user_message,
+            already_hydrated=already_hydrated,
+        )
+        committed = bool(evt)
+        return rid, evt, wtype, cfg, True
+    finally:
+        if not committed:
+            ctx.release_widget_slot(slot_id)

@@ -18,6 +18,7 @@ from app.intent_lexicon import CRYPTO_RANGE_ALIASES as _CRYPTO_RANGE_ALIASES
 from app.intent_lexicon import TIME_WINDOW_PHRASE_RE as _TIME_WINDOW_PHRASE_RE
 from app.news_builder_helpers import (
     apply_news_editor_and_backfill,
+    attach_overview_subtitle,
     build_news_source_lines,
     build_trending_from_stock_query,
     build_trending_router_config,
@@ -26,6 +27,7 @@ from app.news_builder_helpers import (
     fetch_stock_snapshot,
     is_diagnostic_summary as _is_diagnostic_summary,
     is_shopping_deals_story as _is_shopping_deals_story,
+    select_news_pool_and_clean_stubs,
     stock_range_key as _stock_range_key,
     summarize_sources_individually as _summarize_sources_individually,
     validate_range_text,
@@ -747,9 +749,8 @@ async def build_news_card(message: str, *, finance: bool = False,
 
     # Six was the cap for every ask. A front page keeps room for eight stories
     # and the over-fetched tail as replacements for unsuitable ones.
-    item_pool = list(items)
-    items = item_pool[:8 if (general and not finance) else 6]
-    backup_pool = item_pool[len(items):] if general and not finance else []
+    items, backup_pool = await select_news_pool_and_clean_stubs(
+        items, general=general, finance=finance, resolve_fn=resolve_google_news_links)
 
     # 7. ARTICLE BODIES — finance cards scrape top sources (step 6c); general
     #    top-story cards stay snippet-only: eight sources, and provider snippets
@@ -774,7 +775,7 @@ async def build_news_card(message: str, *, finance: bool = False,
         items, backup_pool, data, general=general, finance=finance, gated=gated,
         topic=topic, display=display, summarize_fn=_summarize_sources_individually,
         backfill_budget_s=_NEWS_BACKFILL_BUDGET_S, strip_cites=strip_cites,
-        grounded_fn=grounded_fn, section_label=_SECTION_LABEL)
+        grounded_fn=grounded_fn, section_label=_SECTION_LABEL, resolve_fn=resolve_google_news_links)
 
     # 10. DISTINCT FIELDS. `answer` is the prose the card shows and speaks;
     #     `subtitle` is provenance for the header bar. The old builders put the
@@ -1333,7 +1334,7 @@ async def build_crypto_report_config(message: str) -> dict:
     )
 
     if not data or not (data.get("answer") or "").strip():
-        logger.info(f"[DEGRADED] crypto report synthesis empty for {coin_id}")
+        logger.info(f"[DEGRADED] crypto report synthesis empty for {ref}")
         md = (f"## {snap.get('name')} ({snap.get('symbol')})\n\n"
               f"- **Price:** {snap.get('price_str')} ({snap.get('change_pct')}% 24h)\n"
               f"- **Market cap:** {snap.get('market_cap')} (rank "
@@ -1344,14 +1345,13 @@ async def build_crypto_report_config(message: str) -> dict:
                 "icon": "currency_bitcoin", "subtitle": "Snapshot",
                 "image": snap.get("image", ""), "answer": md}
 
-    return {
+    return attach_overview_subtitle({
         "title": (data.get("title")
                   or f"{snap.get('name')} ({snap.get('symbol')}) — Report")[:70],
-        "subtitle": (data.get("overview") or "")[:140],
         "icon": "currency_bitcoin",
         "image": snap.get("image", ""),
         "answer": _strip_citation_markers((data.get("answer") or "").strip()),
-    }
+    }, data.get("overview"))
 
 
 async def build_answer_config(query: str, results: Optional[list] = None,
@@ -1422,14 +1422,13 @@ async def build_answer_config(query: str, results: Optional[list] = None,
     used = data.get("sources")
     used = used if isinstance(used, list) else None
     fmt = str(data.get("format", "")).lower()
-    return {
+    return attach_overview_subtitle({
         "title": (data.get("title") or q or "Answer")[:70],
-        "subtitle": (data.get("overview") or "")[:140],
         "icon": _ANSWER_ICONS.get(fmt, "article"),
         "image": hero,
         "answer": _strip_citation_markers((data.get("answer") or "").strip()),
         "items": summarised_items(used),
-    }
+    }, data.get("overview"))
 
 
 def build_location_prompt_config(query: str) -> dict:

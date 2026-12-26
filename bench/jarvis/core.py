@@ -20,15 +20,40 @@ from app.jarvis_intent import classify_prompt_bucket  # noqa: E402 — shared se
 from app.presentation.sse.parse import parse_sse_data_line  # noqa: E402 — repo root added for direct execution
 from app.recipe_text import (  # noqa: E402 — repo root added for direct execution
     _BULLET_LINE_RE, _INGREDIENT_HEADING_RE, _NUMBERED_STEP_LINE_RE, _OTHER_SECTION_RE,
-    _STEP_HEADING_RE, _STEP_VERB_RE, _recipe_sections, _substantive_ingredients, _substantive_steps)
+    _QUANTITY_RE, _STEP_HEADING_RE, _STEP_VERB_RE, _is_fallback_ingredient_bullet,
+    _recipe_bake_is_complete, _recipe_sections, _substantive_ingredients, _substantive_steps)
 try:
+    from .gates import (
+        _clean_inline,
+        _load_news_helpers,
+        check_chart_gates,
+        check_comparison_gates,
+        check_followup_gates,
+        check_universal_gates,
+        check_widget_restrictions,
+        music_widget_has_payload,
+        substantive_prose_chars,
+    )
     from .news_links import news_story_links, news_widget_indices
+    from .suites import SWEET_SUITE
 except ImportError:  # direct script execution: python bench/jarvis/run.py
+    from gates import (  # type: ignore[import-not-found] — direct script execution
+        _clean_inline,
+        _load_news_helpers,
+        check_chart_gates,
+        check_comparison_gates,
+        check_followup_gates,
+        check_universal_gates,
+        check_widget_restrictions,
+        music_widget_has_payload,
+        substantive_prose_chars,
+    )
     from news_links import news_story_links, news_widget_indices  # type: ignore[import-not-found] — direct script execution
+    from suites import SWEET_SUITE  # type: ignore[import-not-found] — direct script execution
 
-STANDARD_PROMPTS = ["give me a pizza recipe", "give me a chicken pot pie recipe",
-                    "news for the day please", "show me a chart of bitcoin price", "play some jazz"]
+STANDARD_PROMPTS = [case.prompt for case in SWEET_SUITE]
 _GOOGLE_NEWS_HOST_RE = re.compile(r"^https?://(?:[^/]+\.)?news\.google\.com(?:[/?#]|$)", re.I)
+_STEP_LABEL_PREFIX_RE = re.compile(r"^\s*(?:step|phase)\s+\d+\s*[:.)\-–—]\s*", re.I)
 
 def classify_prompt(prompt: str) -> str:
     """Map an utterance from the shared server/bench intent bucket classifier."""
@@ -175,9 +200,6 @@ _BLOCK_TAGS = {
 _SKIP_TAGS = {"script", "style", "template", "svg", "noscript"}
 _WIDGET_CLASSES = {"widget-container", "glass-card", "canvas-widget"}
 
-def _clean_inline(text: str) -> str:
-    return re.sub(r"\s+", " ", text or "").strip()
-
 def _squash_text(raw: str) -> str:
     return "\n".join(line for line in (_clean_inline(x) for x in (raw or "").splitlines()) if line)
 
@@ -200,6 +222,7 @@ class _ComponentParser(HTMLParser):
         self.links, self.visible_links, self.story_links = [], [], []
         self.widget_links: Dict[str, List[str]] = {}
         self.widget_prose_parts: Dict[str, List[str]] = {}
+        self.widget_text_parts: Dict[str, List[str]] = {}
         self.widget_snapshots: Dict[str, List[str]] = {}
         self.widget_chart_configs: Dict[str, List[str]] = {}
         self.widget_story_links: Dict[str, List[str]] = {}
@@ -213,7 +236,8 @@ class _ComponentParser(HTMLParser):
         if not (wt_attr or classes & _WIDGET_CLASSES or wid.startswith("widget-")
                 or classified != "custom"):
             return "", ""
-        wtype = classified if classified != "custom" else "widget"
+        wtype = classified if classified != "custom" else (
+            "versus_card" if "versus-widget" in classes else "widget")
         title = (attrs_d.get("data-widget-title") or attrs_d.get("data-title") or "").strip()
         key = wid or f"__anon_{len(self._widget_order)}"
         if key in self.widgets:
@@ -334,6 +358,8 @@ class _ComponentParser(HTMLParser):
             if t in ("ul", "ol") and self._list_stack: self._list_stack.pop()
             if t in _BLOCK_TAGS and self._skip_depth == 0 and self._chart_depth == 0:
                 self.text_parts.append("\n"); self._append_prose("\n")
+                if self._widget_keys:
+                    self.widget_text_parts.setdefault(self._widget_keys[-1], []).append("\n")
 
     def handle_data(self, data: str) -> None:
         if not data: return
@@ -341,6 +367,8 @@ class _ComponentParser(HTMLParser):
             self._chart_buf.append(data); return
         if self._skip_depth > 0: return
         self.text_parts.append(data); self._append_prose(data)
+        if self._widget_keys:
+            self.widget_text_parts.setdefault(self._widget_keys[-1], []).append(data)
         if self._li_entries: self._li_entries[-1][1].append(data)
 
 def parse_component_html(html: str) -> Dict[str, Any]:
@@ -358,6 +386,8 @@ def parse_component_html(html: str) -> Dict[str, Any]:
         "visible_links": unique(parser.visible_links),
         "widget_links": [unique(parser.widget_links.get(k, [])) for k in widget_keys],
         "widget_prose": [_squash_text("".join(parser.widget_prose_parts.get(k, [])))
+                         for k in widget_keys],
+        "widget_texts": [_squash_text("".join(parser.widget_text_parts.get(k, [])))
                          for k in widget_keys],
         "widget_snapshots": [list(parser.widget_snapshots.get(k, [])) for k in widget_keys],
         "widget_chart_configs": [list(parser.widget_chart_configs.get(k, []))
@@ -455,7 +485,8 @@ def _ordered_instruction_items(prose: str) -> List[str]:
     quantified = sum(1 for item in items if re.match(r"^\s*(?:\d|[½¼¾⅓⅔])", item))
     if quantified * 2 >= len(items):
         return []
-    if not any(_STEP_VERB_RE.match(item) and len(item.split()) >= 3 for item in items):
+    if not any(_STEP_VERB_RE.match(_STEP_LABEL_PREFIX_RE.sub("", item))
+               and len(item.split()) >= 3 for item in items):
         return []
     return items
 
@@ -472,14 +503,119 @@ def _recipe_material(parsed: Dict[str, Any],
             steps = [f"{i}. {item}" for i, item in enumerate(ordered, 1)]
             ingredients = [line for line in ingredients if line not in set(steps)]
     bullets = [f"• {m.group(1).strip()}" for raw in prose.splitlines()
-               if (m := _BULLET_LINE_RE.match(raw.strip()))]
+               if (m := _BULLET_LINE_RE.match(raw.strip())) and _is_fallback_ingredient_bullet(raw)]
     if bullets and not has_step_heading and not _substantive_ingredients(ingredients):
         ingredients = bullets
     return ingredients, steps
 
-def score_quality(prompt: str, component_html: str = "", chat_text: str = "") -> Dict[str, Any]:
+
+def _check_recipe_gates(parsed: Dict[str, Any], add) -> Dict[str, int]:
+    recipe_index = _recipe_widget_index(parsed)
+    ingredients, steps = _recipe_material(parsed, recipe_index)
+    ing, stp = _substantive_ingredients(ingredients), _substantive_steps(steps)
+    add("ingredients", len(ing) >= 2, f"{len(ing)} substantive ingredient entries")
+    add("steps", len(stp) >= 3, f"{len(stp)} substantive step entries")
+    quantified = [entry for entry in ing if _QUANTITY_RE.search(entry)]
+    has_measurements = len(ing) >= 2 and len(quantified) >= 2 and len(quantified) * 2 >= len(ing)
+    add("ingredient_measurements", has_measurements,
+        f"{len(quantified)}/{len(ing)} ingredients with measurements")
+    bake_ok = _recipe_bake_is_complete(ing, stp)
+    add("bake_complete", bake_ok, "complete" if bake_ok else "missing oven temp/time or measurements")
+    ref_links = (parsed["widget_links"][recipe_index]
+                 if recipe_index is not None else parsed["visible_links"])
+    add("reference_links", len(ref_links) >= 2, f"{len(ref_links)} distinct reference links")
+    return {"ingredients": len(ing), "steps": len(stp)}
+
+
+def _check_news_gates(
+    parsed: Dict[str, Any],
+    widgets: List[Dict[str, str]],
+    wtypes: List[str],
+    chat_text: str,
+    add,
+) -> Tuple[List[str], List[str], int]:
+    story_links = news_story_links(widgets, parsed["widget_story_links"])
+    publisher_links = [u for u in story_links if not _is_google_news_stub(u)]
+    stub_links = [u for u in story_links if _is_google_news_stub(u)]
+    news_indices = news_widget_indices(widgets)
+    summary = "\n".join(parsed["widget_prose"][i] for i in news_indices
+                        if i < len(parsed["widget_prose"])).strip()
+    chat = _clean_inline(chat_text)
+    if chat and len(chat) > len(summary):
+        summary = chat
+    summary_chars = len(_clean_inline(summary))
+    is_news_card = any(t in ("data_card", "news", "news_card", "data_feed") or "news" in t for t in wtypes)
+    add("summary_120", summary_chars >= 120, f"summary {summary_chars} chars (need >=120)")
+    add("links_3", len(publisher_links) >= 3,
+        f"{len(publisher_links)} publisher links on story rows (need >=3; {len(stub_links)} stubs)")
+    add("no_stub_links", len(stub_links) == 0, f"{len(stub_links)} Google News stub links")
+    is_diagnostic_summary, is_shopping_deals_story = _load_news_helpers()
+    news_text = "\n".join(x for x in (summary, parsed["text"], chat_text) if x)
+    has_diag = is_diagnostic_summary(news_text)
+    add("no_diagnostic_refusal", not has_diag,
+        "diagnostic refusal text detected" if has_diag else "clean")
+    lines = [line.strip() for line in parsed["text"].splitlines() if line.strip()]
+    deals = [line for line in lines if is_shopping_deals_story({"title": line})]
+    add("no_shopping_listicle", not deals,
+        f"shopping listicle detected: {deals[0][:60]!r}" if deals else "clean")
+    add("data_card_widget", is_news_card, f"widget types: {wtypes or ['none']}")
+    return publisher_links, stub_links, summary_chars
+
+
+def _check_expected_entities(parsed: Dict[str, Any], widgets: List[Dict[str, str]],
+                             chat_text: str, expected_entities: Iterable[str], add) -> None:
+    entities = [str(e).strip() for e in (expected_entities or ()) if str(e).strip()]
+    if not entities:
+        return
+    meta = " ".join(
+        [f"{w.get('id') or ''} {w.get('title') or ''}" for w in widgets]
+        + [raw for group in parsed["widget_snapshots"] for raw in group]
+        + [raw for group in parsed["widget_chart_configs"] for raw in group]
+    )
+    haystack = f"{parsed['text']}\n{parsed['answer_prose']}\n{chat_text}\n{meta}".lower()
+    missing = [e for e in entities if e.lower() not in haystack]
+    add("expected_entities", not missing,
+        f"missing entities: {missing}" if missing else f"matched {entities}")
+
+
+def _check_general_gates(
+    kind: str,
+    prompt: str,
+    wtypes: List[str],
+    body_chars: int,
+    add,
+) -> int:
+    if kind == "multi_intent":
+        has_multi_widgets = len(set(wtypes)) >= 2
+        ok = has_multi_widgets or body_chars >= 120
+        add("substantive_answer", ok, f"{len(set(wtypes))} widget types, {body_chars} chars")
+    else:
+        add("substantive_answer", body_chars >= 120, f"{body_chars} chars (need >=120)")
+    if kind == "negation" and re.search(r"\b(?:music|jazz|song|play)\b", prompt or "", re.I):
+        has_player = any(t in ("mini_music_player", "music_player") for t in wtypes)
+        add("negation_respected", not has_player,
+            "music player hijacked negated prompt" if has_player else "ok")
+    return body_chars
+
+
+def score_quality(
+    prompt: str,
+    component_html: str = "",
+    chat_text: str = "",
+    *,
+    expected_kind: Optional[str] = None,
+    expected_entities: Optional[Iterable[str]] = None,
+    expected_range: str = "",
+    forbidden_widgets: Optional[Iterable[str]] = None,
+    forbid_bare_widgets: Optional[Iterable[str]] = None,
+    prev_component_html: str = "",
+    must_change_from_prev: bool = False,
+    expect_doubled_yield: bool = False,
+    required_any_terms: Optional[Iterable[str]] = None,
+    forbidden_terms: Optional[Iterable[str]] = None,
+) -> Dict[str, Any]:
     """Pure quality verdict for one prompt from component HTML + chat text."""
-    kind = classify_prompt(prompt)
+    kind = (expected_kind or "").strip().lower() or classify_prompt(prompt)
     parsed = parse_component_html(component_html)
     widgets = parsed["widgets"]
     wtypes = [str(w.get("type") or "").lower() for w in widgets]
@@ -490,41 +626,39 @@ def score_quality(prompt: str, component_html: str = "", chat_text: str = "") ->
     def add(name: str, ok: bool, detail: str) -> None:
         checks.append({"name": name, "passed": bool(ok), "detail": detail})
     add("known_prompt", kind != "other", f"classified as {kind}")
+    check_universal_gates(parsed, chat_text, add)
+    prose_chars = substantive_prose_chars(parsed, chat_text, wtypes, forbid_bare_widgets or ())
+    check_widget_restrictions(
+        wtypes, prose_chars, forbidden_widgets or (), forbid_bare_widgets or (), add)
     recipe_counts, summary_chars, chart_data = {"ingredients": 0, "steps": 0}, 0, False
     if kind == "recipe":
-        recipe_index = _recipe_widget_index(parsed)
-        ingredients, steps = _recipe_material(parsed, recipe_index)
-        ing, stp = _substantive_ingredients(ingredients), _substantive_steps(steps)
-        recipe_counts = {"ingredients": len(ing), "steps": len(stp)}
-        add("ingredients", len(ing) >= 2, f"{len(ing)} substantive ingredient entries")
-        add("steps", len(stp) >= 3, f"{len(stp)} substantive step entries")
-        ref_links = (parsed["widget_links"][recipe_index]
-                     if recipe_index is not None else parsed["visible_links"])
-        add("reference_links", len(ref_links) >= 2, f"{len(ref_links)} distinct reference links")
+        recipe_counts = _check_recipe_gates(parsed, add)
     elif kind == "news":
-        story_links = news_story_links(widgets, parsed["widget_story_links"])
-        publisher_links = [u for u in story_links if not _is_google_news_stub(u)]
-        stub_links = [u for u in story_links if _is_google_news_stub(u)]
-        news_indices = news_widget_indices(widgets)
-        summary = "\n".join(parsed["widget_prose"][i] for i in news_indices
-                            if i < len(parsed["widget_prose"])).strip()
-        chat = _clean_inline(chat_text)
-        if chat and len(chat) > len(summary):
-            summary = chat
-        summary_chars = len(_clean_inline(summary))
-        is_news_card = any(t in ("data_card", "news", "news_card", "data_feed") or "news" in t for t in wtypes)
-        add("summary_120", summary_chars >= 120, f"summary {summary_chars} chars (need >=120)")
-        add("links_3", len(publisher_links) >= 3,
-            f"{len(publisher_links)} publisher links on story rows (need >=3; {len(stub_links)} stubs)")
-        add("data_card_widget", is_news_card, f"widget types: {wtypes or ['none']}")
+        publisher_links, stub_links, summary_chars = _check_news_gates(
+            parsed, widgets, wtypes, chat_text, add)
     elif kind == "chart":
-        chart_widgets = [t for t in wtypes if t in ("chart", "multi_chart", "stock_card", "crypto_card")]
-        chart_data = _chart_widget_has_data(parsed)
-        add("chart_widget", bool(chart_widgets), f"widget types: {wtypes or ['none']}")
-        add("chart_has_data", chart_data, f"chart data detected: {'yes' if chart_data else 'no'}")
+        chart_data = check_chart_gates(
+            parsed, wtypes, expected_entities or (), expected_range,
+            _chart_widget_has_data, _chart_config_has_data, _json_object, add)
     elif kind == "music":
         has_player = any(t in ("mini_music_player", "music_player") for t in wtypes)
         add("mini_music_player_widget", has_player, f"widget types: {wtypes or ['none']}")
+        has_payload = music_widget_has_payload(parsed, _json_object)
+        add("music_payload", has_payload, "payload present" if has_payload else "empty music payload")
+    elif kind == "comparison":
+        check_comparison_gates(
+            prompt, parsed, wtypes, expected_entities or (), add,
+            chart_config_has_data_fn=_chart_config_has_data, json_object_fn=_json_object,
+        )
+    elif kind in ("general", "negation", "research", "multi_intent"):
+        summary_chars = _check_general_gates(kind, prompt, wtypes, prose_chars, add)
+    if kind not in ("comparison", "chart") and expected_entities:
+        _check_expected_entities(parsed, widgets, chat_text, expected_entities, add)
+    prev_parsed = parse_component_html(prev_component_html) if prev_component_html else None
+    check_followup_gates(
+        parsed, chat_text, prev_parsed, must_change_from_prev, expect_doubled_yield,
+        required_any_terms or (), forbidden_terms or (), add,
+    )
     return {
         "kind": kind, "passed": all(c["passed"] for c in checks), "checks": checks,
         "metrics": {

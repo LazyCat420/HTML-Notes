@@ -229,11 +229,12 @@ async def _fast_llm_json_one(instruction: str, target_url: str,
                              endpoint_timeout: float) -> Optional[dict]:
     """Try one endpoint; return parsed JSON or None. Updates failure cache."""
     failures = _failure_cache()
+    fast_models = _fast_model
     try:
         async with httpx.AsyncClient(
                 timeout=httpx.Timeout(endpoint_timeout,
                                       connect=min(2.0, endpoint_timeout))) as client:
-            model = _fast_model.get(target_url)
+            model = fast_models.get(target_url)
             if not model:
                 resp = await client.get(f"{target_url}/v1/models")
                 if resp.status_code != 200:
@@ -246,7 +247,7 @@ async def _fast_llm_json_one(instruction: str, target_url: str,
                     failures[target_url] = _time.time()
                     logger.warning(f"fast_llm_json {target_url} advertises no chat model")
                     return None
-                _fast_model[target_url] = model
+                fast_models[target_url] = model
             payload = {
                 "model": model,
                 "temperature": 0.2,
@@ -257,6 +258,7 @@ async def _fast_llm_json_one(instruction: str, target_url: str,
             resp = await client.post(f"{target_url}/v1/chat/completions", json=payload)
             if resp.status_code != 200:
                 failures[target_url] = _time.time()
+                fast_models.pop(target_url, None)
                 logger.warning(f"fast_llm_json {target_url} returned HTTP {resp.status_code}")
                 return None
             res_json = resp.json()
@@ -270,8 +272,8 @@ async def _fast_llm_json_one(instruction: str, target_url: str,
                 logger.warning(f"fast_llm_json {target_url} returned unparseable content ({len(content)} chars)")
             return parsed
     except Exception as e:
-        if target_url in _fast_model:
-            _fast_model[target_url] = None
+        if target_url in fast_models:
+            fast_models[target_url] = None
         if isinstance(e, (httpx.ReadTimeout, httpx.ConnectTimeout,
                           httpx.ConnectError, httpx.RemoteProtocolError)):
             failures[target_url] = _time.time()

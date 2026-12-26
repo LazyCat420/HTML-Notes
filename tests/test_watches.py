@@ -12,12 +12,11 @@ import asyncio
 import json
 import os
 import time
+from contextlib import closing
 from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
-
-os.environ.setdefault("DATABASE_URL", "data/test_notes.db")
 
 from app import main as m
 from app import canvas_manager as cm
@@ -31,22 +30,23 @@ SESSION = "test-session-watches"
 EMPTY = '<div id="dashboard-grid" class="dashboard-grid"></div>'
 
 
+@pytest.fixture(autouse=True)
+def _clean_watch_canvas_state():
+    """Rely on conftest._isolated_test_db for SQLite isolation; reset watch session state."""
+    yield
+    m._session_widget_subjects.pop(SESSION, None)
+    cm.set_session_canvas(SESSION, EMPTY)
+
+
 def _seed():
-    database.init_db()
-    conn = database.get_connection()
-    cur = conn.cursor()
-    cur.execute("DELETE FROM chat_messages WHERE session_id = ?", (SESSION,))
-    cur.execute("DELETE FROM chat_sessions WHERE id = ?", (SESSION,))
-    cur.execute("INSERT INTO chat_sessions (id, title, created_at) VALUES (?, ?, ?)",
-                (SESSION, "Watches", "2026-09-07T00:00:00Z"))
-    cur.execute("DELETE FROM watches WHERE session_id = ?", (SESSION,))
-    # due_watches() is global by design (the scheduler scans every session), and
-    # data/test_notes.db persists across runs — other watch tests' rows would
-    # leak into the "exactly one due row" assertions. This file IS the test DB;
-    # clearing it wholesale keeps the DAO test deterministic.
-    cur.execute("DELETE FROM watches")
-    conn.commit()
-    conn.close()
+    with closing(database.get_connection()) as conn:
+        cur = conn.cursor()
+        cur.execute("DELETE FROM chat_messages WHERE session_id = ?", (SESSION,))
+        cur.execute("DELETE FROM chat_sessions WHERE id = ?", (SESSION,))
+        cur.execute("INSERT INTO chat_sessions (id, title, created_at) VALUES (?, ?, ?)",
+                    (SESSION, "Watches", "2026-09-07T00:00:00Z"))
+        cur.execute("DELETE FROM watches")
+        conn.commit()
     cm.set_session_canvas(SESSION, EMPTY)
     m._session_widget_subjects.pop(SESSION, None)
 
@@ -127,10 +127,12 @@ def test_caps_and_expiry():
         assert W.create_watch(SESSION, "refresh", {"widget_id": f"w{i}"}, label=f"w{i}")
     assert W.create_watch(SESSION, "refresh", {"widget_id": "one-too-many"}, label="x") is None
     assert W.create_watch(SESSION, "not_a_kind", {}, label="x") is None
-    conn = database.get_connection()
-    conn.execute("UPDATE watches SET expires = ? WHERE session_id = ?", (time.time() - 1, SESSION))
-    conn.commit(); conn.close()
-    database.expire_watches(time.time())
+    expired_at = time.time() - 60.0
+    with closing(database.get_connection()) as conn:
+        conn.execute("UPDATE watches SET expires = ? WHERE session_id = ?", (expired_at, SESSION))
+        conn.commit()
+    deleted = database.expire_watches(expired_at + 10.0)
+    assert deleted == W.MAX_WATCHES_PER_SESSION
     assert database.list_watches(SESSION) == []
 
 

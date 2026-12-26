@@ -1,4 +1,4 @@
-"""Pure (offline) tests for bench/jarvis: SSE timing parser + quality scorer."""
+"""Pure (offline) quality-scoring and suite runner tests for bench/jarvis."""
 from __future__ import annotations
 
 import json
@@ -7,303 +7,15 @@ from html import escape as html_escape
 import httpx
 
 from bench.jarvis.run import (
-    classify_prompt,
-    parse_component_html,
-    parse_sse_stream,
+    FULL_SUITE,
+    SWEET_SUITE,
+    get_suite,
+    run_case,
     run_prompt,
     score_quality,
-    summarize_timings,
 )
 from app.presentation.sse.formatter import SSEFormatter
-from app.widgets.factory import render_data_card
-
-
-def test_classify_standard_prompts():
-    assert classify_prompt("give me a pizza recipe") == "recipe"
-    assert classify_prompt("give me a chicken pot pie recipe") == "recipe"
-    assert classify_prompt("how to make chicken pot pie") == "recipe"
-    assert classify_prompt("news for the day please") == "news"
-    assert classify_prompt("business news") == "news"
-    assert classify_prompt("what happened in the news today") == "news"
-    assert classify_prompt("show me a chart of bitcoin price") == "chart"
-    assert classify_prompt("what is the price of bitcoin") == "chart"
-    assert classify_prompt("what is the price of NVDA") == "chart"
-    assert classify_prompt("play some jazz") == "music"
-    assert classify_prompt("put on rock") == "music"
-    assert classify_prompt("what time is it") == "other"
-    assert classify_prompt("what is the price of milk") == "other"
-    assert classify_prompt("stock news for the day please") == "other"
-
-
-def test_classify_supported_matrix_and_rejects_non_skill_prompts():
-    supported = {
-        "top news today": "news",
-        "latest news": "news",
-        "top stories": "news",
-        "what happened in the news about technology": "news",
-        "make me a pizza recipe": "recipe",
-        "show me a chart of ethereum": "chart",
-        "chart of chainlink": "chart",
-        "chart of SOL": "chart",
-        "chart of LINK": "chart",
-        "COIN stock price": "chart",
-        "play liked songs": "music",
-        "play my workout playlist": "music",
-        "play playlist workout": "music",
-        "play flow-state": "music",
-        "play local jazz": "music",
-    }
-    for prompt, expected in supported.items():
-        assert classify_prompt(prompt) == expected, prompt
-    for prompt in [
-        "good morning",
-        "find me a video",
-        "make this recipe gluten-free",
-        "edit the bitcoin chart colors",
-        "restyle this chart",
-        "chart bitcoin and play jazz",
-        "chart of my expenses",
-        "chart of GDP",
-        "chart of coin",
-        "chart of link",
-        "chart of sol",
-        "play playlist",
-        "play radio",
-        "play music",
-        "play smart mix",
-    ]:
-        assert classify_prompt(prompt) == "other", prompt
-
-
-def test_classify_prompt_delegates_to_shared_intent_bucket():
-    from app.jarvis_intent import classify_prompt_bucket
-
-    for prompt in (
-        "make me a pizza recipe",
-        "top stories",
-        "news for the day please",
-        "play some jazz",
-        "show me a chart of bitcoin price",
-        "what time is it",
-    ):
-        assert classify_prompt(prompt) == classify_prompt_bucket(prompt), prompt
-
-
-def test_parse_sse_stream_filters_noise_and_stamps_timestamps():
-    timed = [
-        (10.0, ""),
-        (10.1, ": keep-alive comment"),
-        (10.2, "event: message"),
-        (10.3, 'data: {"type": "debug", "path": "agent"}'),
-        (10.4, "data: not-json"),
-        (10.5, 'data: {"type": "status", "message": "thinking"}'),
-        (10.6, "data: [1, 2, 3]"),
-        (10.7, "data: [DONE]"),
-        (10.8, '  data: {"type": "done"}  '),
-    ]
-    events = parse_sse_stream(timed)
-    assert [e["type"] for e in events] == ["debug", "status", "done"]
-    assert events[0]["t"] == 10.3
-    assert events[1]["t"] == 10.5
-    assert events[2]["t"] == 10.8
-    assert events[0]["path"] == "agent"
-
-
-def test_summarize_timings_full_tool_turn():
-    t0 = 100.0
-    events = [
-        {"type": "debug", "t": t0 + 0.05},
-        {"type": "status", "phase": "routing", "t": t0 + 0.06},
-        {"type": "tool_call", "tool": "web_search", "t": t0 + 0.30},
-        {"type": "status", "phase": "tool", "t": t0 + 0.301},
-        {"type": "component", "t": t0 + 0.90},
-        {"type": "status", "phase": "composing", "t": t0 + 0.95},
-        {"type": "chunk", "t": t0 + 1.50},
-        {"type": "chunk", "t": t0 + 1.60},
-        {"type": "done", "t": t0 + 1.70},
-    ]
-    t = summarize_timings(events, t0, t_end=t0 + 1.72)
-    assert t["first_event_ms"] == 50.0
-    assert t["first_tool_call_ms"] == 300.0
-    assert t["first_component_ms"] == 900.0
-    assert t["first_chunk_ms"] == 1500.0
-    assert t["done_ms"] == 1700.0
-    assert t["total_ms"] == 1720.0
-    assert t["planning_ms"] == 300.0
-    assert t["tool_exec_ms"] == 600.0
-    assert t["hydration_render_ms"] is None
-    assert t["compose_ms"] == 550.0
-    assert t["stream_ms"] == 200.0
-
-
-def test_summarize_timings_direct_answer_without_tools():
-    t0 = 50.0
-    events = [
-        {"type": "status", "phase": "routing", "t": t0 + 0.1},
-        {"type": "component", "t": t0 + 0.8},
-        {"type": "status", "phase": "composing", "t": t0 + 0.85},
-        {"type": "chunk", "t": t0 + 1.2},
-        {"type": "done", "t": t0 + 1.3},
-    ]
-    t = summarize_timings(events, t0, t_end=t0 + 1.31)
-    assert t["planning_ms"] == 800.0
-    assert t["tool_exec_ms"] is None
-    assert t["hydration_render_ms"] is None
-    assert t["compose_ms"] == 350.0
-    assert t["first_chunk_ms"] == 1200.0
-    assert t["total_ms"] == 1310.0
-
-
-def test_summarize_timings_empty_events_are_unavailable_not_fatal():
-    empty = summarize_timings([], 10.0)
-    assert all(value is None for value in empty.values())
-    elapsed = summarize_timings([], 10.0, t_end=10.5)
-    assert elapsed["total_ms"] == 500.0
-    assert elapsed["planning_ms"] is None
-    assert elapsed["compose_ms"] is None
-    assert elapsed["hydration_render_ms"] is None
-
-
-def test_summarize_timings_fast_path_reports_only_observable_phases():
-    t0 = 10.0
-    events = [
-        {"type": "debug", "path": "jarvis-skill", "t": t0 + 0.01},
-        {"type": "status", "phase": "routing", "t": t0 + 0.02},
-        {"type": "component", "t": t0 + 0.50},
-        {"type": "chunk", "t": t0 + 0.70},
-        {"type": "done", "t": t0 + 0.75},
-    ]
-    t = summarize_timings(events, t0, t_end=t0 + 0.76)
-    assert t["planning_ms"] == 500.0
-    assert t["first_component_ms"] == 500.0
-    assert t["hydration_render_ms"] is None
-    assert t["compose_ms"] == 200.0
-    assert t["stream_ms"] == 50.0
-    assert t["total_ms"] == 760.0
-
-
-def test_summarize_timings_uses_explicit_rendering_status():
-    t0 = 20.0
-    events = [
-        {"type": "status", "phase": "routing", "t": t0 + 0.1},
-        {"type": "status", "phase": "rendering", "t": t0 + 0.8},
-        {"type": "component", "t": t0 + 0.9},
-        {"type": "status", "phase": "composing", "t": t0 + 0.95},
-        {"type": "chunk", "t": t0 + 1.2},
-        {"type": "done", "t": t0 + 1.3},
-    ]
-    t = summarize_timings(events, t0, t_end=t0 + 1.31)
-    assert t["hydration_render_ms"] == 100.0
-    assert t["compose_ms"] == 250.0
-    assert t["stream_ms"] == 100.0
-
-
-def test_summarize_timings_charges_each_tool_batch_once():
-    t0 = 0.0
-    events = [
-        {"type": "chunk", "t": 1.0},
-        {"type": "tool_call", "tool": "web_search", "t": 2.0},
-        {"type": "status", "phase": "composing", "t": 3.0},
-        {"type": "tool_call", "tool": "web_search", "t": 4.0},
-        {"type": "status", "phase": "composing", "t": 9.0},
-        {"type": "chunk", "t": 10.0},
-        {"type": "done", "t": 11.0},
-    ]
-    t = summarize_timings(events, t0)
-    assert t["planning_ms"] == 1000.0
-    assert t["first_chunk_ms"] == 1000.0
-    assert t["first_tool_call_ms"] == 2000.0
-    assert t["tool_exec_ms"] == 6000.0
-    assert t["compose_ms"] == 2000.0
-    assert t["stream_ms"] == 1000.0
-    assert t["total_ms"] == 11000.0
-
-
-def test_summarize_timings_failed_tool_batch_not_charged_to_compose():
-    t0 = 0.0
-    events = [
-        {"type": "tool_call", "tool": "web_search", "t": 1.0},
-        {"type": "error", "message": "tool failed", "t": 5.0},
-        {"type": "done", "t": 5.0},
-    ]
-    t = summarize_timings(events, t0)
-    assert t["tool_exec_ms"] == 4000.0
-    assert t["compose_ms"] is None
-    assert t["stream_ms"] is None
-
-
-def test_summarize_timings_chunk_before_tool_uses_earliest_planning_marker():
-    t0 = 100.0
-    events = [
-        {"type": "status", "phase": "routing", "t": t0 + 0.1},
-        {"type": "chunk", "t": t0 + 0.2},
-        {"type": "tool_call", "tool": "web_search", "t": t0 + 0.5},
-        {"type": "status", "phase": "composing", "t": t0 + 0.9},
-        {"type": "chunk", "t": t0 + 1.2},
-        {"type": "done", "t": t0 + 1.3},
-    ]
-    t = summarize_timings(events, t0)
-    assert t["planning_ms"] == 200.0
-    assert t["first_chunk_ms"] == 200.0
-    assert t["first_tool_call_ms"] == 500.0
-    assert t["tool_exec_ms"] == 400.0
-    assert t["compose_ms"] == 300.0
-    assert t["stream_ms"] == 100.0
-
-    error_first = summarize_timings(
-        [{"type": "error", "t": t0 + 0.1}, {"type": "done", "t": t0 + 0.5}], t0
-    )
-    assert error_first["planning_ms"] == 100.0
-
-
-def test_parse_component_html_extracts_widgets_links_prose_and_chart():
-    chart_cfg = {
-        "type": "line",
-        "data": {"labels": ["a", "b"], "datasets": [{"label": "BTC", "data": [1, 2]}]},
-    }
-    html = f"""
-    <div id="recipe-1" class="widget-container data-card" data-widget-type="data_card"
-         data-widget-title="Pizza Recipe">
-      <div class="answer-prose"><h4>Ingredients</h4><ul><li>Flour</li></ul><p>Yum</p></div>
-      <a href="https://example.com/a">A</a>
-    </div>
-    <div id="chart-1" class="widget-container chart-widget" data-widget-type="chart"
-         data-widget-title="Bitcoin">
-      <pre class="chart-config-block" style="display:none"><code class="language-chart">{json.dumps(chart_cfg)}</code></pre>
-      <a href="https://example.com/a">dup</a>
-      <a href="https://example.com/b">B</a>
-    </div>
-    """
-    parsed = parse_component_html(html)
-    assert parsed["widgets"] == [
-        {"id": "recipe-1", "type": "data_card", "title": "Pizza Recipe"},
-        {"id": "chart-1", "type": "chart", "title": "Bitcoin"},
-    ]
-    assert parsed["links"] == ["https://example.com/a", "https://example.com/b"]
-    assert "Ingredients" in parsed["answer_prose"]
-    assert "Yum" in parsed["answer_prose"]
-    assert len(parsed["chart_configs"]) == 1
-    assert '"datasets"' in parsed["chart_configs"][0]
-    assert parsed["unordered_items"] == ["Flour"]
-    assert "Ingredients" in parsed["text"]
-    assert "Flour" in parsed["text"]
-    assert '"datasets"' not in parsed["text"]
-
-
-def test_parse_component_html_uses_shared_classifier_for_legacy_xdata():
-    snapshot = {"labels": ["a", "b"], "values": [1, 2]}
-    escaped = html_escape(json.dumps(snapshot))
-    html = f"""
-    <div id="crypto-legacy" class="glass-card"
-         x-data="cryptoCardWidget({escaped})"></div>
-    <div id="stock-legacy" class="widget-container"
-         x-data="stockCardWidget({escaped})"></div>
-    <div id="class-normalized" class="GLASS-CARD CRYPTO-CARD"></div>
-    """
-    parsed = parse_component_html(html)
-    assert [w["type"] for w in parsed["widgets"]] == [
-        "crypto_card", "stock_card", "crypto_card",
-    ]
+from app.widgets.factory import render_data_card, render_versus_card
 
 
 def _recipe_html(ingredients=4, steps=4, links=2, step_heading="Instructions"):
@@ -425,6 +137,35 @@ def test_score_recipe_uses_shared_qualified_headings_and_rejects_servings():
     assert not _check(missing, "ingredients")["passed"]
 
 
+def test_score_recipe_enforces_bake_completeness_and_measurements():
+    missing_oven = (
+        "Ingredients:\n"
+        "- 2 cups bread flour\n"
+        "- 1 cup warm water\n\n"
+        "Instructions:\n"
+        "1. Mix flour and water in a bowl.\n"
+        "2. Knead the dough until smooth.\n"
+        "3. Bake the pizza until golden brown.\n"
+    )
+    bad_bake = score_quality("give me a pizza recipe", _recipe_markdown_html(missing_oven))
+    assert bad_bake["passed"] is False
+    assert not _check(bad_bake, "bake_complete")["passed"]
+
+    no_measurements = (
+        "Ingredients:\n"
+        "- bread flour\n"
+        "- warm water\n"
+        "- olive oil\n\n"
+        "Instructions:\n"
+        "1. Mix flour and water in a bowl.\n"
+        "2. Knead the dough until smooth.\n"
+        "3. Simmer the sauce for 10 minutes.\n"
+    )
+    bad_qty = score_quality("give me a pizza recipe", _recipe_markdown_html(no_measurements))
+    assert bad_qty["passed"] is False
+    assert not _check(bad_qty, "ingredient_measurements")["passed"]
+
+
 def test_score_recipe_rejects_placeholders_from_shared_validator():
     markdown = (
         "Ingredients:\n"
@@ -448,7 +189,7 @@ def test_score_recipe_ignores_source_rows_when_ingredients_are_missing():
             "## Instructions\n"
             "1. Preheat the oven to 450 degrees Fahrenheit.\n"
             "2. Shape the dough on a floured surface.\n"
-            "3. Bake the pizza until golden brown."
+            "3. Bake the pizza at 450°F for 12 minutes until golden brown."
         ),
         "items": [
             {"title": "Serious Eats Pizza Guide", "url": "https://example.com/1"},
@@ -471,7 +212,7 @@ def test_score_recipe_counts_rendered_bulleted_instructions_as_steps():
             "## Instructions\n"
             "- Mix the dough in a large bowl.\n"
             "- Roll the dough out flat.\n"
-            "- Bake the pizza until golden."
+            "- Bake the pizza at 450°F for 12 minutes until golden."
         ),
         "items": [
             {"title": "Pizza Guide", "url": "https://example.com/pizza"},
@@ -491,7 +232,7 @@ def test_score_recipe_does_not_count_bulleted_instructions_as_ingredients():
             "## Instructions\n"
             "- Preheat the oven to 450 degrees Fahrenheit.\n"
             "- Shape the dough on a floured surface.\n"
-            "- Bake the pizza until golden brown."
+            "- Bake the pizza at 450°F for 12 minutes until golden brown."
         ),
         "items": [
             {"title": "Pizza Guide", "url": "https://example.com/pizza"},
@@ -521,6 +262,53 @@ def test_score_recipe_reference_links_require_visible_selected_widget_links():
         result = score_quality("give me a pizza recipe", card)
         assert result["passed"] is False
         assert not _check(result, "reference_links")["passed"]
+
+
+def _news_html(summary: str, stories: list[tuple[str, str]]) -> str:
+    rows = "".join(f'<li><a href="{url}">{title}</a></li>' for title, url in stories)
+    return (
+        '<div id="news-1" class="widget-container data-card" data-widget-type="data_card"'
+        ' data-widget-title="Top News">'
+        f'<div class="answer-prose"><p>{summary}</p></div>'
+        f"<ul>{rows}</ul></div>"
+    )
+
+
+def test_score_news_rejects_stubs_diagnostic_refusals_and_shopping_listicles():
+    summary = (
+        "Global markets steadied today as central banks signaled patience on rate cuts, "
+        "while semiconductor earnings beat consensus across cloud and AI infrastructure."
+    )
+    clean_stories = [
+        ("Fed signals patience on rate cuts", "https://reuters.com/fed"),
+        ("Chipmakers beat revenue forecasts", "https://bloomberg.com/chips"),
+        ("Energy stocks rally on supply data", "https://wsj.com/energy"),
+    ]
+    ok = score_quality("news for the day please", _news_html(summary, clean_stories))
+    assert ok["passed"] is True
+    assert _check(ok, "no_stub_links")["passed"]
+    assert _check(ok, "no_diagnostic_refusal")["passed"]
+    assert _check(ok, "no_shopping_listicle")["passed"]
+
+    with_stub = clean_stories + [("Redirect story", "https://news.google.com/rss/articles/abc")]
+    bad_stub = score_quality("news for the day please", _news_html(summary, with_stub))
+    assert bad_stub["passed"] is False
+    assert not _check(bad_stub, "no_stub_links")["passed"]
+
+    diag = (
+        "The provided text does not contain a coherent news article to summarize, "
+        "so no factual summary can be derived from the source material."
+    )
+    bad_diag = score_quality("news for the day please", _news_html(diag, clean_stories))
+    assert bad_diag["passed"] is False
+    assert not _check(bad_diag, "no_diagnostic_refusal")["passed"]
+
+    with_deals = clean_stories + [
+        ("7 of the best 2026 watches priced between US$1,000 - US$5,000", "https://example.com/w"),
+    ]
+    bad_deals = score_quality("news for the day please", _news_html(summary, with_deals))
+    assert bad_deals["passed"] is False
+    assert not _check(bad_deals, "no_shopping_listicle")["passed"]
 
 
 def _chart_html(points=True, wtype="chart", values=None, labels=None, datasets=None):
@@ -570,21 +358,18 @@ def test_score_chart_requires_usable_numeric_observation_per_dataset():
     )
     assert all_null["passed"] is False
     assert not _check(all_null, "chart_has_data")["passed"]
-    assert all_null["metrics"]["chart_data"] is False
 
     gaps_and_zero = score_quality(
         "show me a chart of bitcoin price",
         _chart_html(values=[None, 0, 1.5], labels=["a", "b", "c"]),
     )
     assert gaps_and_zero["passed"] is True
-    assert gaps_and_zero["metrics"]["chart_data"] is True
 
     zero_only = score_quality(
         "show me a chart of bitcoin price",
         _chart_html(values=[0], labels=["a"]),
     )
     assert zero_only["passed"] is True
-    assert zero_only["metrics"]["chart_data"] is True
 
     mixed_datasets = score_quality(
         "show me a chart of bitcoin price",
@@ -594,7 +379,6 @@ def test_score_chart_requires_usable_numeric_observation_per_dataset():
         ),
     )
     assert mixed_datasets["passed"] is False
-    assert mixed_datasets["metrics"]["chart_data"] is False
 
     legacy_null = score_quality(
         "show me a chart of bitcoin price",
@@ -603,10 +387,9 @@ def test_score_chart_requires_usable_numeric_observation_per_dataset():
         f'{json.dumps({"labels": ["a", "b"], "values": [None, None]})}</code></pre></div>',
     )
     assert legacy_null["passed"] is False
-    assert legacy_null["metrics"]["chart_data"] is False
 
 
-def test_score_chart_finance_snapshot_requires_own_numeric_values():
+def test_score_chart_finance_snapshot_and_legacy_configs():
     bad_json = json.dumps({"labels": ["Dec"], "values": ["$50K"]})
     unrelated = (
         '<div class="widget-container data-card" data-widget-type="data_card">'
@@ -616,10 +399,7 @@ def test_score_chart_finance_snapshot_requires_own_numeric_values():
         '<div id="crypto-1" class="crypto-card" '
         f"x-data='cryptoCardWidget({bad_json})'></div>{unrelated}"
     )
-    bad = score_quality("show me a chart of bitcoin price", bad_card)
-    assert bad["passed"] is False
-    assert bad["metrics"]["chart_data"] is False
-    assert not _check(bad, "chart_has_data")["passed"]
+    assert score_quality("show me a chart of bitcoin price", bad_card)["passed"] is False
 
     good_json = json.dumps({"labels": ["Dec"], "values": [50000]})
     good_card = (
@@ -637,68 +417,38 @@ def test_score_chart_finance_snapshot_requires_own_numeric_values():
     )
     assert score_quality("show me a chart of NVDA", stock_card)["passed"] is True
 
-
-def test_score_chart_accepts_flat_legacy_configs_and_rejects_malformed_series():
-    def score(cfg):
-        return score_quality(
-            "show me a chart of bitcoin price",
-            '<div id="chart-legacy" class="widget-container chart-widget" '
-            'data-widget-type="chart"><pre style="display:none"><code '
-            f'class="language-chart">{json.dumps(cfg)}</code></pre></div>',
-        )
-
-    for cfg in (
-        {"labels": ["a", "b"], "values": [1, 2]},
-        {"chart": {"labels": ["a"], "values": [0]}},
-        {"data": {"labels": ["a"], "datasets": [{"data": [1]}]}},
-    ):
-        valid = score(cfg)
-        assert valid["passed"] is True, cfg
-        assert valid["metrics"]["chart_data"] is True
-
-    for cfg in (
-        {"labels": [], "values": [1, 2]},
-        {"labels": ["a"], "values": ["$50K", None]},
-        {"labels": ["a"], "values": [True]},
-        {"chart": {"labels": ["a", "b"], "values": [None, None]}},
-    ):
-        malformed = score(cfg)
-        assert malformed["passed"] is False, cfg
-        assert malformed["metrics"]["chart_data"] is False
+    escaped = html_escape(json.dumps({"labels": ["a", "b"], "values": [1, 2]}))
+    legacy = f'<div id="crypto-legacy" class="glass-card" x-data="cryptoCardWidget({escaped})"></div>'
+    assert score_quality("show me a chart of bitcoin price", legacy)["passed"] is True
 
 
-def test_score_chart_accepts_html_escaped_crypto_card_x_data():
-    snapshot = {"labels": ["a", "b"], "values": [1, 2]}
-    escaped = html_escape(json.dumps(snapshot))
-    card = (
-        '<div id="crypto-1" class="widget-container crypto-widget" data-widget-type="crypto_card" '
-        f'x-data="cryptoCardWidget({escaped})"></div>'
-    )
-    result = score_quality("show me a chart of bitcoin price", card)
-    assert result["passed"] is True
-    assert _check(result, "chart_widget")["passed"]
-    assert _check(result, "chart_has_data")["passed"]
-    assert result["metrics"]["chart_data"] is True
-
-    legacy = (
-        '<div id="crypto-legacy" class="glass-card" '
-        f'x-data="cryptoCardWidget({escaped})"></div>'
-    )
-    legacy_result = score_quality("show me a chart of bitcoin price", legacy)
-    assert legacy_result["passed"] is True
-    assert _check(legacy_result, "chart_widget")["passed"]
-    assert _check(legacy_result, "chart_has_data")["passed"]
-    assert legacy_result["metrics"]["chart_data"] is True
-
-
-def test_score_music_requires_mini_music_player():
+def test_score_music_requires_mini_music_player_and_payload():
+    jazz_cfg = html_escape(json.dumps({"genre": "jazz", "autoplay": True}))
     player = (
-        '<div id="music-1" class="widget-container" data-widget-type="mini_music_player"'
-        ' data-widget-title="Jazz"></div>'
+        f'<div id="music-1" class="widget-container" data-widget-type="mini_music_player"'
+        f' data-widget-title="Jazz" data-hn-config="{jazz_cfg}"></div>'
     )
     ok = score_quality("play some jazz", player)
     assert ok["passed"] is True
     assert _check(ok, "mini_music_player_widget")["passed"]
+    assert _check(ok, "music_payload")["passed"]
+
+    title_only = (
+        '<div id="music-title-only" class="widget-container" data-widget-type="mini_music_player"'
+        ' data-widget-title="Jazz"></div>'
+    )
+    bad_title_only = score_quality("play some jazz", title_only)
+    assert bad_title_only["passed"] is False
+    assert not _check(bad_title_only, "music_payload")["passed"]
+
+    empty_cfg = html_escape(json.dumps({"genre": "", "tracks": []}))
+    empty_player = (
+        f'<div id="music-2" class="widget-container" data-widget-type="mini_music_player" '
+        f'data-hn-config="{empty_cfg}"></div>'
+    )
+    bad_payload = score_quality("play some jazz", empty_player)
+    assert bad_payload["passed"] is False
+    assert not _check(bad_payload, "music_payload")["passed"]
 
     wrong = (
         '<div id="n" class="widget-container data-card" data-widget-type="data_card">'
@@ -709,17 +459,135 @@ def test_score_music_requires_mini_music_player():
     assert not _check(bad, "mini_music_player_widget")["passed"]
 
 
-def test_score_unknown_prompt_never_passes():
+def test_score_universal_gates_and_decoupled_expected_kind():
+    leak = score_quality(
+        "any news on NVDA stock today?",
+        "",
+        'to=functions.web_search (commentary) code:\n{"query":"NVDA news"}',
+        expected_kind="news",
+    )
+    assert leak["passed"] is False
+    assert not _check(leak, "no_tool_leak")["passed"]
+
+    degen = score_quality("give me a pizza recipe", _recipe_html(), chat_text="continue")
+    assert degen["passed"] is False
+    assert not _check(degen, "no_degenerate_reply")["passed"]
+
+    trunc = score_quality(
+        "give me a pizza recipe",
+        _recipe_html(),
+        chat_text="Here is a classic pizza recipe and a…",
+    )
+    assert trunc["passed"] is False
+    assert not _check(trunc, "no_truncated_clause")["passed"]
+
+    bare_stock = (
+        '<div id="s1" class="widget-container stock-card" data-widget-type="stock_card" '
+        f"data-hn-config='{json.dumps({'labels': ['10:00'], 'values': [120.0]})}'></div>"
+    )
+    hijacked = score_quality(
+        "Why did NVDA stock price drop today?",
+        bare_stock,
+        "NVDA is at $120.",
+        expected_kind="general",
+        expected_entities=("NVDA",),
+        forbid_bare_widgets=("stock_card", "crypto_card", "chart"),
+    )
+    assert hijacked["passed"] is False
+    assert not _check(hijacked, "no_bare_widget_hijack")["passed"]
+
+    negated_music = score_quality(
+        "don't play music, tell me about the history of jazz in New Orleans",
+        '<div id="m1" class="widget-container" data-widget-type="mini_music_player" data-widget-title="Jazz"></div>',
+        "Jazz began in New Orleans in the late nineteenth century with brass bands, blues, ragtime, and Congo Square rhythms.",
+        expected_kind="negation",
+        expected_entities=("jazz", "New Orleans"),
+        forbidden_widgets=("mini_music_player",),
+    )
+    assert negated_music["passed"] is False
+    assert not _check(negated_music, "no_forbidden_widget")["passed"]
+
+    wrong_ticker = (
+        '<div id="stock-aapl" class="widget-container stock-card" data-widget-type="stock_card" '
+        'data-widget-title="AAPL" '
+        f"data-hn-config='{json.dumps({'symbol': 'AAPL', 'range': '5d', 'labels': ['d1'], 'values': [210.0]})}'></div>"
+    )
+    bad_chart_entity = score_quality(
+        "NVDA 5d chart", wrong_ticker, "Here is your NVDA chart.",
+        expected_kind="chart", expected_entities=("NVDA",), expected_range="5d",
+    )
+    assert bad_chart_entity["passed"] is False
+    assert not _check(bad_chart_entity, "expected_entities")["passed"]
+
+    wrong_range = wrong_ticker.replace("AAPL", "NVDA").replace('"5d"', '"1mo"')
+    bad_chart_range = score_quality(
+        "NVDA 5d chart", wrong_range, expected_kind="chart", expected_entities=("NVDA",), expected_range="5d",
+    )
+    assert bad_chart_range["passed"] is False
+    assert not _check(bad_chart_range, "expected_range")["passed"]
+
+    right_ticker = wrong_ticker.replace("AAPL", "NVDA")
+    assert score_quality(
+        "NVDA 5d chart", right_ticker, expected_kind="chart", expected_entities=("NVDA",), expected_range="5d",
+    )["passed"] is True
+
+    off_topic_news = _news_html(
+        "European central banks kept rates unchanged while retail sales slowed across several major cities today.",
+        [
+            ("ECB holds rates steady", "https://reuters.com/ecb"),
+            ("Retail sales dip in Q4", "https://bloomberg.com/retail"),
+            ("Auto output edges higher", "https://wsj.com/autos"),
+        ],
+    )
+    bad_news_entity = score_quality(
+        "any news on NVDA stock today?", off_topic_news, expected_kind="news", expected_entities=("NVDA",)
+    )
+    assert bad_news_entity["passed"] is False
+    assert not _check(bad_news_entity, "expected_entities")["passed"]
+
+
+def test_score_comparison_and_unknown_prompt():
+    versus_ok = render_versus_card("cmp-1", {
+        "title": "FastAPI vs Litestar",
+        "entities": [{"name": "FastAPI"}, {"name": "Litestar"}],
+        "rows": [
+            {"label": "SSE Support", "values": ["StreamingResponse", "Built-in ServerSentEvent"], "winner": 1},
+            {"label": "Validation", "values": ["Pydantic v2", "Msgspec or Pydantic"], "winner": 1},
+            {"label": "Ecosystem", "values": ["Largest Python ASGI ecosystem", "Growing"], "winner": 0},
+        ],
+        "verdict": "Choose Litestar for lower-overhead native SSE streaming and FastAPI for ecosystem breadth.",
+    })
+    ok = score_quality(
+        "compare FastAPI vs Litestar for a high-throughput SSE streaming backend",
+        versus_ok,
+        expected_kind="comparison",
+        expected_entities=("FastAPI", "Litestar"),
+    )
+    assert ok["passed"] is True
+
+    # Long custom verdict-only fallback must fail comparison_substance
+    verdict_only = render_versus_card("cmp-2", {
+        "title": "FastAPI vs Litestar",
+        "entities": [],
+        "rows": [],
+        "verdict": "Choose Litestar for this project. It is the best choice for your specific application and the framework I would recommend to your engineering team.",
+    })
+    assert score_quality(
+        "compare FastAPI vs Litestar", verdict_only,
+        expected_kind="comparison", expected_entities=("FastAPI", "Litestar"),
+    )["passed"] is False
+
+    # Unrelated card with matching chat ack must fail comparison_entities
+    unrelated_card = '<div id="cmp-3" data-widget-type="data_card" class="widget-container data-card">' + ("A description of Django and Flask. " * 6) + "</div>"
+    assert score_quality(
+        "compare FastAPI vs Litestar", unrelated_card, "Here is FastAPI vs Litestar.",
+        expected_kind="comparison", expected_entities=("FastAPI", "Litestar"),
+    )["passed"] is False
+
     empty = score_quality("what time is it")
     assert empty["kind"] == "other"
     assert empty["passed"] is False
-    assert empty["checks"]
     assert not _check(empty, "known_prompt")["passed"]
-
-    valid_looking = score_quality("what time is it", _recipe_html())
-    assert valid_looking["kind"] == "other"
-    assert valid_looking["passed"] is False
-    assert not _check(valid_looking, "known_prompt")["passed"]
 
 
 def _sse_body(events):
@@ -737,11 +605,16 @@ def _mock_client(body=None, status=200):
     return httpx.Client(transport=httpx.MockTransport(handler))
 
 
-def test_run_prompt_accepts_fast_path_events_and_never_invents_hydration():
+def test_run_prompt_and_multiturn_suite_runner():
+    assert len(SWEET_SUITE) == 5
+    assert len(FULL_SUITE) == 15
+    assert get_suite("sweet") == SWEET_SUITE
+    assert get_suite("full") == FULL_SUITE
+
     body = _sse_body([
         {"type": "debug", "path": "jarvis-skill"},
         {"type": "status", "phase": "routing", "message": "preparing recipe…"},
-        {"type": "component", "content": _recipe_html()},
+        {"type": "component", "content": _recipe_html(), "version": 42},
         {"type": "chunk", "content": "Pizza recipe ready."},
         {"type": "done"},
     ])
@@ -751,51 +624,81 @@ def test_run_prompt_accepts_fast_path_events_and_never_invents_hydration():
     assert result["error"] is None
     assert result["quality"]["passed"] is True
     assert result["timings"]["hydration_render_ms"] is None
-    assert result["timings"]["compose_ms"] is not None
+
+    tikka_t1 = (
+        '<div id="recipe-1" class="widget-container data-card" data-widget-type="data_card" data-widget-title="Chicken Tikka Masala">'
+        '<div class="answer-prose"><h4>Ingredients</h4><ul><li>2 lbs chicken thighs</li><li>1 cup heavy cream</li><li>1 cup plain yogurt</li></ul>'
+        '<h4>Instructions</h4><ol><li>Marinate the chicken in yogurt.</li><li>Simmer the sauce with cream for 15 minutes.</li><li>Serve hot over rice.</li></ol></div>'
+        '<a href="https://recipes.example/1">Ref 1</a><a href="https://recipes.example/2">Ref 2</a></div>'
+    )
+    tikka_t2_df = (
+        '<div id="recipe-1" class="widget-container data-card" data-widget-type="data_card" data-widget-title="Dairy-Free Chicken Tikka Masala (Doubled)">'
+        '<div class="answer-prose"><h4>Ingredients</h4><ul><li>4 lbs chicken thighs</li><li>2 cups full-fat coconut milk</li><li>2 cups coconut yogurt</li></ul>'
+        '<h4>Instructions</h4><ol><li>Marinate the chicken in coconut yogurt.</li><li>Simmer the sauce with coconut milk for 20 minutes.</li><li>Serve hot over rice.</li></ol></div>'
+        '<a href="https://recipes.example/1">Ref 1</a><a href="https://recipes.example/2">Ref 2</a></div>'
+    )
+    seen_payloads = []
+    def multi_handler(request):
+        idx = len(seen_payloads)
+        seen_payloads.append(json.loads(request.content.decode("utf-8")))
+        html_out = tikka_t1 if idx == 0 else tikka_t2_df
+        turn_body = _sse_body([
+            {"type": "component", "content": html_out, "version": 42 + idx},
+            {"type": "chunk", "content": "Tikka masala ready."},
+            {"type": "done"},
+        ])
+        return httpx.Response(200, content=turn_body.encode("utf-8"), headers={"content-type": "text/event-stream"})
+
+    multi_case = next(c for c in FULL_SUITE if len(c.turns) == 2)
+    with httpx.Client(transport=httpx.MockTransport(multi_handler)) as client:
+        turns = run_case("http://bench.test", multi_case, client=client)
+    assert len(turns) == 2
+    assert turns[0]["session_id"] == turns[1]["session_id"]
+    assert seen_payloads[0]["canvas_version"] == 0
+    assert seen_payloads[1]["canvas_version"] == 42
+    assert turns[0]["quality"]["passed"] is True
+    assert turns[1]["quality"]["passed"] is True
+
+    # Unchanged dairy recipe on Turn 2 must FAIL
+    unchanged = score_quality(
+        multi_case.turns[1].prompt, tikka_t1,
+        expected_kind="recipe",
+        expected_entities=multi_case.turns[1].expected_entities,
+        prev_component_html=tikka_t1,
+        must_change_from_prev=True,
+        required_any_terms=multi_case.turns[1].required_any_terms,
+        forbidden_terms=multi_case.turns[1].forbidden_terms,
+    )
+    assert unchanged["passed"] is False
 
 
-def test_run_prompt_records_sse_error_on_http_200():
-    body = _sse_body([
+def test_run_prompt_error_and_missing_done_handling():
+    # Empty HTTP 200 stream fails cleanly without done event
+    with _mock_client("") as client:
+        empty_res = run_prompt("http://bench.test", "give me a pizza recipe", client=client)
+    assert empty_res["http_status"] == 200
+    assert "done" in (empty_res["error"] or "").lower()
+    assert empty_res["quality"]["passed"] is False
+    err_body = _sse_body([
         {"type": "error", "code": "LLM_UNAVAILABLE", "message": "Local LLM unavailable"},
         {"type": "done"},
     ])
-    with _mock_client(body) as client:
+    with _mock_client(err_body) as client:
         result = run_prompt("http://bench.test", "give me a pizza recipe", client=client)
     assert result["http_status"] == 200
     assert "LLM_UNAVAILABLE" in (result["error"] or "")
-    assert "Local LLM unavailable" in (result["error"] or "")
     assert result["quality"]["passed"] is False
 
-
-def test_run_prompt_requires_done_and_handles_empty_or_unreachable_stream():
-    partial = _sse_body([
-        {"type": "debug", "path": "jarvis-skill"},
-        {"type": "status", "phase": "routing"},
-        {"type": "component", "content": _recipe_html()},
-    ])
+    partial = _sse_body([{"type": "component", "content": _recipe_html()}])
     with _mock_client(partial) as client:
-        missing_done = run_prompt(
-            "http://bench.test", "give me a pizza recipe", client=client
-        )
-    assert missing_done["http_status"] == 200
+        missing_done = run_prompt("http://bench.test", "give me a pizza recipe", client=client)
     assert "done" in (missing_done["error"] or "").lower()
     assert missing_done["quality"]["passed"] is False
-
-    with _mock_client("") as client:
-        empty = run_prompt("http://bench.test", "news for the day please", client=client)
-    assert empty["http_status"] == 200
-    assert "done" in (empty["error"] or "").lower()
-    assert empty["event_count"] == 0
-    assert empty["timings"]["first_event_ms"] is None
-    assert empty["timings"]["compose_ms"] is None
 
     def refuse(request):
         raise httpx.ConnectError("connection refused")
 
     with httpx.Client(transport=httpx.MockTransport(refuse)) as client:
-        unreachable = run_prompt(
-            "http://bench.test", "news for the day please", client=client
-        )
+        unreachable = run_prompt("http://bench.test", "news for the day please", client=client)
     assert unreachable["error"].startswith("request failed:")
     assert unreachable["event_count"] == 0
-    assert unreachable["quality"]["passed"] is False

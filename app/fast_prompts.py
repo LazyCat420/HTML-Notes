@@ -50,6 +50,11 @@ def is_recipe_query(query: str) -> bool:
     return _text_is_explicit_cooking_request(query)
 
 
+def is_google_news_stub(url: str) -> bool:
+    """Whether a URL is an unresolved Google News redirect stub."""
+    return "news.google.com/" in (url or "").lower()
+
+
 def _apply_decoded_link(item: dict, real: str, host_of) -> None:
     old_host = host_of(item.get("url") or "")
     meta = (item.get("meta") or "").strip()
@@ -78,7 +83,7 @@ async def resolve_google_news_links(items: list, decode, *, host_of, logger,
     cached = 0
     for it in items or []:
         url = it.get("url") or ""
-        if "news.google.com/" not in url or it.get(LINK_RESOLUTION_ATTEMPTED):
+        if not is_google_news_stub(url) or it.get(LINK_RESOLUTION_ATTEMPTED):
             continue
         it[LINK_RESOLUTION_ATTEMPTED] = True
         if url in cache:
