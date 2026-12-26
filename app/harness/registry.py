@@ -13,6 +13,8 @@ from typing import Any, Awaitable, Callable, Dict, List, Literal, Optional, Tupl
 
 from pydantic import BaseModel, ValidationError
 
+from app.harness.json_repair import parse_llm_json_object
+
 logger = logging.getLogger("html_notes.harness.registry")
 
 SideEffect = Literal["read", "ui_mutate", "write", "external_action"]
@@ -123,23 +125,19 @@ class ToolRegistry:
         spec = self._tools.get(name)
         if spec is None:
             return None, f"Unknown tool '{name}'. Available tools: {', '.join(sorted(self._tools.keys()))}"
-        if isinstance(raw_args, str):
-            try:
-                raw_args = json.loads(raw_args) if raw_args.strip() else {}
-            except json.JSONDecodeError as e:
-                return None, f"Invalid JSON arguments for {name}: {e}"
-        if raw_args is None:
-            raw_args = {}
-        if not isinstance(raw_args, dict):
-            return None, f"Arguments for {name} must be a JSON object."
+        parsed_args, parse_err = parse_llm_json_object(raw_args)
+        if parse_err or parsed_args is None:
+            return None, f"{parse_err or 'Invalid JSON arguments'} for {name}"
         try:
-            return spec.args_model.model_validate(raw_args), None
+            return spec.args_model.model_validate(parsed_args), None
         except ValidationError as e:
             compact = "; ".join(
                 f"{'.'.join(str(p) for p in err['loc'])}: {err['msg']}"
                 for err in e.errors()[:4]
             )
-            return None, f"Invalid arguments for {name}: {compact}"
+            expected_keys = ", ".join(spec.args_model.model_fields.keys())
+            hint = f" (expected keys: {expected_keys})" if expected_keys else ""
+            return None, f"Invalid arguments for {name}: {compact}{hint}"
 
 
 # Shared singleton registry populated on import of `app.harness.tools`

@@ -7,33 +7,37 @@ import uuid
 from typing import Any, Dict, Literal, Optional, Tuple
 
 from bs4 import BeautifulSoup
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.canvas_dismiss import sanitize_widget_id
 from app.harness.hooks import CommittedWidget, HarnessTurnContext
 from app.harness.hydration import WIDGET_CATALOG, commit_widget_to_canvas
+from app.harness.json_repair import parse_llm_json_object
 from app.harness.registry import EmptyToolArgs, ToolRegistry, ToolSpec, tool_registry
 
-_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
+_CANVAS_UPSERT_TOP_KEYS = frozenset({"widget_type", "config", "widget_id", "spoken_summary"})
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
 
 
 def _coerce_config_dict(raw: Any) -> Any:
-    """Repair JSON-stringified `config` payloads emitted by smaller local models (e.g. nemotron35)."""
-    if raw is None:
-        return {}
-    if isinstance(raw, dict):
-        return raw
-    if isinstance(raw, str):
-        cleaned = _FENCE_RE.sub("", raw.strip()).strip()
-        if not cleaned:
-            return {}
-        try:
-            parsed = json.loads(cleaned)
-            if isinstance(parsed, dict):
-                return parsed
-        except json.JSONDecodeError:
-            return raw
+    """Repair JSON-stringified `config` payloads emitted by smaller local models."""
+    parsed, err = parse_llm_json_object(raw)
+    if err is None and parsed is not None:
+        return parsed
     return raw
+
+
+def _trim_spoken_summary(text: Optional[str]) -> str:
+    clean = " ".join(str(text or "").split()).strip()
+    if not clean:
+        return ""
+    try:
+        from app.presentation.speech import first_sentences
+
+        return first_sentences(clean, max_sentences=2)
+    except Exception:
+        parts = _SENTENCE_SPLIT_RE.split(clean)
+        return " ".join(parts[:2]).strip()[:260]
 
 
 class CanvasUpsertWidgetArgs(BaseModel):
@@ -47,12 +51,41 @@ class CanvasUpsertWidgetArgs(BaseModel):
     ] = Field(..., description="Registered canvas widget type from WIDGET_CATALOG.")
     config: Dict[str, Any] = Field(
         default_factory=dict,
-        description="Structured widget configuration payload (JSON object, hydrated server-side).",
+        description=(
+            "Widget payload JSON object (hydrated server-side). Common shapes: "
+            "data_card={title, overview, answer, items:[{title,url,description}]}; "
+            "checklist={title, items:[str]}; table={title, columns:[str], rows:[[...]]}; "
+            "stock_card={symbol}; youtube_player={video_id, title, query}."
+        ),
     )
     widget_id: Optional[str] = Field(
         default=None,
         description="Optional existing widget ID to update in place instead of creating a new card.",
     )
+    spoken_summary: Optional[str] = Field(
+        default=None,
+        description=(
+            "Optional 1-2 short spoken sentences (<=25 words) summarizing the takeaway for chat/TTS "
+            "so single-widget turns can finish immediately without another model pass."
+        ),
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _lift_top_level_config_fields(cls, value: Any) -> Any:
+        """Lift flattened widget fields into `config` instead of silently dropping them."""
+        if not isinstance(value, dict):
+            return value
+        extra = {k: v for k, v in value.items() if k not in _CANVAS_UPSERT_TOP_KEYS}
+        if not extra:
+            return value
+        raw_cfg = _coerce_config_dict(value.get("config"))
+        merged_cfg = dict(raw_cfg) if isinstance(raw_cfg, dict) else {}
+        for k, v in extra.items():
+            merged_cfg.setdefault(k, v)
+        out = {k: v for k, v in value.items() if k in _CANVAS_UPSERT_TOP_KEYS}
+        out["config"] = merged_cfg
+        return out
 
     @field_validator("config", mode="before")
     @classmethod
@@ -88,6 +121,7 @@ async def _canvas_upsert_widget(args: CanvasUpsertWidgetArgs, ctx: HarnessTurnCo
     )
     if not evt:
         return {"is_error": True, "error": f"Failed to commit widget '{wtype}' to canvas."}
+    spoken = _trim_spoken_summary(args.spoken_summary)
     ctx.canvas_mutated = True
     ctx.committed_widgets.append(
         CommittedWidget(
@@ -95,6 +129,7 @@ async def _canvas_upsert_widget(args: CanvasUpsertWidgetArgs, ctx: HarnessTurnCo
             widget_type=wtype,
             title=str(cfg.get("title") or cfg.get("symbol") or wtype),
             config=cfg,
+            spoken_summary=spoken,
         )
     )
     ctx.emit_raw_sse(evt)

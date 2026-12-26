@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any, AsyncGenerator, Dict, List, Optional, Tuple
 
 from app.harness.hooks import HarnessTurnContext, HookPipeline, _needs_fallback_synthesis, _serialize_tool_payload
+from app.harness.json_repair import extract_inline_tool_calls, looks_like_tool_markup, parse_llm_json_object
 from app.harness.llm_gateway import LLMGateway, LLMGatewayError, get_llm_gateway
 from app.harness.prompt import build_system_prompt
 from app.harness.registry import ToolRegistry, tool_registry
@@ -77,20 +78,14 @@ def _build_initial_messages(ctx: HarnessTurnContext, history: Optional[List[Dict
     return msgs, history_summary
 
 
-def _is_nemotron_target(ctx: HarnessTurnContext) -> bool:
-    model_low = (ctx.model or "").strip().lower()
-    prov_low = (ctx.provider or "").strip().lower()
-    return "nemotron" in model_low or prov_low in ("vllm", "nemotron")
-
-
 def _iteration_llm_params(ctx: HarnessTurnContext, iter_tools: Optional[List[Dict[str, Any]]]) -> Tuple[int, bool]:
-    """Choose `(max_tokens, thinking)` for this pass: brief final chat, full budget while tools are offered."""
+    """Choose `(max_tokens, thinking)` for this pass: brief final chat, snappy thinking=False everywhere."""
     if iter_tools is None:
         return (180 if ctx.committed_widgets else 600), False
-    # Hybrid Nemotron mode: fast thinking=False for tool selection (1-2s),
-    # thinking=True ONLY when synthesizing a canvas widget card from fetched evidence.
-    if _is_nemotron_target(ctx) and ctx.has_information_evidence() and not ctx.canvas_mutated:
-        return 1536, True
+    # Give card-synthesis passes after evidence gathering extra token headroom so
+    # rich markdown/recipe payloads never truncate mid-JSON while staying fast (thinking=False).
+    if ctx.has_information_evidence() and not ctx.canvas_mutated:
+        return 2048, False
     return 1536, False
 
 
@@ -105,9 +100,8 @@ def _status_label_for_tools(tool_calls: List[Dict[str, Any]]) -> str:
 def _tool_call_preview_frame(tc: Dict[str, Any]) -> str:
     fn = tc.get("function") or {}
     tname = str(fn.get("name") or "")
-    try:
-        parsed_preview = json.loads(fn.get("arguments") or "{}")
-    except Exception:
+    parsed_preview, err = parse_llm_json_object(fn.get("arguments") or "{}")
+    if err or parsed_preview is None:
         parsed_preview = {}
     return _sse({
         "type": "tool_call",
@@ -197,12 +191,14 @@ class AgentHarness:
                     yield _sse({"type": "chunk", "content": ev.text})
                     continue
                 state.buffer.append(ev.text)
-                if sum(len(p) for p in state.buffer) > threshold:
+                joined_buf = "".join(state.buffer)
+                if iter_tools is not None and looks_like_tool_markup(joined_buf):
+                    continue
+                if len(joined_buf) > threshold:
                     state.buffer_flushed = True
                     state.streamed_live = True
-                    joined = "".join(state.buffer)
                     state.buffer.clear()
-                    yield _sse({"type": "chunk", "content": joined})
+                    yield _sse({"type": "chunk", "content": joined_buf})
             elif ev.kind == "tool_call" and ev.tool_calls:
                 state.tool_calls = ev.tool_calls
 
@@ -308,6 +304,11 @@ class AgentHarness:
                     yield line
 
                 iter_text = "".join(state.text_parts)
+                if not state.tool_calls and iter_tools is not None:
+                    cleaned_text, inline_calls = extract_inline_tool_calls(iter_text)
+                    if inline_calls:
+                        iter_text = cleaned_text
+                        state.tool_calls = inline_calls
                 if not state.tool_calls:
                     final_text = iter_text.strip()
                     buffered_frame, final_streamed_live = self._finalize_buffered_text(state, final_text, ctx)
@@ -315,8 +316,23 @@ class AgentHarness:
                         yield buffered_frame
                     break
 
+                prev_widgets = len(ctx.committed_widgets)
                 async for line in self._handle_tool_calls_step(ctx, messages, iter_text, state.tool_calls):
                     yield line
+
+                # Single-pass fast finish: if canvas_upsert_widget committed cleanly with
+                # an explicit spoken_summary and no errors, emit it and skip the 3rd LLM pass.
+                new_widgets = ctx.committed_widgets[prev_widgets:]
+                if (
+                    new_widgets
+                    and not any(r.is_error for r in ctx.tool_history[-len(state.tool_calls):])
+                ):
+                    spoken = next((w.spoken_summary for w in reversed(new_widgets) if w.spoken_summary), "")
+                    if spoken and not _needs_fallback_synthesis(spoken, ctx):
+                        final_text = spoken
+                        final_streamed_live = True
+                        yield _sse({"type": "chunk", "content": final_text})
+                        break
 
             final_text, synthesized = await self.hooks.post_turn(ctx, final_text, llm_gateway=self.gateway)
             for sse_line in ctx.drain_sse():
