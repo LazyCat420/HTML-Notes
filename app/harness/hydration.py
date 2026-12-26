@@ -145,16 +145,11 @@ async def _hydrate_crypto_card(cfg: Dict[str, Any], main: Any) -> Dict[str, Any]
     if not raw_ref:
         return cfg
     try:
-        from app.crypto import resolve_crypto
-
-        coin_id = str(cfg.get("coin_id") or "").strip().lower()
-        if not coin_id or len(coin_id) <= 5:
-            resolved = await resolve_crypto(raw_ref)
-            if resolved and resolved.get("coin_id"):
-                coin_id = str(resolved["coin_id"])
-        data = await main._crypto_snapshot(coin_id or raw_ref.lower(), str(cfg.get("range") or "30d"))
+        data = await main.build_crypto_card_config(raw_ref, range_=str(cfg.get("range") or "30d"))
         if data and not data.get("is_error"):
-            return {**data, **cfg, "coin_id": data.get("coin_id", coin_id)}
+            # Authoritative market data takes precedence over null/empty model placeholders.
+            overrides = {k: v for k, v in cfg.items() if k in ("title", "subtitle", "range") and v not in (None, "")}
+            return {**data, **overrides}
     except Exception as e:
         logger.warning("crypto_card hydration failed: %s", e)
     return cfg

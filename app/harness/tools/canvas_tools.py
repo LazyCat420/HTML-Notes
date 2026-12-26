@@ -140,40 +140,77 @@ class CanvasReadArgs(BaseModel):
 EmptyCanvasArgs = EmptyToolArgs
 
 
-def _widget_dedup_key(widget_type: str, cfg: Dict[str, Any]) -> str:
-    """Return a normalized subject key for same-turn duplicate-widget prevention."""
+def _widget_dedup_keys(widget_type: str, cfg: Dict[str, Any]) -> Tuple[str, ...]:
+    """Return normalized subject keys using `derive_widget_subject` plus crypto aliases & data_card title."""
+    from app.canvas_manager import derive_widget_subject
+
     if not isinstance(cfg, dict):
-        return ""
-    if widget_type == "stock_card":
-        return str(cfg.get("symbol") or "").strip().upper().lstrip("$")
+        return ()
+    keys: list[str] = []
+    subj = derive_widget_subject(widget_type, cfg)
+    if subj and subj.get("value"):
+        keys.append(f"{widget_type}:{str(subj['value']).strip().lower().lstrip('$')}")
     if widget_type == "crypto_card":
-        return str(cfg.get("coin_id") or cfg.get("symbol") or "").strip().lower()
+        for field in ("coin_id", "symbol", "name"):
+            val = str(cfg.get(field) or "").strip().lower().lstrip("$")
+            if val:
+                k = f"{widget_type}:{val}"
+                if k not in keys:
+                    keys.append(k)
+    elif widget_type == "data_card":
+        title = " ".join(str(cfg.get("title") or "").strip().lower().split())
+        if title:
+            keys.append(f"data_card:{title}")
+    return tuple(keys)
+
+
+def _deterministic_subject_widget_id(widget_type: str, cfg: Dict[str, Any]) -> Optional[str]:
+    keys = _widget_dedup_keys(widget_type, cfg)
+    if not keys:
+        return None
+    slug = keys[0].split(":", 1)[1]
+    if widget_type == "stock_card":
+        return sanitize_widget_id(f"stock-{slug}")
+    if widget_type == "crypto_card":
+        return sanitize_widget_id(f"crypto-{slug}")
     if widget_type == "weather":
-        return str(cfg.get("location") or "").strip().lower()
-    if widget_type == "data_card":
-        return " ".join(str(cfg.get("title") or "").strip().lower().split())
-    return ""
+        return sanitize_widget_id(f"weather-{slug}")
+    return sanitize_widget_id(f"{widget_type.replace('_', '-')}-{uuid.uuid4().hex[:8]}")
 
 
-def _resolve_same_turn_widget_id(
+def resolve_or_reserve_widget_id(
     ctx: HarnessTurnContext,
     widget_type: str,
     cfg: Dict[str, Any],
-    explicit_id: Optional[str],
+    explicit_id: Optional[str] = None,
 ) -> Optional[str]:
+    """Synchronously reuse or reserve a stable widget ID per subject so parallel batch calls cannot duplicate."""
+    keys = _widget_dedup_keys(widget_type, cfg)
     if explicit_id:
-        return explicit_id
-    key = _widget_dedup_key(widget_type, cfg)
-    if not key:
-        return None
-    for existing in reversed(ctx.committed_widgets):
-        if existing.widget_type == widget_type and _widget_dedup_key(existing.widget_type, existing.config) == key:
-            return existing.widget_id
+        clean_id = sanitize_widget_id(explicit_id)
+        for k in keys:
+            ctx.reserved_widget_ids[k] = clean_id
+        return clean_id
+    for k in keys:
+        if k in ctx.reserved_widget_ids:
+            return ctx.reserved_widget_ids[k]
+    key_set = set(keys)
+    if key_set:
+        for existing in reversed(ctx.committed_widgets):
+            if existing.widget_type == widget_type and (set(_widget_dedup_keys(existing.widget_type, existing.config)) & key_set):
+                for k in keys:
+                    ctx.reserved_widget_ids[k] = existing.widget_id
+                return existing.widget_id
+        reserved = _deterministic_subject_widget_id(widget_type, cfg)
+        if reserved:
+            for k in keys:
+                ctx.reserved_widget_ids[k] = reserved
+            return reserved
     return None
 
 
 async def _canvas_upsert_widget(args: CanvasUpsertWidgetArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
-    target_widget_id = _resolve_same_turn_widget_id(ctx, args.widget_type, args.config, args.widget_id)
+    target_widget_id = resolve_or_reserve_widget_id(ctx, args.widget_type, args.config, args.widget_id)
     rid, evt, wtype, cfg = await commit_widget_to_canvas(
         ctx.session_id,
         args.widget_type,
@@ -184,24 +221,21 @@ async def _canvas_upsert_widget(args: CanvasUpsertWidgetArgs, ctx: HarnessTurnCo
     )
     if not evt:
         return {"is_error": True, "error": f"Failed to commit widget '{wtype}' to canvas."}
+    # Record all post-hydration aliases (e.g. both coin_id='bitcoin' and symbol='btc') under `rid`.
+    for k in _widget_dedup_keys(wtype, cfg):
+        ctx.reserved_widget_ids[k] = rid
     spoken = _trim_spoken_summary(args.spoken_summary)
     ctx.canvas_mutated = True
-    committed = CommittedWidget(
-        widget_id=rid,
-        widget_type=wtype,
-        title=str(cfg.get("title") or cfg.get("symbol") or wtype),
-        config=cfg,
-        spoken_summary=spoken,
-        turn_complete=bool(args.turn_complete and spoken),
+    ctx.record_committed_widget(
+        CommittedWidget(
+            widget_id=rid,
+            widget_type=wtype,
+            title=str(cfg.get("title") or cfg.get("symbol") or wtype),
+            config=cfg,
+            spoken_summary=spoken,
+            turn_complete=bool(args.turn_complete and spoken),
+        )
     )
-    replaced = False
-    for idx, existing in enumerate(ctx.committed_widgets):
-        if existing.widget_id == rid:
-            ctx.committed_widgets[idx] = committed
-            replaced = True
-            break
-    if not replaced:
-        ctx.committed_widgets.append(committed)
     ctx.emit_raw_sse(evt)
     return {
         "success": True,

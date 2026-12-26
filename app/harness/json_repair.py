@@ -15,7 +15,10 @@ _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
 _CODE_SPAN_RE = re.compile(r"```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]+`")
 _TOOL_CALL_TAG_RE = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.IGNORECASE | re.DOTALL)
 _UNCLOSED_TOOL_TAG_RE = re.compile(r"<tool_call\b[\s\S]*$", re.IGNORECASE)
-_TRAILING_TOOL_PREFIX_RE = re.compile(r"<tool_(?:c(?:a(?:l(?:l)?)?)?)?\s*$", re.IGNORECASE)
+_TRAILING_TOOL_PREFIX_RE = re.compile(
+    r"(?:<tool_(?:c(?:a(?:l(?:l)?)?)?)?|</?[|｜](?:d(?:s(?:m(?:l(?:[|｜])?)?)?)?)?)\s*$",
+    re.IGNORECASE,
+)
 _DSML_TAG_RE = re.compile(r"</?[\s]*[|｜]DSML[|｜][\s\S]*?(?:>|$)", re.IGNORECASE)
 _DSML_BLOCK_RE = re.compile(r"</?[\s]*[|｜]DSML[|｜][\s\S]*$", re.IGNORECASE)
 _TOOL_MARKUP_PREFIX_RE = re.compile(
@@ -281,40 +284,54 @@ def strip_dangling_tool_markup(text: str) -> str:
     return text
 
 
+_ECHO_STOPWORDS = frozenset({
+    "what", "whats", "is", "the", "in", "a", "an", "of", "for", "to",
+    "do", "you", "your", "my", "me", "i", "are", "how", "can", "about",
+})
+_CLARIFY_MARKERS = (
+    "clarify", "which", "mean", "specify", "confirm", "would you like",
+    "do you want", "what city", "where are you", "which ticker", "which coin",
+    "can you share", "could you", "please provide",
+)
+
+
+def _is_unrelated_canned_question(clean_reply: str, low_r: str, r_words: List[str], u_words: List[str]) -> bool:
+    if not (clean_reply.endswith("?") and len(r_words) <= 10):
+        return False
+    r_content = {w for w in r_words if w not in _ECHO_STOPWORDS}
+    u_content = {w for w in u_words if w not in _ECHO_STOPWORDS}
+    if not (r_content and u_content) or (r_content & u_content):
+        return False
+    return not any(m in low_r for m in _CLARIFY_MARKERS)
+
+
 def is_degenerate_prompt_echo(reply: str, user_message: str) -> bool:
     """Detect corrupted short tool-less replies that merely echo/continue the user prompt."""
     clean_reply = " ".join((reply or "").split()).strip()
     clean_user = " ".join((user_message or "").split()).strip()
-    if not clean_reply:
-        return True
-    if looks_like_tool_markup(clean_reply):
+    if not clean_reply or looks_like_tool_markup(clean_reply):
         return True
     if len(clean_reply) > 160 or not clean_user:
         return False
-    # Truncated mid-word / mid-contraction start (e.g. "'s the weather...", "-hosted apps...")
     if _DANGLING_FRAGMENT_START_RE.match(clean_reply):
         return True
     low_r = clean_reply.lower().strip(" .?!\"'")
     low_u = clean_user.lower().strip(" .?!\"'")
     if not low_r:
         return True
-    # Direct substring or suffix echo of the user's own prompt (e.g. "me a full breakdown of NVDA...")
-    if len(low_r) >= 4 and low_r in low_u:
-        return True
     r_words = _WORD_RE.findall(low_r)
     u_words = _WORD_RE.findall(low_u)
-    if r_words and u_words:
-        # Nearly all reply words come verbatim from the user's question (e.g. "latest Congress stock trades 2026")
-        u_set = set(u_words)
-        overlap = sum(1 for w in r_words if w in u_set)
-        if len(r_words) <= 14 and (overlap / len(r_words)) >= 0.75:
-            return True
-    # Hallucinated unrelated short question when the user asked a question (e.g. "What's the weather in Tokyo?")
-    if clean_reply.endswith("?") and len(r_words) <= 10 and not any(
-        w in low_r for w in ("clarify", "which", "mean", "specify", "confirm", "would you like", "do you want")
-    ):
+    if not (r_words and u_words):
+        return False
+    if len(r_words) >= 3 and low_r in low_u:
         return True
-    return False
+    u_set = set(u_words)
+    if len(r_words) == 1 and len(u_words) >= 5 and r_words[0] in u_set and " or " not in f" {low_u} ":
+        return True
+    overlap = sum(1 for w in r_words if w in u_set)
+    if 4 <= len(r_words) <= 14 and (overlap / len(r_words)) >= 0.8:
+        return True
+    return _is_unrelated_canned_question(clean_reply, low_r, r_words, u_words)
 
 
 def clean_spoken_reply(text: str) -> str:

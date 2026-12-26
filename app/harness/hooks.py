@@ -17,6 +17,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from app.harness.json_repair import is_degenerate_prompt_echo, looks_like_tool_markup
 from app.harness.registry import ToolRegistry, ToolSpec
 from app.harness.safety import validate_widget_html_safety
 
@@ -83,11 +84,20 @@ class HarnessTurnContext:
     user_facts_block: str = ""
     tool_history: List[ToolExecutionRecord] = field(default_factory=list)
     committed_widgets: List[CommittedWidget] = field(default_factory=list)
+    reserved_widget_ids: Dict[str, str] = field(default_factory=dict)
     emitted_open_apps: Set[str] = field(default_factory=set)
     repeat_counts: Dict[str, int] = field(default_factory=dict)
     total_tool_calls: int = 0
     pending_sse: List[str] = field(default_factory=list)
     canvas_mutated: bool = False
+
+    def record_committed_widget(self, widget: CommittedWidget) -> None:
+        """Record or replace a committed widget in place by `widget_id`."""
+        for idx, existing in enumerate(self.committed_widgets):
+            if existing.widget_id == widget.widget_id:
+                self.committed_widgets[idx] = widget
+                return
+        self.committed_widgets.append(widget)
 
     def emit_sse(self, payload: Dict[str, Any]) -> None:
         self.pending_sse.append(f"data: {json.dumps(payload, default=str)}\n\n")
@@ -294,6 +304,10 @@ class HookPipeline:
 
 def _needs_fallback_synthesis(text: str, ctx: HarnessTurnContext) -> bool:
     if not text:
+        return True
+    if looks_like_tool_markup(text):
+        return True
+    if (ctx.tool_history or ctx.committed_widgets) and is_degenerate_prompt_echo(text, ctx.user_message):
         return True
     # Detect bare title echoes (e.g. "Mortal Kombat 2.") when we actually ran tools
     if len(text) < 28 and (ctx.tool_history or ctx.committed_widgets):

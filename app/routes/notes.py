@@ -153,9 +153,8 @@ async def api_notes_save(req: SaveNoteRequest):
             "file": path.name}
 
 
-@router.get("/api/notes/list")
-async def api_notes_list():
-    """Every note in the vault: slug + title + tags + updated, newest first."""
+def list_vault_notes(*, include_body: bool = False) -> list:
+    """Return every markdown note in the vault, newest first."""
     vault = pathlib.Path(OBSIDIAN_VAULT_DIR)
     out = []
     try:
@@ -163,15 +162,30 @@ async def api_notes_list():
             try:
                 fm = _parse_frontmatter(p.read_text(encoding="utf-8"))
             except Exception:
-                fm = {"title": p.stem, "tags": []}
-            out.append({"slug": p.stem, "title": fm.get("title") or p.stem,
-                        "tags": fm.get("tags") or [],
-                        "updated": datetime.datetime.fromtimestamp(
-                            p.stat().st_mtime, datetime.timezone.utc).replace(tzinfo=None, microsecond=0).isoformat()})
+                fm = {"title": p.stem, "tags": [], "body": ""}
+            entry = {
+                "slug": p.stem,
+                "title": fm.get("title") or p.stem,
+                "tags": fm.get("tags") or [],
+                "updated": datetime.datetime.fromtimestamp(
+                    p.stat().st_mtime, datetime.timezone.utc
+                ).replace(tzinfo=None, microsecond=0).isoformat(),
+            }
+            if include_body:
+                body = str(fm.get("body") or "")
+                entry["excerpt"] = " ".join(body.split())[:240]
+                entry["_body_lower"] = body.lower()
+            out.append(entry)
     except Exception as e:
         logger.warning(f"note list failed: {e}")
     out.sort(key=lambda n: n["updated"], reverse=True)
-    return {"notes": out, "vault": str(vault)}
+    return out
+
+
+@router.get("/api/notes/list")
+async def api_notes_list():
+    """Every note in the vault: slug + title + tags + updated, newest first."""
+    return {"notes": list_vault_notes(include_body=False), "vault": str(pathlib.Path(OBSIDIAN_VAULT_DIR))}
 
 
 @router.get("/api/notes/load")

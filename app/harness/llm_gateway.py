@@ -419,6 +419,8 @@ class LLMGateway:
                 state["emitted_text"] = prefix_so_far + tail
                 return self._emit_non_ws_delta(safe + tail, state, resolved_model, base)
             state["holding_markup"] = True
+            if "dsml" in low_tail:
+                state["saw_dsml"] = True
             state["pending_tail"] = ""
             state["held_parts"].append(tail)
             if safe:
@@ -483,6 +485,7 @@ class LLMGateway:
             "finish_reason": "",
             "saw_reasoning": False,
             "holding_markup": False,
+            "saw_dsml": False,
             "held_parts": [],
             "pending_tail": "",
             "leading_ws": "",
@@ -534,6 +537,10 @@ class LLMGateway:
                     kind="tool_call", tool_calls=assembled,
                     finish_reason=state["finish_reason"] or "tool_calls", model=resolved_model, endpoint=base,
                 )
+            if state["saw_dsml"] and not assembled and allowed_tools:
+                raise _RetryableEndpointError(
+                    f"{base} ({resolved_model}) leaked raw DSML tool markup without executing a valid tool call"
+                )
             if not state["emitted_any"]:
                 reason = state["finish_reason"] or "none"
                 note = " (reasoning exhausted budget)" if state["saw_reasoning"] else ""
@@ -558,21 +565,41 @@ class LLMGateway:
         explicit_model: Optional[str],
         client: httpx.AsyncClient,
     ) -> List[Tuple[str, str]]:
-        """Build `(base, model)` attempts concurrently, placing a distinct backup model second for hedging."""
+        """Build `(base, model)` attempts from a single concurrent discovery pass, promoting a distinct backup model."""
+        discovered: Dict[str, List[str]] = {}
         if len(bases) > 1:
-            await asyncio.gather(*(self.discover_models(b, client=client) for b in bases), return_exceptions=True)
+            results = await asyncio.gather(
+                *(self.discover_models(b, client=client) for b in bases),
+                return_exceptions=True,
+            )
+            for base, res in zip(bases, results):
+                discovered[base] = res if isinstance(res, list) else []
+        elif len(bases) == 1:
+            discovered[bases[0]] = await self.discover_models(bases[0], client=client)
+
+        def _pick(base: str, strict_explicit: bool) -> Optional[str]:
+            advertised = discovered.get(base) or []
+            if explicit_model:
+                if explicit_model in advertised:
+                    return explicit_model
+                if strict_explicit:
+                    return None
+                if not advertised:
+                    return None
+            return advertised[0] if advertised else None
+
         attempts: List[Tuple[str, str]] = []
         seen_bases: set[str] = set()
         if explicit_model:
             for base in bases:
-                mid = await self._resolve_endpoint_model(base, explicit_model, client, strict_explicit=True)
+                mid = _pick(base, strict_explicit=True)
                 if mid:
                     attempts.append((base, mid))
                     seen_bases.add(base)
         for base in bases:
             if base in seen_bases:
                 continue
-            mid = await self._resolve_endpoint_model(base, explicit_model, client, strict_explicit=False)
+            mid = _pick(base, strict_explicit=False)
             if mid:
                 attempts.append((base, mid))
                 seen_bases.add(base)
@@ -595,16 +622,20 @@ class LLMGateway:
         payload: Dict[str, Any],
         user_message: str,
     ) -> List[LLMStreamEvent]:
-        """Collect one tool-enabled attempt and reject degenerate prompt-echo / DSML-only output."""
+        """Collect one buffered tool-enabled attempt; any stream failure or echo is safely retryable."""
         events: List[LLMStreamEvent] = []
         text_parts: List[str] = []
         has_tools = False
-        async for ev in self._stream_single_base(client, base, resolved_model, payload):
-            events.append(ev)
-            if ev.kind == "text_delta" and ev.text:
-                text_parts.append(ev.text)
-            elif ev.kind == "tool_call" and ev.tool_calls:
-                has_tools = True
+        try:
+            async for ev in self._stream_single_base(client, base, resolved_model, payload):
+                events.append(ev)
+                if ev.kind == "text_delta" and ev.text:
+                    text_parts.append(ev.text)
+                elif ev.kind == "tool_call" and ev.tool_calls:
+                    has_tools = True
+        except LLMGatewayError as e:
+            # Output was buffered privately and never delivered to the caller, so failover is safe.
+            raise _RetryableEndpointError(str(e)) from e
         if not has_tools and payload.get("tools"):
             joined = "".join(text_parts).strip()
             if is_degenerate_prompt_echo(joined, user_message):

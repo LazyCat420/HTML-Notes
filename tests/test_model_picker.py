@@ -23,9 +23,10 @@ def test_client_default_provider_lets_server_choose():
 
 
 def test_model_dropdown_trusts_server_provider_order():
-    """fetchModels picks options[0] as ranked by /models instead of overriding with 'vllm'."""
+    """fetchModels defaults to option 0 (Auto) instead of overriding with a legacy 'vllm' pin."""
     start = JS.index("async function fetchModels()")
-    body = JS[start:start + 2200]
+    body = JS[start:start + 2600]
+    assert 'value: ""' in body and "Auto (Fastest Local)" in body
     assert 'elements.modelSelect.options[0].selected = true;' in body
     assert 'val.provider === "vllm"' not in body
 

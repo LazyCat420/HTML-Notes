@@ -33,7 +33,7 @@ logger = logging.getLogger("html_notes.harness.loop")
 _CANVAS_BLOCK_RE = re.compile(r"<!--CANVAS_HTML_START-->.*?<!--CANVAS_HTML_END-->", re.DOTALL)
 _CANVAS_TAG_RE = re.compile(r"\[Canvas updated[^\]]*\]", re.IGNORECASE)
 _LIVE_FLUSH_THRESHOLD_WITH_TOOLS = 180
-_LIVE_FLUSH_THRESHOLD_FINAL = 40
+_LIVE_FLUSH_THRESHOLD_FINAL = 160
 
 _TOOL_STATUS_RULES: Tuple[Tuple[Tuple[str, ...], str], ...] = (
     (("market_", "stock_", "trading_", "smart_money"), "pulling stored trading & market data…"),
@@ -159,9 +159,17 @@ def _fast_finish_spoken(
         return ""
     if any(r.is_error or r.result.get("confirmation_required") for r in batch_records):
         return ""
-    new_widgets = ctx.committed_widgets[prev_widgets:]
+    touched_ids = {
+        str(r.result.get("widget_id") or "")
+        for r in batch_records
+        if isinstance(r.result, dict) and r.result.get("widget_id")
+    }
+    candidates = [
+        w for w in ctx.committed_widgets
+        if (w.widget_id in touched_ids)
+    ] or ctx.committed_widgets[prev_widgets:]
     spoken = next(
-        (w.spoken_summary for w in reversed(new_widgets) if w.turn_complete and w.spoken_summary),
+        (w.spoken_summary for w in reversed(candidates) if w.turn_complete and w.spoken_summary),
         "",
     )
     if spoken and not _needs_fallback_synthesis(spoken, ctx):

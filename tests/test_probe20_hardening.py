@@ -9,21 +9,22 @@ import pytest
 
 import app.main as app_main
 from app.harness.hedging import run_hedged_attempts
-from app.harness.hooks import CommittedWidget, HarnessTurnContext
-from app.harness.hydration import _hydrate_checklist, _sanitize_data_card_items
+from app.harness.hooks import CommittedWidget, HarnessTurnContext, ToolExecutionRecord, _needs_fallback_synthesis
+from app.harness.hydration import _hydrate_checklist, _hydrate_crypto_card, _sanitize_data_card_items
 from app.harness.json_repair import (
     clean_spoken_reply,
     is_degenerate_prompt_echo,
     looks_like_tool_markup,
     strip_dangling_tool_markup,
 )
-from app.harness.llm_gateway import LLMGateway, _split_safe_streaming_prefix
-from app.harness.tools import register_all_tools
-from app.harness.tools.canvas_tools import _resolve_same_turn_widget_id
-from app.harness.tools.notes_apps_tools import _notes_list, _notes_search, NotesSearchArgs
-from app.harness.tools.trading_tools import CryptoQuoteArgs, _crypto_quote
+from app.harness.llm_gateway import LLMGateway, LLMGatewayError, LLMStreamEvent, _RetryableEndpointError, _split_safe_streaming_prefix
+from app.harness.loop import _fast_finish_spoken
 from app.harness.registry import EmptyToolArgs
 from app.harness.tool_scope import select_tool_names_for_turn
+from app.harness.tools import register_all_tools
+from app.harness.tools.canvas_tools import resolve_or_reserve_widget_id
+from app.harness.tools.notes_apps_tools import NotesSearchArgs, _notes_list, _notes_search
+from app.harness.tools.trading_tools import CryptoQuoteArgs, _crypto_quote
 from app.services.hub.trading_hub import TradingHub
 
 
@@ -32,19 +33,33 @@ def test_dsml_markup_detection_and_stripping():
     assert looks_like_tool_markup(dsml) is True
     assert strip_dangling_tool_markup(dsml) == ""
     assert strip_dangling_tool_markup("Here are the scores.<｜DSML｜function_calls>") == "Here are the scores."
+    assert strip_dangling_tool_markup("Hello <｜DSM") == "Hello"
+    assert strip_dangling_tool_markup("Hello </｜DS") == "Hello"
     safe, tail = _split_safe_streaming_prefix("Hello </｜DSML｜ parameter>")
     assert safe == "Hello "
     assert tail.startswith("</｜DSML｜")
 
 
-def test_degenerate_prompt_echo_detection():
+def test_degenerate_prompt_echo_detection_preserves_valid_answers_and_clarifications():
+    # Corrupted prompt-echoes & hallucinated unrelated questions -> True
     assert is_degenerate_prompt_echo("'s the weather in Seattle today and this week?", "What is the weather in Seattle today and this week?") is True
     assert is_degenerate_prompt_echo("me a full breakdown of NVDA stock right now.", "Give me a full breakdown of NVDA stock right now") is True
     assert is_degenerate_prompt_echo("-hosted apps and services do I have available?", "What self-hosted apps and services do I have available?") is True
     assert is_degenerate_prompt_echo("What's the weather in Tokyo?", "Show me my trading bot portfolio performance") is True
     assert is_degenerate_prompt_echo("favorites", "What playlists and favorites do I have in my music player library?") is True
+    # Valid short answers & clarification questions -> False
+    assert is_degenerate_prompt_echo("Paris.", "Is the capital of France Paris or Berlin?") is False
+    assert is_degenerate_prompt_echo("What city are you in?", "Show me local weather") is False
     assert is_degenerate_prompt_echo("Seattle is 40°F and overcast today with rain expected this week.", "What is the weather in Seattle today and this week?") is False
     assert is_degenerate_prompt_echo("Yes, US markets are closed today for the holiday.", "Is the stock market open?") is False
+
+
+def test_needs_fallback_synthesis_catches_final_pass_echo_and_dsml():
+    ctx = HarnessTurnContext(session_id="s1", user_message="What is the weather in Seattle today?")
+    ctx.tool_history.append(ToolExecutionRecord(tool="get_weather", args={}, result={"temp": 40}))
+    assert _needs_fallback_synthesis("'s the weather in Seattle today?", ctx) is True
+    assert _needs_fallback_synthesis("</｜DSML｜ calls>", ctx) is True
+    assert _needs_fallback_synthesis("Seattle is 40°F and overcast today.", ctx) is False
 
 
 def test_clean_spoken_reply_strips_unbalanced_quotes():
@@ -118,48 +133,98 @@ async def test_hedged_attempts_slow_primary_loses_to_backup():
 
 
 @pytest.mark.asyncio
-async def test_ordered_attempts_promotes_distinct_model_for_hedging():
+async def test_buffered_stream_disconnect_converts_to_retryable_error():
+    gw = LLMGateway(las_url="http://las:5591", fallback_endpoints=[])
+
+    async def broken_stream(client, base, model, payload):
+        yield LLMStreamEvent(kind="text_delta", text="Partial ", model=model, endpoint=base)
+        raise LLMGatewayError("mid-stream disconnect")
+
+    gw._stream_single_base = broken_stream
+    async with httpx.AsyncClient() as client:
+        with pytest.raises(_RetryableEndpointError):
+            await gw._collect_validated_attempt(client, "http://dell2", "DeepSeek", {"tools": [{"type": "function"}]}, "hi")
+
+
+@pytest.mark.asyncio
+async def test_ordered_attempts_single_discovery_pass_and_distinct_model_promotion():
     gw = LLMGateway(
         las_url="http://las:5591",
         shim_path="/vllm-shim/qwen",
-        fallback_endpoints=["http://dell2:8888", "http://jetson:8000"],
+        fallback_endpoints=["http://dead:8000", "http://dell2:8888", "http://jetson:8000"],
     )
     fake_models = {
         "http://las:5591/vllm-shim/qwen": ["DeepSeek-V4.1-Flash-1214"],
+        "http://dead:8000": [],
         "http://dell2:8888": ["DeepSeek-V4.1-Flash-1214"],
         "http://jetson:8000": ["Qwen4-35B-A3B-NVFP4"],
     }
-    gw.discover_models = AsyncMock(side_effect=lambda b, client=None: fake_models.get(b, []))
+    mock_disc = AsyncMock(side_effect=lambda b, client=None: fake_models.get(b, []))
+    gw.discover_models = mock_disc
     async with httpx.AsyncClient() as client:
         attempts = await gw._ordered_attempts(list(fake_models.keys()), None, client=client)
+    assert mock_disc.await_count == 4
     assert attempts[0] == ("http://las:5591/vllm-shim/qwen", "DeepSeek-V4.1-Flash-1214")
     assert attempts[1] == ("http://jetson:8000", "Qwen4-35B-A3B-NVFP4")
 
 
-def test_same_turn_widget_deduplication():
+def test_same_turn_widget_reservation_and_fast_finish_on_replacement():
     ctx = HarnessTurnContext(session_id="s1", user_message="NVDA stock")
-    ctx.committed_widgets.append(
+    # Parallel batch reservation before hydration completes
+    id1 = resolve_or_reserve_widget_id(ctx, "stock_card", {"symbol": "NVDA"})
+    id2 = resolve_or_reserve_widget_id(ctx, "stock_card", {"symbol": "nvda"})
+    assert id1 == "stock-nvda"
+    assert id2 == id1
+
+    # Record auto-mounted widget then replace in place with spoken_summary + turn_complete
+    ctx.record_committed_widget(
         CommittedWidget(widget_id="stock-nvda", widget_type="stock_card", title="NVDA", config={"symbol": "NVDA"})
     )
-    assert _resolve_same_turn_widget_id(ctx, "stock_card", {"symbol": "nvda"}, None) == "stock-nvda"
-    assert _resolve_same_turn_widget_id(ctx, "stock_card", {"symbol": "AAPL"}, None) is None
-    assert _resolve_same_turn_widget_id(ctx, "stock_card", {"symbol": "NVDA"}, "custom-id") == "custom-id"
+    prev_len = len(ctx.committed_widgets)
+    ctx.record_committed_widget(
+        CommittedWidget(
+            widget_id="stock-nvda",
+            widget_type="stock_card",
+            title="NVDA",
+            config={"symbol": "NVDA"},
+            spoken_summary="NVDA is trading at $141.83 today.",
+            turn_complete=True,
+        )
+    )
+    assert len(ctx.committed_widgets) == prev_len
+    ctx.tool_history.append(
+        ToolExecutionRecord(
+            tool="canvas_upsert_widget",
+            args={"widget_type": "stock_card"},
+            result={"success": True, "widget_id": "stock-nvda"},
+        )
+    )
+    assert _fast_finish_spoken(ctx, [{"function": {"name": "canvas_upsert_widget"}}], prev_len) == "NVDA is trading at $141.83 today."
 
 
 @pytest.mark.asyncio
-async def test_crypto_quote_mounts_up_to_two_cards_and_summarizes_three_plus():
+async def test_crypto_quote_dedupes_aliases_mounts_up_to_two_and_reports_errors():
     ctx = HarnessTurnContext(session_id="s-crypto", user_message="Price of Bitcoin and Ethereum")
 
-    async def fake_resolve(raw: str):
-        mapping = {"btc": "bitcoin", "bitcoin": "bitcoin", "eth": "ethereum", "ethereum": "ethereum", "sol": "solana"}
-        return {"coin_id": mapping.get(raw.lower(), raw.lower())}
-
-    async def fake_snap(coin_id: str, range_: str = "30d"):
+    async def fake_build_crypto(raw: str, range_: str = "30d"):
+        mapping = {
+            "btc": ("bitcoin", "Bitcoin", "BTC", "coingecko_live"),
+            "bitcoin": ("bitcoin", "Bitcoin", "BTC", "coingecko_live"),
+            "eth": ("ethereum", "Ethereum", "ETH", "coingecko_live"),
+            "ethereum": ("ethereum", "Ethereum", "ETH", "coingecko_live"),
+            "sol": ("solana", "Solana", "SOL", "coingecko_live"),
+            "micro": ("dexs:sol:abc", "Micro", "MIC", "dexscreener"),
+        }
+        entry = mapping.get(raw.lower())
+        if not entry:
+            return None
+        cid, name, sym, src = entry
         return {
             "is_error": False,
-            "coin_id": coin_id,
-            "name": coin_id.title(),
-            "symbol": coin_id[:3].upper(),
+            "coin_id": cid,
+            "source": src,
+            "name": name,
+            "symbol": sym,
             "price": 1000.0,
             "price_str": "$1,000",
             "change_pct": 2.5,
@@ -169,43 +234,73 @@ async def test_crypto_quote_mounts_up_to_two_cards_and_summarizes_three_plus():
         return widget_id or "crypto-x", 'data: {"type":"component"}\n\n', wtype, cfg
 
     with (
-        patch("app.crypto.resolve_crypto", side_effect=fake_resolve),
-        patch.object(app_main, "_crypto_snapshot", side_effect=fake_snap),
+        patch.object(app_main, "build_crypto_card_config", side_effect=fake_build_crypto),
         patch("app.harness.tools.trading_tools.commit_widget_to_canvas", side_effect=fake_commit),
     ):
-        res2 = await _crypto_quote(CryptoQuoteArgs(coins=["BTC", "ETH"]), ctx)
+        # Aliases "bitcoin" + "BTC" + "ETH" deduplicate to 2 assets -> mounts 2 cards cleanly
+        res2 = await _crypto_quote(CryptoQuoteArgs(coins=["bitcoin", "BTC", "ETH"]), ctx)
         assert res2["mounted_widget_ids"] == ["crypto-bitcoin", "crypto-ethereum"]
         assert len(ctx.committed_widgets) == 2
+        # Subsequent symbol-only canvas lookup resolves to existing bitcoin card
+        assert resolve_or_reserve_widget_id(ctx, "crypto_card", {"symbol": "BTC"}) == "crypto-bitcoin"
 
+        # 3 distinct coins -> no individual card spam
         ctx3 = HarnessTurnContext(session_id="s-crypto3", user_message="BTC ETH SOL")
         res3 = await _crypto_quote(CryptoQuoteArgs(coins=["BTC", "ETH", "SOL"]), ctx3)
         assert res3["mounted_widget_ids"] == []
         assert len(res3["quotes"]) == 3
 
+        # DexScreener source preserved
+        ctx_dex = HarnessTurnContext(session_id="s-dex", user_message="micro")
+        res_dex = await _crypto_quote(CryptoQuoteArgs(coins=["micro"]), ctx_dex)
+        assert res_dex["source"] == "dexscreener"
+
+        # All failed -> top-level is_error=True
+        ctx_err = HarnessTurnContext(session_id="s-err", user_message="unknown")
+        res_err = await _crypto_quote(CryptoQuoteArgs(coins=["doesnotexist"]), ctx_err)
+        assert res_err["is_error"] is True
+
 
 @pytest.mark.asyncio
-async def test_notes_search_and_list_include_vault_markdown(tmp_path, monkeypatch):
+async def test_hydrate_crypto_card_snapshot_wins_over_null_placeholders():
+    fake_snap = {"is_error": False, "coin_id": "bitcoin", "symbol": "BTC", "price": 50000.0, "values": [49000, 50000]}
+    with patch.object(app_main, "build_crypto_card_config", new=AsyncMock(return_value=fake_snap)):
+        hydrated = await _hydrate_crypto_card({"coin_id": "bitcoin", "price": None, "values": []}, app_main)
+    assert hydrated["price"] == 50000.0
+    assert hydrated["values"] == [49000, 50000]
+
+
+@pytest.mark.asyncio
+async def test_notes_search_and_list_use_real_sqlite_contract_and_vault(tmp_path, monkeypatch):
     md = tmp_path / "weekend-plans.md"
     md.write_text("---\ntitle: Weekend Plans\ntags: [personal]\n---\nGo camping by the lake.\n", encoding="utf-8")
     monkeypatch.setattr("app.routes.notes.OBSIDIAN_VAULT_DIR", str(tmp_path))
 
+    sqlite_note = {"id": "note_1", "title": "Trading Plan", "tags": ["finance"]}
     ctx = HarnessTurnContext(session_id="s-notes", user_message="search notes")
     with (
-        patch("app.domain.notes.service.notes_service.search_notes", return_value={"notes": []}),
-        patch("app.database.list_all_notes", return_value=[]),
+        patch("app.database.search_notes", side_effect=lambda q: [sqlite_note] if "trading" in q.lower() else []),
+        patch("app.database.list_all_notes", return_value=[sqlite_note]),
     ):
-        found = await _notes_search(NotesSearchArgs(query="camping"), ctx)
-        assert found["match_count"] == 1
-        assert found["vault_matches"][0]["slug"] == "weekend-plans"
+        # SQLite-only match via real NotesDomainService.search_notes (returns {"results": ...})
+        j_hit = await _notes_search(NotesSearchArgs(query="trading"), ctx)
+        assert j_hit["match_count"] == 1
+        assert j_hit["journal_matches"][0]["title"] == "Trading Plan"
 
-        miss = await _notes_search(NotesSearchArgs(query="trading"), ctx)
+        # Vault-only match
+        v_hit = await _notes_search(NotesSearchArgs(query="camping"), ctx)
+        assert v_hit["match_count"] == 1
+        assert v_hit["vault_matches"][0]["slug"] == "weekend-plans"
+
+        # Zero match returns both available stores
+        miss = await _notes_search(NotesSearchArgs(query="nonexistent"), ctx)
         assert miss["match_count"] == 0
-        assert miss["total_notes_count"] == 1
-        assert miss["available_notes"][0]["title"] == "Weekend Plans"
+        assert miss["total_notes_count"] == 2
+        assert miss["available_notes_truncated"] is False
 
         listed = await _notes_list(EmptyToolArgs(), ctx)
-        assert listed["total_notes_count"] == 1
-        assert listed["vault_notes"][0]["slug"] == "weekend-plans"
+        assert listed["total_notes_count"] == 2
+        assert listed["truncated"] is False
 
 
 def test_hydration_sanitizes_data_card_urls_and_normalizes_checklist():
@@ -226,35 +321,41 @@ def test_hydration_sanitizes_data_card_urls_and_normalizes_checklist():
     assert cl["items"][1] == {"text": "Water", "done": True, "checked": True}
 
 
-def test_tool_scope_includes_crypto_quote_and_notes_list():
+def test_tool_scope_includes_crypto_aliases_and_notes_list():
     reg = register_all_tools()
     assert reg.get("crypto_quote") is not None
     assert reg.get("notes_list") is not None
-    assert "crypto_quote" in select_tool_names_for_turn(HarnessTurnContext(session_id="s", user_message="What is Bitcoin price?"))
+    assert "crypto_quote" in select_tool_names_for_turn(HarnessTurnContext(session_id="s", user_message="What is the price of DOGE?"))
+    assert "crypto_quote" in select_tool_names_for_turn(HarnessTurnContext(session_id="s", user_message="Compare cryptocurrency prices"))
     assert "notes_list" in select_tool_names_for_turn(HarnessTurnContext(session_id="s", user_message="List my notes"))
 
 
 @pytest.mark.asyncio
-async def test_trading_hub_screener_caches_and_marks_fallback(monkeypatch):
+async def test_trading_hub_screener_exact_cache_key_and_invalidation(monkeypatch):
     hub = TradingHub(base_url="http://127.0.0.1:9")
-    hub._screener_cache.clear()
     calls = 0
 
     async def fake_get_json(path, params=None, timeout=10.0):
         nonlocal calls
         calls += 1
         if path == "/api/v1/screener/snapshot":
-            return {"as_of": "2026-12-25", "total": 1, "rows": [{"ticker": "NVDA"}]}
+            return {"as_of": "2026-12-25", "total": 1, "rows": [{"ticker": f"CALL{calls}"}]}
         return {}
 
     monkeypatch.setattr(hub, "_get_json", fake_get_json)
-    r1 = await hub.screen_market(sector="Technology")
-    r2 = await hub.screen_market(sector="Technology")
-    assert r1["rows"] == [{"ticker": "NVDA"}]
-    assert r2["rows"] == [{"ticker": "NVDA"}]
-    assert calls == 1
+    r1 = await hub.screen_market(sector="Technology", min_market_cap_b=0.0)
+    r2 = await hub.screen_market(sector="Technology", min_market_cap_b=0.0)
+    r3 = await hub.screen_market(sector="Technology", min_market_cap_b=0.004)
+    assert r1["rows"] == r2["rows"]
+    assert r3["rows"] != r1["rows"]
+    assert calls == 2
 
-    hub._screener_cache.clear()
+    hub.invalidate_cache()
+    r4 = await hub.screen_market(sector="Technology", min_market_cap_b=0.0)
+    assert r4["rows"] != r1["rows"]
+    assert calls == 3
+
+    hub.invalidate_cache()
     monkeypatch.setattr(hub, "_get_json", AsyncMock(return_value=None))
     fb = await hub.screen_market(sector="Energy")
     assert fb["fallback_used"] is True

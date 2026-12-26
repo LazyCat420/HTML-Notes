@@ -85,54 +85,35 @@ async def _notes_get(args: NotesGetArgs, ctx: HarnessTurnContext) -> Dict[str, A
 
 
 def _list_vault_notes_sync() -> List[Dict[str, Any]]:
-    import datetime
-    import pathlib
     import app.main as _main
     _ = _main
-    from app.routes.notes import OBSIDIAN_VAULT_DIR, _parse_frontmatter
+    from app.routes.notes import list_vault_notes
 
-    vault = pathlib.Path(OBSIDIAN_VAULT_DIR)
-    out: List[Dict[str, Any]] = []
-    if not vault.exists():
-        return out
-    for p in vault.glob("*.md"):
-        try:
-            raw = p.read_text(encoding="utf-8")
-            fm = _parse_frontmatter(raw)
-        except Exception:
-            fm = {"title": p.stem, "tags": [], "body": ""}
-        body = str(fm.get("body") or "")
-        out.append({
-            "source": "vault",
-            "slug": p.stem,
-            "title": str(fm.get("title") or p.stem),
-            "tags": list(fm.get("tags") or []),
-            "excerpt": " ".join(body.split())[:240],
-            "updated": datetime.datetime.fromtimestamp(
-                p.stat().st_mtime, datetime.timezone.utc
-            ).replace(tzinfo=None, microsecond=0).isoformat(),
-            "_body_lower": body.lower(),
-        })
-    out.sort(key=lambda n: n["updated"], reverse=True)
-    return out
+    return [{"source": "vault", **n} for n in list_vault_notes(include_body=True)]
 
 
 async def _notes_list(args: EmptyToolArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
     from app import database
 
-    sqlite_rows = database.list_all_notes()
+    sqlite_rows = database.list_all_notes() or []
+    vault_all = _list_vault_notes_sync()
     journal = [
         {"source": "journal", "note_id": r.get("id"), "title": r.get("title"), "tags": r.get("tags") or []}
-        for r in (sqlite_rows or [])[:30]
+        for r in sqlite_rows[:30]
     ]
     vault = [
         {k: v for k, v in n.items() if k != "_body_lower"}
-        for n in _list_vault_notes_sync()[:30]
+        for n in vault_all[:30]
     ]
+    total_journal = len(sqlite_rows)
+    total_vault = len(vault_all)
     return {
         "journal_notes": journal,
         "vault_notes": vault,
-        "total_notes_count": len(journal) + len(vault),
+        "journal_count": total_journal,
+        "vault_count": total_vault,
+        "total_notes_count": total_journal + total_vault,
+        "truncated": total_journal > 30 or total_vault > 30,
     }
 
 
@@ -143,7 +124,7 @@ async def _notes_search(args: NotesSearchArgs, ctx: HarnessTurnContext) -> Dict[
     q = (args.query or "").strip()
     q_low = q.lower()
     sqlite_res = notes_service.search_notes(q)
-    journal_hits = sqlite_res.get("notes") if isinstance(sqlite_res, dict) else []
+    journal_hits = sqlite_res.get("results") if isinstance(sqlite_res, dict) else []
     if not isinstance(journal_hits, list):
         journal_hits = []
 
@@ -158,8 +139,8 @@ async def _notes_search(args: NotesSearchArgs, ctx: HarnessTurnContext) -> Dict[
         or any(q_low in str(t).lower() for t in n["tags"])
     ]
 
-    all_journal = database.list_all_notes()
-    total_count = len(all_journal or []) + len(vault_all)
+    all_journal = database.list_all_notes() or []
+    total_count = len(all_journal) + len(vault_all)
     result: Dict[str, Any] = {
         "query": q,
         "journal_matches": journal_hits[:20],
@@ -168,15 +149,19 @@ async def _notes_search(args: NotesSearchArgs, ctx: HarnessTurnContext) -> Dict[
         "total_notes_count": total_count,
     }
     if result["match_count"] == 0:
-        available = [
-            {"source": "vault", "slug": n["slug"], "title": n["title"]} for n in vault_all[:10]
-        ] + [
-            {"source": "journal", "note_id": r.get("id"), "title": r.get("title")} for r in (all_journal or [])[:10]
-        ]
+        sample_vault = [{"source": "vault", "slug": n["slug"], "title": n["title"]} for n in vault_all[:10]]
+        sample_journal = [{"source": "journal", "note_id": r.get("id"), "title": r.get("title")} for r in all_journal[:10]]
+        available = sample_vault + sample_journal
+        is_sample = len(vault_all) > 10 or len(all_journal) > 10
         result["available_notes"] = available
+        result["available_notes_truncated"] = is_sample
         result["note"] = (
-            "No notes matched that keyword. All existing notes are listed in `available_notes` above — "
-            "do not retry synonyms; summarize directly for the user."
+            "No notes matched that keyword. "
+            + (
+                f"Showing a recent sample ({len(available)} of {total_count}) in `available_notes`; use `notes_list` or a narrower keyword if needed."
+                if is_sample
+                else "All existing notes are listed in `available_notes` above — summarize directly for the user."
+            )
         )
     return result
 

@@ -96,6 +96,11 @@ class TradingHub(BaseHubClient):
             env_var="TRADING_CLIENT_URL",
             default_url="http://10.0.0.16:8888",
         )
+        self._screener_cache: Dict[Tuple[Any, ...], Tuple[float, Dict[str, Any]]] = {}
+
+    def invalidate_cache(self) -> None:
+        super().invalidate_cache()
+        self._screener_cache.clear()
 
     async def _load_mongo_market_fallback(
         self,
@@ -295,7 +300,6 @@ class TradingHub(BaseHubClient):
             "stock_card_snapshot": snapshot,
         }
 
-    _screener_cache: Dict[Tuple[Any, ...], Tuple[float, Dict[str, Any]]] = {}
     _SCREENER_CACHE_TTL_S: float = 60.0
 
     async def screen_market(
@@ -308,12 +312,16 @@ class TradingHub(BaseHubClient):
         limit: int = 12,
     ) -> Dict[str, Any]:
         """Screen stocks from `trading-client`'s 1,049-ticker MongoDB snapshot with large-cap floor by default."""
+        min_cap_usd = int(min_market_cap_b * 1_000_000_000) if (min_market_cap_b and min_market_cap_b > 0) else 0
+        norm_dir = "asc" if direction == "asc" else "desc"
+        norm_limit = max(1, min(limit, 30))
         cache_key = (
+            self.base_url,
             (sector or "").strip().lower(),
-            round(float(min_market_cap_b or 0.0), 2),
+            min_cap_usd,
             sort,
-            "asc" if direction == "asc" else "desc",
-            max(1, min(limit, 30)),
+            norm_dir,
+            norm_limit,
         )
         now = time.monotonic()
         cached = self._screener_cache.get(cache_key)
@@ -321,15 +329,15 @@ class TradingHub(BaseHubClient):
             return dict(cached[1])
 
         filters: List[str] = []
-        if min_market_cap_b and min_market_cap_b > 0:
-            filters.append(f"market_cap:gte:{int(min_market_cap_b * 1_000_000_000)}")
+        if min_cap_usd > 0:
+            filters.append(f"market_cap:gte:{min_cap_usd}")
         if sector:
             filters.append(f"sector:contains:{sector.strip()}")
 
         params: Dict[str, Any] = {
             "sort": sort,
-            "dir": "asc" if direction == "asc" else "desc",
-            "limit": max(1, min(limit, 30)),
+            "dir": norm_dir,
+            "limit": norm_limit,
             "columns": "ticker,name,sector,market_cap,price,change_pct,volume,pe_ratio,rsi_14",
         }
         if filters:

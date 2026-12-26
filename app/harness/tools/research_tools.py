@@ -160,7 +160,7 @@ async def _get_images(args: GetImagesArgs, ctx: HarnessTurnContext) -> Dict[str,
     imgs = built["images"]
     res: Dict[str, Any] = {"query": args.query, "title": built.get("title", args.query), "images": imgs, "count": len(imgs)}
     if len(imgs) >= 3:
-        res["note"] = "Sufficient verified images returned; mount the image widget now without further image searches."
+        res["note"] = "Returned image candidates are ready; mount the image widget now unless you need a different subject."
     return res
 
 

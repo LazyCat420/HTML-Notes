@@ -25,9 +25,10 @@ _ALWAYS_CORE: Tuple[str, ...] = (
 _DOMAIN_RULES: Tuple[Tuple[re.Pattern[str], Tuple[str, ...]], ...] = (
     (
         re.compile(
-            r"\b(stock|stocks|market|markets|ticker|tickers|spy|qqq|nasdaq|dow|s&p|vix|crypto|btc|eth|sol|"
-            r"bitcoin|ethereum|solana|dogecoin|xrp|cardano|avax|usdc|usdt|portfolio|"
-            r"watchlist|screener|earnings|fed|inflation|yield|macro|congress|insider|whale|buy|sell|bull|bear|"
+            r"\b(stock|stocks|market|markets|ticker|tickers|spy|qqq|nasdaq|dow|s&p|vix|"
+            r"crypto|cryptocurrency|cryptocurrencies|btc|eth|sol|doge|ada|ltc|link|xrp|bnb|dot|sui|pepe|shib|ton|"
+            r"bitcoin|ethereum|solana|dogecoin|cardano|litecoin|chainlink|ripple|polkadot|avax|avalanche|usdc|usdt|"
+            r"portfolio|watchlist|screener|earnings|fed|inflation|yield|macro|congress|insider|whale|buy|sell|bull|bear|"
             r"nvda|aapl|msft|tsla|amzn|meta|goog|googl|amd|pltr|briefing|finance|trading)\b|\$[a-z]{1,5}\b",
             re.I,
         ),
