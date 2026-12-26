@@ -21,7 +21,11 @@ from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 
 import httpx
 
-from app.harness.json_repair import extract_inline_tool_calls, strip_dangling_tool_markup
+from app.harness.json_repair import (
+    extract_inline_tool_calls,
+    offered_tool_names,
+    strip_dangling_tool_markup,
+)
 
 logger = logging.getLogger("html_notes.harness.llm_gateway")
 
@@ -173,12 +177,14 @@ def _split_safe_streaming_prefix(pending: str) -> Tuple[str, str]:
     return pending, ""
 
 
-def _offered_tool_names(payload: Dict[str, Any]) -> Optional[set[str]]:
-    tools = payload.get("tools")
-    if not tools:
-        return None
-    names = {str((t.get("function") or {}).get("name") or "").strip() for t in tools if isinstance(t, dict)}
-    return {n for n in names if n} or None
+def _update_fence_state(text: str, state: Dict[str, Any]) -> None:
+    """Track whether emitted prose is currently inside a fenced Markdown code block."""
+    combined = state["fence_tail"] + text
+    count = combined.count("```")
+    if count % 2 == 1:
+        state["in_code_fence"] = not state["in_code_fence"]
+    rem = combined.split("```")[-1]
+    state["fence_tail"] = rem[-2:] if rem.endswith("`") else ""
 def _extract_choice_delta(chunk: Optional[Dict[str, Any]]) -> Tuple[str, str, list, str]:
     if not chunk:
         return "", "", [], ""
@@ -390,20 +396,25 @@ class LLMGateway:
         state: Dict[str, Any],
         resolved_model: str,
         base: str,
-        *,
-        allow_inline_tool_recovery: bool,
     ) -> List[LLMStreamEvent]:
-        if not allow_inline_tool_recovery:
-            return self._emit_non_ws_delta(content, state, resolved_model, base)
         if state["holding_markup"]:
             state["held_parts"].append(content)
             return []
         safe, tail = _split_safe_streaming_prefix(state["pending_tail"] + content)
         if tail.lower().startswith(_TOOL_TAG_PREFIX):
+            if safe:
+                _update_fence_state(safe, state)
+            if state["in_code_fence"]:
+                # Inside a fenced Markdown example: emit verbatim, never treat as a live tool call.
+                _update_fence_state(tail, state)
+                state["pending_tail"] = ""
+                return self._emit_non_ws_delta(safe + tail, state, resolved_model, base)
             state["holding_markup"] = True
             state["pending_tail"] = ""
             state["held_parts"].append(tail)
             return self._emit_non_ws_delta(safe, state, resolved_model, base) if safe else []
+        if safe:
+            _update_fence_state(safe, state)
         state["pending_tail"] = tail
         return self._emit_non_ws_delta(safe, state, resolved_model, base) if safe else []
 
@@ -414,8 +425,6 @@ class LLMGateway:
         resolved_model: str,
         tool_builders: Dict[int, Dict[str, Any]],
         state: Dict[str, Any],
-        *,
-        allow_inline_tool_recovery: bool = False,
     ) -> AsyncIterator[LLMStreamEvent]:
         async for raw_line in resp.aiter_lines():
             reason, content, tc_deltas, reasoning = _extract_choice_delta(_parse_sse_chunk(raw_line))
@@ -424,13 +433,7 @@ class LLMGateway:
             if reasoning:
                 state["saw_reasoning"] = True
             if content:
-                for ev in self._consume_content_delta(
-                    content,
-                    state,
-                    resolved_model,
-                    base,
-                    allow_inline_tool_recovery=allow_inline_tool_recovery,
-                ):
+                for ev in self._consume_content_delta(content, state, resolved_model, base):
                     yield ev
             if tc_deltas:
                 _accumulate_tool_deltas(tool_builders, tc_deltas)
@@ -470,9 +473,10 @@ class LLMGateway:
             "held_parts": [],
             "pending_tail": "",
             "leading_ws": "",
+            "in_code_fence": False,
+            "fence_tail": "",
         }
-        allowed_tools = _offered_tool_names(payload)
-        has_tools = bool(allowed_tools)
+        allowed_tools = offered_tool_names(payload.get("tools"))
         try:
             async with client.stream("POST", url, headers=self._headers(), json=payload) as resp:
                 if resp.status_code != 200:
@@ -486,7 +490,6 @@ class LLMGateway:
                     resolved_model,
                     tool_builders,
                     state,
-                    allow_inline_tool_recovery=has_tools,
                 ):
                     yield ev
 
@@ -498,7 +501,7 @@ class LLMGateway:
                 held_text = "".join(state["held_parts"])
                 cleaned_text, recovered = (
                     extract_inline_tool_calls(held_text, allowed_names=allowed_tools)
-                    if not assembled
+                    if (not assembled and allowed_tools)
                     else (held_text, [])
                 )
                 if recovered:

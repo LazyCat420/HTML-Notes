@@ -37,23 +37,18 @@ async def _backfill_snippets(results: list, top_n: int = 3, min_len: int = 80) -
     if not thin:
         return
 
-    # Snippet backfill uses read_web_page with a tight per-URL deadline so one
-    # slow site never stalls web_search_ex for the full 25s read timeout.
-    async def _bounded_backfill(url: str):
-        try:
-            return await asyncio.wait_for(read_web_page(url, max_chars=500, timeout_s=5.0), timeout=5.0)
-        except asyncio.TimeoutError:
-            return {"is_error": True, "error": "backfill timeout"}
-
-    pages = await asyncio.gather(
-        *(_bounded_backfill(r["url"]) for r in thin),
-        return_exceptions=True,
+    # Reuse the shared bounded page-fetch helper so snippet backfill shares
+    # per-URL timeout and partial-result preservation with search enrichment.
+    pages = await fetch_top_result_page_texts(
+        thin,
+        limit=len(thin),
+        max_chars=500,
+        timeout_s=6.0,
+        per_url_timeout_s=5.0,
+        context_label="snippet_backfill",
     )
-    for result, page_res in zip(thin, pages):
-        if isinstance(page_res, BaseException) or not isinstance(page_res, dict) or page_res.get("is_error"):
-            continue
-        page = page_res.get("content") or ""
-        if not page:
+    for result, page in zip(thin, pages):
+        if not isinstance(page, str) or not page:
             continue
         # Keep link text, drop the link targets, collapse whitespace.
         text = _MD_LINK_RE.sub(r"\1", _MD_IMAGE_RE.sub("", page))

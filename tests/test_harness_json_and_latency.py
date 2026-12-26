@@ -91,6 +91,14 @@ def test_canvas_upsert_lifts_flattened_fields_and_preserves_malformed_nested_con
             "config": "{not valid json",
         })
 
+    # Stringified JSON array config must fail validation instead of collapsing to item[0] (R2-F1)
+    with pytest.raises(Exception):
+        CanvasUpsertWidgetArgs.model_validate({
+            "widget_type": "checklist",
+            "title": "Shopping",
+            "config": '[{"title":"Milk"},{"title":"Bread"}]',
+        })
+
 
 def test_trim_spoken_summary_respects_abbreviations_and_word_boundaries():
     abbrev = "Dr. Smith visited the U.S. capital today. He met with St. Jude staff. Third sentence omitted."
@@ -178,6 +186,31 @@ async def test_gateway_recovers_split_inline_tool_call_and_drops_unclosed_markup
     assert len(tc_events) == 1
     assert tc_events[0].tool_calls[0]["function"]["name"] == "web_search"
 
+    # Fenced Markdown example streamed through gateway must NOT execute as tool call (R1-F4)
+    fenced_sse = (
+        'data: {"choices":[{"delta":{"content":"Example:\\n```xml\\n"}}]}\n\n'
+        'data: {"choices":[{"delta":{"content":"<tool_call>{\\"name\\":\\"canvas_remove_widget\\",\\"arguments\\":{\\"widget_id\\":\\"groceries\\"}}</tool_call>\\n```"},"finish_reason":"stop"}]}\n\n'
+        'data: [DONE]\n\n'
+    )
+    respx.post("http://las.test:5591/vllm-shim/qwen/v1/chat/completions").mock(
+        return_value=httpx.Response(200, text=fenced_sse)
+    )
+    rm_tools = [{"type": "function", "function": {"name": "canvas_remove_widget", "parameters": {"type": "object"}}}]
+    fenced_events = [ev async for ev in gw.stream_chat([{"role": "user", "content": "show example"}], tools=rm_tools)]
+    assert not any(ev.kind == "tool_call" for ev in fenced_events)
+
+    # Truncated/unclosed <tool_call> tail on tool-less pass must be stripped, never leaked (R1-F10)
+    trunc_sse = (
+        'data: {"choices":[{"delta":{"content":"Done. <tool_call>{\\"name\\":\\"web_search\\""},"finish_reason":"stop"}]}\n\n'
+        'data: [DONE]\n\n'
+    )
+    respx.post("http://las.test:5591/vllm-shim/qwen/v1/chat/completions").mock(
+        return_value=httpx.Response(200, text=trunc_sse)
+    )
+    trunc_events = [ev async for ev in gw.stream_chat([{"role": "user", "content": "hi"}], tools=None)]
+    trunc_text = "".join(ev.text for ev in trunc_events if ev.kind == "text_delta")
+    assert trunc_text.strip() == "Done." and "<tool_call" not in trunc_text
+
 
 @pytest.mark.asyncio
 async def test_loop_fast_finish_and_canonical_repaired_history_and_two_card_safety(monkeypatch):
@@ -192,15 +225,9 @@ async def test_loop_fast_finish_and_canonical_repaired_history_and_two_card_safe
 
     monkeypatch.setattr(reg.get("web_search"), "handler", _fake_search)
 
-    # Pass 1 sends malformed JSON with trailing comma; verify Pass 2 receives canonical JSON in history (R1-F3)
-    malformed_search = [
-        LLMStreamEvent(
-            kind="tool_call",
-            tool_calls=[{"id": "s1", "type": "function", "function": {"name": "web_search", "arguments": '{"query": "python tips",}'}}],
-            finish_reason="tool_calls",
-        ),
-        LLMStreamEvent(kind="finish", finish_reason="tool_calls"),
-    ]
+    # Pass 1 sends malformed JSON with trailing comma; reuse _tool_events (R1-F14) and verify canonical history (R1-F3)
+    malformed_search = _tool_events("s1", "web_search", {"query": "python tips"})
+    malformed_search[0].tool_calls[0]["function"]["arguments"] = '{"query": "python tips",}'
     widget_finish = _tool_events(
         "w1",
         "canvas_upsert_widget",
@@ -242,6 +269,34 @@ async def test_loop_fast_finish_and_canonical_repaired_history_and_two_card_safe
     frames2 = [json.loads(raw[6:]) async for raw in AgentHarness(registry=reg, gateway=gw2).run_turn(ctx2) if raw.startswith("data: ")]
     assert len(gw2.calls) == 2 and len(ctx2.committed_widgets) == 2
     assert [f["content"] for f in frames2 if f.get("type") == "chunk"] == ["Added both cards to your canvas."]
+
+    # Rejected call with valid JSON preserves arguments in retry history (R2-F2)
+    bad_type = _tool_events("bad1", "canvas_upsert_widget", {
+        "widget_type": "invalid_type",
+        "config": {"title": "Detailed Recipe", "answer": "Ingredients and steps."},
+    })
+    fixed_card = _tool_events("ok1", "canvas_upsert_widget", {
+        "widget_type": "data_card",
+        "config": {"title": "Detailed Recipe", "answer": "Ingredients and steps."},
+        "spoken_summary": "Added your Detailed Recipe card.",
+        "turn_complete": True,
+    })
+    gw3 = _FakeGateway([bad_type, fixed_card])
+    ctx3 = HarnessTurnContext(session_id=sid, user_message="show detailed recipe")
+    _ = [f async for f in AgentHarness(registry=reg, gateway=gw3).run_turn(ctx3)]
+    retry_assistant = [m for m in gw3.calls[1]["messages"] if m.get("role") == "assistant" and m.get("tool_calls")]
+    preserved = json.loads(retry_assistant[0]["tool_calls"][0]["function"]["arguments"])
+    assert preserved["config"]["title"] == "Detailed Recipe"
+
+    # Buffered finalization strips dangling <tool_call>{ tail before emitting chunk (R1-F10)
+    gw4 = _FakeGateway([[
+        LLMStreamEvent(kind="text_delta", text="Done. <tool_call>{"),
+        LLMStreamEvent(kind="finish", finish_reason="stop"),
+    ]])
+    ctx4 = HarnessTurnContext(session_id=sid, user_message="say done")
+    frames4 = [json.loads(raw[6:]) async for raw in AgentHarness(registry=reg, gateway=gw4).run_turn(ctx4) if raw.startswith("data: ")]
+    chunks4 = [f["content"] for f in frames4 if f.get("type") == "chunk"]
+    assert chunks4 == ["Done."] and all("<tool_call" not in c for c in chunks4)
 
 
 @pytest.mark.asyncio
@@ -303,6 +358,11 @@ async def test_fetch_top_result_page_texts_and_read_web_page_timeout_bounds(monk
         HarnessTurnContext(session_id="s-slow", user_message="read recipe"),
     )
     assert res.get("is_error") is True and "Timed out reading" in res["error"]
+
+    # _backfill_snippets reuses fetch_top_result_page_texts and updates thin snippets (R2-F3)
+    thin_rows = [{"url": "https://example.com/fast", "snippet": "tiny"}]
+    await search_service._backfill_snippets(thin_rows, top_n=1, min_len=80)
+    assert thin_rows[0]["snippet"] == "Fast page content"
 
 
 @pytest.mark.asyncio

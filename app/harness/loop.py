@@ -18,6 +18,7 @@ from app.harness.hooks import HarnessTurnContext, HookPipeline, _needs_fallback_
 from app.harness.json_repair import (
     extract_inline_tool_calls,
     looks_like_tool_markup,
+    offered_tool_names,
     parse_llm_json_object,
     strip_dangling_tool_markup,
 )
@@ -152,9 +153,10 @@ class AgentHarness:
 
         spec, validated, rejection = await self.hooks.pre_tool(ctx, tool_name, raw_args)
         if rejection is not None:
-            parsed_args = raw_args if isinstance(raw_args, dict) else {}
-            final_res = await self.hooks.post_tool(ctx, tool_name, parsed_args, rejection)
-            return call_id, tool_name, parsed_args, final_res
+            parsed_args, parse_err = parse_llm_json_object(raw_args)
+            safe_args = parsed_args if (parse_err is None and isinstance(parsed_args, dict)) else {}
+            final_res = await self.hooks.post_tool(ctx, tool_name, safe_args, rejection)
+            return call_id, tool_name, safe_args, final_res
 
         args_dict = validated.model_dump(mode="json")
         try:
@@ -276,10 +278,10 @@ class AgentHarness:
         yield _sse({"type": "status", "message": "composing answer…", "phase": "composing"})
 
     def _finalize_buffered_text(self, state: _IterationState, final_text: str, ctx: HarnessTurnContext) -> Tuple[Optional[str], bool]:
-        if looks_like_tool_markup(final_text):
+        if not final_text or looks_like_tool_markup(final_text):
             return None, state.streamed_live
         if state.buffer and not state.streamed_live and not _needs_fallback_synthesis(final_text, ctx):
-            return SSEFormatter.chunk_frame("".join(state.buffer)), True
+            return SSEFormatter.chunk_frame(final_text), True
         return None, state.streamed_live
 
     def _select_iter_tools(
@@ -335,11 +337,12 @@ class AgentHarness:
 
                 iter_text = "".join(state.text_parts)
                 if not state.tool_calls and iter_tools is not None:
-                    allowed = {str((t.get("function") or {}).get("name") or "") for t in iter_tools}
-                    cleaned_text, inline_calls = extract_inline_tool_calls(iter_text, allowed_names=allowed)
-                    if inline_calls:
-                        iter_text = cleaned_text
-                        state.tool_calls = inline_calls
+                    allowed = offered_tool_names(iter_tools)
+                    if allowed:
+                        cleaned_text, inline_calls = extract_inline_tool_calls(iter_text, allowed_names=allowed)
+                        if inline_calls:
+                            iter_text = cleaned_text
+                            state.tool_calls = inline_calls
                 if not state.tool_calls:
                     sanitized = strip_dangling_tool_markup(iter_text).strip()
                     final_text = "" if looks_like_tool_markup(sanitized) else sanitized

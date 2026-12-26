@@ -197,6 +197,16 @@ def parse_llm_json_object(
         return direct, None
 
     cleaned = _strip_fences(stripped)
+    # Reject valid non-object JSON containers (e.g. stringified arrays) before
+    # span extraction so an array of objects never silently collapses to its first item.
+    try:
+        already_valid = json.loads(cleaned)
+    except (json.JSONDecodeError, TypeError, ValueError):
+        already_valid = None
+    else:
+        if not isinstance(already_valid, (dict, str)):
+            return None, "Arguments must be a JSON object."
+
     # Run structural repair on the balanced span (keeping EOF when outer `{` is unclosed)
     # so trailing fields after a nested object are never discarded.
     span = _extract_object_span(cleaned)
@@ -259,6 +269,14 @@ def _normalize_inline_tool_payload(payload: Dict[str, Any], idx: int) -> Optiona
 
 def _inside_any_span(pos: int, spans: List[Tuple[int, int]]) -> bool:
     return any(start <= pos < end for start, end in spans)
+
+
+def offered_tool_names(tools: Optional[List[Dict[str, Any]]]) -> Set[str]:
+    """Return normalized function names offered in OpenAI tool schemas (empty set when none)."""
+    if not tools:
+        return set()
+    names = {str((t.get("function") or {}).get("name") or "").strip() for t in tools if isinstance(t, dict)}
+    return {n for n in names if n}
 
 
 def extract_inline_tool_calls(
