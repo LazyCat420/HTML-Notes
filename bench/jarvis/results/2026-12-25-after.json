@@ -1,0 +1,747 @@
+{
+ "benchmark": "jarvis-sweet-test",
+ "schema_version": 1,
+ "base_url": "http://10.0.0.16:8035",
+ "generated_at": "2026-12-25T17:42:05",
+ "environment": {
+  "python": "3.12.3",
+  "platform": "linux"
+ },
+ "repeat": 1,
+ "prompts": [
+  "give me a pizza recipe",
+  "give me a chicken pot pie recipe",
+  "news for the day please",
+  "show me a chart of bitcoin price",
+  "play some jazz"
+ ],
+ "timing_keys": [
+  "total_ms",
+  "first_chunk_ms",
+  "planning_ms",
+  "tool_exec_ms",
+  "hydration_render_ms",
+  "compose_ms",
+  "stream_ms"
+ ],
+ "runs": [
+  {
+   "prompt": "give me a pizza recipe",
+   "kind": "recipe",
+   "session_id": "bench-b5dd930f",
+   "http_status": 200,
+   "error": null,
+   "quality": {
+    "kind": "recipe",
+    "passed": true,
+    "checks": [
+     {
+      "name": "known_prompt",
+      "passed": true,
+      "detail": "classified as recipe"
+     },
+     {
+      "name": "ingredients",
+      "passed": true,
+      "detail": "18 substantive ingredient entries"
+     },
+     {
+      "name": "steps",
+      "passed": true,
+      "detail": "8 substantive step entries"
+     },
+     {
+      "name": "reference_links",
+      "passed": true,
+      "detail": "3 distinct reference links"
+     }
+    ],
+    "metrics": {
+     "widgets": [
+      {
+       "id": "data-card-62fe4670",
+       "type": "data_card",
+       "title": "Classic Homemade Pizza"
+      }
+     ],
+     "link_count": 3,
+     "links": [
+      "https://www.foodnetwork.com/recipes/food-network-kitchen/classic-pizza-3568208",
+      "https://www.simplyrecipes.com/recipes/homemade_pizza/",
+      "https://www.marthastewart.com/1528964/classic-margherita-pizza"
+     ],
+     "publisher_link_count": 0,
+     "stub_link_count": 0,
+     "answer_prose_chars": 2048,
+     "summary_chars": 0,
+     "recipe": {
+      "ingredients": 18,
+      "steps": 8
+     },
+     "chart_configs": 0,
+     "chart_data": false
+    }
+   },
+   "tool_calls": [],
+   "tool_names": [],
+   "widgets": [
+    {
+     "id": "data-card-62fe4670",
+     "type": "data_card",
+     "title": "Classic Homemade Pizza"
+    }
+   ],
+   "widget_types": [
+    "data_card"
+   ],
+   "final_chat_text": "Ingredients Dough - All-purpose flour or bread flour for a crispier crust - Salt - Warm water - Sugar - Active dry yeast - Olive oil Sauce - Olive oil - Garlic - Red pepper flakes - Tomato puree - Oregano - Salt Topping - Low-moisture mozzarella about 1 cup per pizza - Semolina\u2026",
+   "component_text": "restaurant\nClassic Homemade Pizza\nA straightforward two-pizza recipe with homemade dough, a simple tomato sauce, and mozzarella topping, baked on a hot stone for a golden, bu\nclose\nIngredients\nDough\n\u2022 All-purpose flour (or bread flour for a crispier crust)\n\u2022 Salt\n\u2022 Warm water\n\u2022 Sugar\n\u2022 Active dry yeast\n\u2022 Olive oil\nSauce\n\u2022 Olive oil\n\u2022 Garlic\n\u2022 Red pepper flakes\n\u2022 Tomato puree\n\u2022 Oregano\n\u2022 Salt\nTopping\n\u2022 Low-moisture mozzarella (about 1 cup per pizza)\n\u2022 Semolina flour or fine cornmeal for dusting\n\u2022 Extra-virgin olive oil for drizzling\nSteps\n1. Activate the yeast. Combine flour and salt in a large bowl. Make a well in the center, pour in warm water, then sprinkle sugar and yeast over the water. Let stand until bubbling, 5 to 10 minutes.\n2. Knead the dough. Pour olive oil into the well and stir with a wooden spoon to form a shaggy dough. Turn out onto a lightly floured surface and knead until smooth and elastic, about 1 minute.\n3. Rise. Place the dough in a lightly oiled bowl, cover tightly with plastic wrap, and let rise in a warm place until doubled in size, about 2 hours.\n4. Preheat. One hour before baking, put a pizza stone or large inverted baking sheet on the lowest oven rack and preheat to 500 \u00b0F.\n5. Make the sauce. Heat olive oil in a medium saucepan over medium heat. Add garlic and red pepper flakes and cook, stirring, until slightly softened (about 1 minute). Add tomato puree and 2 cups water. Stir in oregano and 1 teaspoon salt. Bring to a boil, reduce heat, and simmer until thickened, about 20 minutes.\n6. Shape the crust. Divide the dough into 2 balls. On a lightly floured surface, stretch each ball into a 12- to 14-inch round. Transfer to a piece of parchment paper.\n7. Top and bake. Spread about \u00bd cup of sauce in a thin layer on each crust, then scatter 1 cup mozzarella on top. Slide each pizza (on the parchment) onto the hot stone. Bake until the crust is golden brown and the cheese is bubbling, 8 to 10 minutes.\n8. Cool and serve. Let cool 1 to 2 minutes before slicing. Repeat with the second ball of dough.\nTip: Bread flour yields a crispier crust than all-purpose flour thanks to its higher gluten content. Check your yeast's expiration date\u2014old yeast may be dead and won't activate.\nlink\nSources\nC\nClassic Pizza Recipe | Food Network Kitchen | Food Network\nSource\n# Classic Pizza Getting reviews... - Level: Intermediate - Total: 2 hr 30 min - Active: 40 min - Yield: 6 servings - Nutrition Info - Total: 2 hr 30 min - Active: 40 min ## Ingredients ### For the dough: 2 3/4 cups all-purpose flour, plus m\nfoodnetwork.com\nfoodnetwork.com \u2197\nthumb_upthumb_down\nH\nHomemade Pizza & Pizza Dough Recipe\nSource\n## Homemade Pizza & Pizza Dough Prep Time: 30 mins Cook Time: 30 mins Rise Time : 1 hr 30 mins Total Time: 2 hrs 30 mins Servings: 4 to 6 servings Yield: 2 10-inch pizzas Note: The dough for this pizza yields about 2 pounds, enough for two\nsimplyrecipes.com\nsimplyrecipes.com \u2197\nthumb_upthumb_down\nC\nClassic Margherita Pizza Recipe\nSource\nPrep Time: 10 mins Total Time: 20 mins Yield: 1 13-inch round pizza An enduring Italian favorite, this simple pie needs nothing more than tomato sauce, fresh mozzarella, Parmesan, and basil to shine. ## Ingredients - 1 recipe Classic Pizza\nmarthastewart.com\nmarthastewart.com \u2197\nthumb_upthumb_down",
+   "component_text_chars": 3284,
+   "component_html_chars": 14206,
+   "timings": {
+    "first_event_ms": 94.8,
+    "first_tool_call_ms": null,
+    "first_component_ms": 24243.9,
+    "first_chunk_ms": 24294.3,
+    "done_ms": 24294.3,
+    "total_ms": 24294.5,
+    "planning_ms": 24243.9,
+    "tool_exec_ms": null,
+    "hydration_render_ms": null,
+    "compose_ms": 50.4,
+    "stream_ms": 0.0
+   },
+   "event_count": 5,
+   "event_timeline": [
+    {
+     "type": "debug",
+     "t_ms": 94.8
+    },
+    {
+     "type": "status",
+     "t_ms": 94.9,
+     "phase": "routing"
+    },
+    {
+     "type": "component",
+     "t_ms": 24243.9,
+     "content_chars": 14206
+    },
+    {
+     "type": "chunk",
+     "t_ms": 24294.3,
+     "widget_id": "data-card-62fe4670",
+     "content_chars": 279
+    },
+    {
+     "type": "done",
+     "t_ms": 24294.3
+    }
+   ],
+   "repeat_index": 1
+  },
+  {
+   "prompt": "give me a chicken pot pie recipe",
+   "kind": "recipe",
+   "session_id": "bench-08ce2ec0",
+   "http_status": 200,
+   "error": null,
+   "quality": {
+    "kind": "recipe",
+    "passed": true,
+    "checks": [
+     {
+      "name": "known_prompt",
+      "passed": true,
+      "detail": "classified as recipe"
+     },
+     {
+      "name": "ingredients",
+      "passed": true,
+      "detail": "15 substantive ingredient entries"
+     },
+     {
+      "name": "steps",
+      "passed": true,
+      "detail": "8 substantive step entries"
+     },
+     {
+      "name": "reference_links",
+      "passed": true,
+      "detail": "3 distinct reference links"
+     }
+    ],
+    "metrics": {
+     "widgets": [
+      {
+       "id": "data-card-a996c503",
+       "type": "data_card",
+       "title": "Classic Chicken Pot Pie"
+      }
+     ],
+     "link_count": 3,
+     "links": [
+      "https://www.kingarthurbaking.com/recipes/classic-chicken-pot-pie-recipe",
+      "https://www.thepioneerwoman.com/food-cooking/recipes/a11686/pot-pie/",
+      "https://www.thekitchn.com/chicken-pot-pie-recipe-23633416"
+     ],
+     "publisher_link_count": 0,
+     "stub_link_count": 0,
+     "answer_prose_chars": 1824,
+     "summary_chars": 0,
+     "recipe": {
+      "ingredients": 15,
+      "steps": 8
+     },
+     "chart_configs": 0,
+     "chart_data": false
+    }
+   },
+   "tool_calls": [],
+   "tool_names": [],
+   "widgets": [
+    {
+     "id": "data-card-a996c503",
+     "type": "data_card",
+     "title": "Classic Chicken Pot Pie"
+    }
+   ],
+   "widget_types": [
+    "data_card"
+   ],
+   "final_chat_text": "Ingredients - 1 medium yellow onion, diced - 2 medium carrots, diced - 2 medium stalks celery, diced - 1 large clove garlic, minced - 2 teaspoons fresh thyme leaves or 1 teaspoon dried - 6 tablespoons 85g butter - 6 tablespoons 42g all-purpose flour - 2 1/2 cups 567g chicken\u2026",
+   "component_text": "restaurant\nClassic Chicken Pot Pie\nA hearty, from-scratch chicken pot pie with a buttery crust and a creamy chicken-and-vegetable filling, serving 6 to 8.\nclose\nIngredients\n\u2022 1 medium yellow onion, diced\n\u2022 2 medium carrots, diced\n\u2022 2 medium stalks celery, diced\n\u2022 1 large clove garlic, minced\n\u2022 2 teaspoons fresh thyme leaves (or 1 teaspoon dried)\n\u2022 6 tablespoons (85g) butter\n\u2022 6 tablespoons (42g) all-purpose flour\n\u2022 2 1/2 cups (567g) chicken stock\n\u2022 6 to 7 cups cooked boneless, skinless chicken, torn into 1\" pieces\n\u2022 12- to 16-ounce bag frozen peas and carrots\n\u2022 1/4 teaspoon table salt\n\u2022 Ground black pepper, to taste\n\u2022 1 teaspoon white vinegar or cider vinegar\n\u2022 4 to 5 tablespoons ice water\n\u2022 Splash of half-and-half or cream (optional)\nSteps\n1. Make the dough. Combine flour, 1/4 teaspoon salt, butter, 1 teaspoon vinegar, and 4\u20135 tablespoons ice water; bring together until a dough forms. Wrap and chill while you prepare the filling.\n2. Saut\u00e9 the vegetables. Dice the onion, carrots, and celery, then cook them in a pot with a little butter over medium heat for 3\u20134 minutes, until they just start to soften. Add the minced garlic and thyme and cook for another minute.\n3. Add the chicken. Stir the cooked chicken into the vegetables and let it warm through.\n4. Thicken the filling. Sprinkle the flour over the vegetable-and-chicken mixture and stir to combine; cook for about a minute so the flour soaks in.\n5. Build the sauce. Pour in the chicken stock and stir. Let the mixture bubble and thicken for a few minutes. If it gets too thick, splash in a little more broth.\n6. Season. Add frozen peas and carrots, salt, pepper, and a splash of half-and-half or cream for richness. Taste and adjust seasonings as needed.\n7. Assemble the pie. Roll out the chilled dough to fit a pie dish. Pour the filling in, then cover with a top crust, sealing the edges.\n8. Bake. Bake until the crust is golden and the filling is bubbly \u2014 roughly 1 hour to 1 hour 15 minutes total. Serve hot.\nlink\nSources\nClassic Chicken Pot Pie Recipe | King Arthur Baking\nSource\n- 1/4 teaspoon table salt ... - 1 teaspoon white vinegar or cider vinegar - 4 to 5 tablespoons (57g to 71g) ice water ... Filling - 6 tablespoons (85g) butter - 6 tablespoons (42g) King Arthur Unbleached All-Purpose Flour - 2 1/2 cups (567g\nkingarthurbaking.com\nkingarthurbaking.com \u2197\nthumb_upthumb_down\nBest Chicken Pot Pie Recipe\nSource\nbutter - 1/2 cup finely diced onion - 1/2 cup finely diced carrot ... - 3 cups low-sodium chicken broth, plus more as needed ... - 1/4 tsp. ... - 1/4 cup half-and-half or cream - 1 unbaked pie crust ... If it seems overly ... Turn off the h\nthepioneerwoman.com\nthepioneerwoman.com \u2197\nthumb_upthumb_down\nC\nClassic Chicken Pot Pie Recipe (Best Ever!) | The Kitchn\nSource\n## Chicken Pot Pie Hearty, comforting, and flavorful \u2014 it doesn\u2019t get any cozier than this. Prep time 30 minutes Cook time 1 hour to 1 hour 15 minutes Serves 6 to 8 ... ### Ingredients - 1 medium yellow onion, diced (1 1/2 cups) - 2 medium\nthekitchn.com\nthekitchn.com \u2197\nthumb_upthumb_down",
+   "component_text_chars": 3053,
+   "component_html_chars": 13264,
+   "timings": {
+    "first_event_ms": 56.3,
+    "first_tool_call_ms": null,
+    "first_component_ms": 12912.6,
+    "first_chunk_ms": 12964.1,
+    "done_ms": 12965.8,
+    "total_ms": 12966.0,
+    "planning_ms": 12912.6,
+    "tool_exec_ms": null,
+    "hydration_render_ms": null,
+    "compose_ms": 51.5,
+    "stream_ms": 1.7
+   },
+   "event_count": 5,
+   "event_timeline": [
+    {
+     "type": "debug",
+     "t_ms": 56.3
+    },
+    {
+     "type": "status",
+     "t_ms": 56.3,
+     "phase": "routing"
+    },
+    {
+     "type": "component",
+     "t_ms": 12912.6,
+     "content_chars": 13264
+    },
+    {
+     "type": "chunk",
+     "t_ms": 12964.1,
+     "widget_id": "data-card-a996c503",
+     "content_chars": 276
+    },
+    {
+     "type": "done",
+     "t_ms": 12965.8
+    }
+   ],
+   "repeat_index": 1
+  },
+  {
+   "prompt": "news for the day please",
+   "kind": "news",
+   "session_id": "bench-fdb017b1",
+   "http_status": 200,
+   "error": null,
+   "quality": {
+    "kind": "news",
+    "passed": true,
+    "checks": [
+     {
+      "name": "known_prompt",
+      "passed": true,
+      "detail": "classified as news"
+     },
+     {
+      "name": "summary_120",
+      "passed": true,
+      "detail": "summary 324 chars (need >=120)"
+     },
+     {
+      "name": "links_3",
+      "passed": true,
+      "detail": "8 publisher links on story rows (need >=3; 0 stubs)"
+     },
+     {
+      "name": "data_card_widget",
+      "passed": true,
+      "detail": "widget types: ['data_card']"
+     }
+    ],
+    "metrics": {
+     "widgets": [
+      {
+       "id": "data-card-e4dac54e",
+       "type": "data_card",
+       "title": "Top Stories"
+      }
+     ],
+     "link_count": 8,
+     "links": [
+      "https://www.nytimes.com/2026/12/25/us/politics/chip-crackdown-congress-china.html",
+      "https://www.nytimes.com/2026/12/25/world/americas/christmas-2026-world-photos.html",
+      "https://www.bbc.co.uk/sport/cricket/articles/c6jrr4rx7nxgo?at_medium=RSS&at_campaign=rss",
+      "https://www.nytimes.com/2026/12/25/world/europe/finland-russia-stubb-missile.html",
+      "https://www.bbc.co.uk/news/videos/cmjrr240nz4wo?at_medium=RSS&at_campaign=rss",
+      "https://www.bbc.co.uk/sport/articles/cq0k667pn4lmo?at_medium=RSS&at_campaign=rss",
+      "https://abcnews.com/International/wireStory/trinidad-tobago-pulls-diplomats-cuba-amid-fears-us-139181507",
+      "https://abcnews.com/International/wireStory/crush-christmas-charity-event-southern-nigeria-leaves-19-139180452"
+     ],
+     "publisher_link_count": 8,
+     "stub_link_count": 0,
+     "answer_prose_chars": 324,
+     "summary_chars": 324,
+     "recipe": {
+      "ingredients": 0,
+      "steps": 0
+     },
+     "chart_configs": 0,
+     "chart_data": false
+    }
+   },
+   "tool_calls": [],
+   "tool_names": [],
+   "widgets": [
+    {
+     "id": "data-card-e4dac54e",
+     "type": "data_card",
+     "title": "Top Stories"
+    }
+   ],
+   "widget_types": [
+    "data_card"
+   ],
+   "final_chat_text": "China warned of \"chaos\" if Trump signs a new chip exports bill, per the New York Times. Finland said it likely shot down a Russian cruise missile after a new airspace violation, also reported by the New York Times.",
+   "component_text": "newspaper\nTop Stories\n8 stories \u00b7 nytimes.com, bbc.co.uk, abcnews.com\nclose\nChina warned of \"chaos\" if Trump signs a new chip exports bill, per the New York Times. Finland said it likely shot down a Russian cruise missile after a new airspace violation, also reported by the New York Times. Pope Leo urged the world to \"wake up\" for human dignity in his Christmas Day message, per the New York Times.\nlink\nSources\nChina warns of \"chaos\" if Trump signs chip exports bill\nUS\nChina warned of \"chaos\" if Trump signs a new chip exports bill that experts say could extend the U.S. lead by nearly two months.\nnytimes.com \u00b7 Fri, 25 Dec 2026 21:25:32 GMT\nnytimes.com \u2197\nthumb_upthumb_down\nPope Leo urges world to \"wake up\" for human dignity in Christmas message\nWorld\nPope Leo's Christmas Day message urged the world to \"wake up\" for human dignity amid wars and the rise of AI.\nnytimes.com \u00b7 Fri, 25 Dec 2026 13:00:00 GMT\nnytimes.com \u2197\nthumb_upthumb_down\nZelenskyy on Christmas Eve: Russia can't steal our Christmas\nUS\nPresident Zelenskyy declared on Christmas Eve that Russia cannot steal Ukraine's Christmas as the war continues.\nbbc.co.uk \u00b7 Thu, 24 Dec 2026 16:21:00 GMT\nbbc.co.uk \u2197\nthumb_upthumb_down\nFinland says it likely shot down Russian cruise missile amid airspace violation\nWorld\nFinland said an object it shot down was \"highly likely\" a Russian cruise missile and reported a new airspace violation.\nnytimes.com \u00b7 Fri, 25 Dec 2026 21:40:21 GMT\nnytimes.com \u2197\nthumb_upthumb_down\nTrump shares Christmas message on crime, midterm losses\nUS\nTrump shared a Christmas message touching on crime and midterm losses during his holiday address.\nbbc.co.uk \u00b7 Fri, 25 Dec 2026 18:11:00 GMT\nbbc.co.uk \u2197\nthumb_upthumb_down\n7 of the best 2026 watches priced between US$1,000 \u2013 US$5,000\nTechnology\nThe provided text does not contain a coherent news article. The headline references a list of 7 best 2026 watches priced between US$1,000 and US$5,000, but the body text discusses unrelated topics such as photographing cars racing at 200mph, getting drenched on the job, and images requiring five hours of editing. No factual summary of a news event can be derived from this mismatched content.\nbbc.co.uk \u00b7 Fri, 25 Dec 2026 14:34:49 GMT\nbbc.co.uk \u2197\nthumb_upthumb_down\nTrinidad and Tobago recalls diplomats from Cuba over U.S. intervention fears\nUS\nTrinidad and Tobago is withdrawing diplomatic personnel from Havana amid concerns over a potential U.S. military intervention in Cuba.\nabcnews.com \u00b7 Fri, 25 Dec 2026 23:17:09 GMT\nabcnews.com \u2197\nthumb_upthumb_down\nStampede at Nigerian Christmas charity event kills at least 19\nWorld\nA stampede at a Christmas charity event in southern Nigeria killed at least 19 people as crowds gathered for food, police say.\nabcnews.com \u00b7 Fri, 25 Dec 2026 19:51:00 GMT\nabcnews.com \u2197\nthumb_upthumb_down",
+   "component_text_chars": 2813,
+   "component_html_chars": 23181,
+   "timings": {
+    "first_event_ms": 53.9,
+    "first_tool_call_ms": null,
+    "first_component_ms": 11047.0,
+    "first_chunk_ms": 11090.4,
+    "done_ms": 11090.4,
+    "total_ms": 11090.5,
+    "planning_ms": 11047.0,
+    "tool_exec_ms": null,
+    "hydration_render_ms": null,
+    "compose_ms": 43.4,
+    "stream_ms": 0.0
+   },
+   "event_count": 5,
+   "event_timeline": [
+    {
+     "type": "debug",
+     "t_ms": 53.9
+    },
+    {
+     "type": "status",
+     "t_ms": 54.0,
+     "phase": "routing"
+    },
+    {
+     "type": "component",
+     "t_ms": 11047.0,
+     "content_chars": 23181
+    },
+    {
+     "type": "chunk",
+     "t_ms": 11090.4,
+     "widget_id": "data-card-e4dac54e",
+     "content_chars": 214
+    },
+    {
+     "type": "done",
+     "t_ms": 11090.4
+    }
+   ],
+   "repeat_index": 1
+  },
+  {
+   "prompt": "show me a chart of bitcoin price",
+   "kind": "chart",
+   "session_id": "bench-d14ca759",
+   "http_status": 200,
+   "error": null,
+   "quality": {
+    "kind": "chart",
+    "passed": true,
+    "checks": [
+     {
+      "name": "known_prompt",
+      "passed": true,
+      "detail": "classified as chart"
+     },
+     {
+      "name": "chart_widget",
+      "passed": true,
+      "detail": "widget types: ['crypto_card']"
+     },
+     {
+      "name": "chart_has_data",
+      "passed": true,
+      "detail": "chart data detected: yes"
+     }
+    ],
+    "metrics": {
+     "widgets": [
+      {
+       "id": "crypto-card-c4135b2c",
+       "type": "crypto_card",
+       "title": ""
+      }
+     ],
+     "link_count": 0,
+     "links": [],
+     "publisher_link_count": 0,
+     "stub_link_count": 0,
+     "answer_prose_chars": 0,
+     "summary_chars": 0,
+     "recipe": {
+      "ingredients": 0,
+      "steps": 0
+     },
+     "chart_configs": 0,
+     "chart_data": true
+    }
+   },
+   "tool_calls": [],
+   "tool_names": [],
+   "widgets": [
+    {
+     "id": "crypto-card-c4135b2c",
+     "type": "crypto_card",
+     "title": ""
+    }
+   ],
+   "widget_types": [
+    "crypto_card"
+   ],
+   "final_chat_text": "Bitcoin: $50.0K.",
+   "component_text": "autorefresh\nclose\nloading\u2026\nContracts \u2014 tap to copy",
+   "component_text_chars": 50,
+   "component_html_chars": 7682,
+   "timings": {
+    "first_event_ms": 56.7,
+    "first_tool_call_ms": null,
+    "first_component_ms": 579.5,
+    "first_chunk_ms": 633.3,
+    "done_ms": 633.3,
+    "total_ms": 633.5,
+    "planning_ms": 579.5,
+    "tool_exec_ms": null,
+    "hydration_render_ms": null,
+    "compose_ms": 53.8,
+    "stream_ms": 0.0
+   },
+   "event_count": 5,
+   "event_timeline": [
+    {
+     "type": "debug",
+     "t_ms": 56.7
+    },
+    {
+     "type": "status",
+     "t_ms": 56.7,
+     "phase": "routing"
+    },
+    {
+     "type": "component",
+     "t_ms": 579.5,
+     "content_chars": 7682
+    },
+    {
+     "type": "chunk",
+     "t_ms": 633.3,
+     "widget_id": "crypto-card-c4135b2c",
+     "content_chars": 16
+    },
+    {
+     "type": "done",
+     "t_ms": 633.3
+    }
+   ],
+   "repeat_index": 1
+  },
+  {
+   "prompt": "play some jazz",
+   "kind": "music",
+   "session_id": "bench-7d982d54",
+   "http_status": 200,
+   "error": null,
+   "quality": {
+    "kind": "music",
+    "passed": true,
+    "checks": [
+     {
+      "name": "known_prompt",
+      "passed": true,
+      "detail": "classified as music"
+     },
+     {
+      "name": "mini_music_player_widget",
+      "passed": true,
+      "detail": "widget types: ['mini_music_player']"
+     }
+    ],
+    "metrics": {
+     "widgets": [
+      {
+       "id": "music-player",
+       "type": "mini_music_player",
+       "title": "jazz (Library & Favorites)"
+      }
+     ],
+     "link_count": 0,
+     "links": [],
+     "publisher_link_count": 0,
+     "stub_link_count": 0,
+     "answer_prose_chars": 0,
+     "summary_chars": 0,
+     "recipe": {
+      "ingredients": 0,
+      "steps": 0
+     },
+     "chart_configs": 0,
+     "chart_data": false
+    }
+   },
+   "tool_calls": [],
+   "tool_names": [],
+   "widgets": [
+    {
+     "id": "music-player",
+     "type": "mini_music_player",
+     "title": "jazz (Library & Favorites)"
+    }
+   ],
+   "widget_types": [
+    "mini_music_player"
+   ],
+   "final_chat_text": "Playing jazz (Library & Favorites), starting with \"...stop that!\" by Bob James.",
+   "component_text": "MUSIC\ndrag_indicator",
+   "component_text_chars": 20,
+   "component_html_chars": 38304,
+   "timings": {
+    "first_event_ms": 59.8,
+    "first_tool_call_ms": null,
+    "first_component_ms": 1572.8,
+    "first_chunk_ms": 1610.7,
+    "done_ms": 1610.7,
+    "total_ms": 1610.8,
+    "planning_ms": 1572.8,
+    "tool_exec_ms": null,
+    "hydration_render_ms": null,
+    "compose_ms": 37.8,
+    "stream_ms": 0.0
+   },
+   "event_count": 5,
+   "event_timeline": [
+    {
+     "type": "debug",
+     "t_ms": 59.8
+    },
+    {
+     "type": "status",
+     "t_ms": 59.8,
+     "phase": "routing"
+    },
+    {
+     "type": "component",
+     "t_ms": 1572.8,
+     "content_chars": 38304
+    },
+    {
+     "type": "chunk",
+     "t_ms": 1610.7,
+     "widget_id": "music-player",
+     "content_chars": 79
+    },
+    {
+     "type": "done",
+     "t_ms": 1610.7
+    }
+   ],
+   "repeat_index": 1
+  }
+ ],
+ "summary": [
+  {
+   "prompt": "give me a pizza recipe",
+   "kind": "recipe",
+   "runs": 1,
+   "quality_passed": 1,
+   "errors": 0,
+   "check_passes": {
+    "known_prompt": 1,
+    "ingredients": 1,
+    "steps": 1,
+    "reference_links": 1
+   },
+   "quality_metrics": {
+    "link_count": 3.0,
+    "publisher_link_count": 0.0,
+    "stub_link_count": 0.0,
+    "answer_prose_chars": 2048.0,
+    "summary_chars": 0.0,
+    "chart_configs": 0.0,
+    "recipe_ingredients": 18.0,
+    "recipe_steps": 8.0
+   },
+   "medians": {
+    "total_ms": 24294.5,
+    "first_chunk_ms": 24294.3,
+    "planning_ms": 24243.9,
+    "tool_exec_ms": null,
+    "hydration_render_ms": null,
+    "compose_ms": 50.4,
+    "stream_ms": 0.0
+   }
+  },
+  {
+   "prompt": "give me a chicken pot pie recipe",
+   "kind": "recipe",
+   "runs": 1,
+   "quality_passed": 1,
+   "errors": 0,
+   "check_passes": {
+    "known_prompt": 1,
+    "ingredients": 1,
+    "steps": 1,
+    "reference_links": 1
+   },
+   "quality_metrics": {
+    "link_count": 3.0,
+    "publisher_link_count": 0.0,
+    "stub_link_count": 0.0,
+    "answer_prose_chars": 1824.0,
+    "summary_chars": 0.0,
+    "chart_configs": 0.0,
+    "recipe_ingredients": 15.0,
+    "recipe_steps": 8.0
+   },
+   "medians": {
+    "total_ms": 12966.0,
+    "first_chunk_ms": 12964.1,
+    "planning_ms": 12912.6,
+    "tool_exec_ms": null,
+    "hydration_render_ms": null,
+    "compose_ms": 51.5,
+    "stream_ms": 1.7
+   }
+  },
+  {
+   "prompt": "news for the day please",
+   "kind": "news",
+   "runs": 1,
+   "quality_passed": 1,
+   "errors": 0,
+   "check_passes": {
+    "known_prompt": 1,
+    "summary_120": 1,
+    "links_3": 1,
+    "data_card_widget": 1
+   },
+   "quality_metrics": {
+    "link_count": 8.0,
+    "publisher_link_count": 8.0,
+    "stub_link_count": 0.0,
+    "answer_prose_chars": 324.0,
+    "summary_chars": 324.0,
+    "chart_configs": 0.0,
+    "recipe_ingredients": 0.0,
+    "recipe_steps": 0.0
+   },
+   "medians": {
+    "total_ms": 11090.5,
+    "first_chunk_ms": 11090.4,
+    "planning_ms": 11047.0,
+    "tool_exec_ms": null,
+    "hydration_render_ms": null,
+    "compose_ms": 43.4,
+    "stream_ms": 0.0
+   }
+  },
+  {
+   "prompt": "show me a chart of bitcoin price",
+   "kind": "chart",
+   "runs": 1,
+   "quality_passed": 1,
+   "errors": 0,
+   "check_passes": {
+    "known_prompt": 1,
+    "chart_widget": 1,
+    "chart_has_data": 1
+   },
+   "quality_metrics": {
+    "link_count": 0.0,
+    "publisher_link_count": 0.0,
+    "stub_link_count": 0.0,
+    "answer_prose_chars": 0.0,
+    "summary_chars": 0.0,
+    "chart_configs": 0.0,
+    "recipe_ingredients": 0.0,
+    "recipe_steps": 0.0
+   },
+   "medians": {
+    "total_ms": 633.5,
+    "first_chunk_ms": 633.3,
+    "planning_ms": 579.5,
+    "tool_exec_ms": null,
+    "hydration_render_ms": null,
+    "compose_ms": 53.8,
+    "stream_ms": 0.0
+   }
+  },
+  {
+   "prompt": "play some jazz",
+   "kind": "music",
+   "runs": 1,
+   "quality_passed": 1,
+   "errors": 0,
+   "check_passes": {
+    "known_prompt": 1,
+    "mini_music_player_widget": 1
+   },
+   "quality_metrics": {
+    "link_count": 0.0,
+    "publisher_link_count": 0.0,
+    "stub_link_count": 0.0,
+    "answer_prose_chars": 0.0,
+    "summary_chars": 0.0,
+    "chart_configs": 0.0,
+    "recipe_ingredients": 0.0,
+    "recipe_steps": 0.0
+   },
+   "medians": {
+    "total_ms": 1610.8,
+    "first_chunk_ms": 1610.7,
+    "planning_ms": 1572.8,
+    "tool_exec_ms": null,
+    "hydration_render_ms": null,
+    "compose_ms": 37.8,
+    "stream_ms": 0.0
+   }
+  }
+ ],
+ "failed_runs": 0,
+ "failed_prompts": []
+}
