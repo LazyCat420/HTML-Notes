@@ -1,3 +1,4 @@
+import asyncio
 import sys
 import app.main as main
 sys.modules[__name__].__dict__.update(main.__dict__)
@@ -36,11 +37,16 @@ async def _backfill_snippets(results: list, top_n: int = 3, min_len: int = 80) -
     if not thin:
         return
 
-    # Snippet backfill uses read_web_page (DNS-pinned safe_public_read_text with
-    # bounded HTML/text streaming and article/main extraction). Keep SSRF pinning
-    # active for every fetched candidate URL.
+    # Snippet backfill uses read_web_page with a tight per-URL deadline so one
+    # slow site never stalls web_search_ex for the full 25s read timeout.
+    async def _bounded_backfill(url: str):
+        try:
+            return await asyncio.wait_for(read_web_page(url, max_chars=500, timeout_s=5.0), timeout=5.0)
+        except asyncio.TimeoutError:
+            return {"is_error": True, "error": "backfill timeout"}
+
     pages = await asyncio.gather(
-        *(read_web_page(r["url"], max_chars=500) for r in thin),
+        *(_bounded_backfill(r["url"]) for r in thin),
         return_exceptions=True,
     )
     for result, page_res in zip(thin, pages):
@@ -596,7 +602,7 @@ _UNTRUSTED_PAGE_NOTE = (
 )
 
 
-async def read_web_page(url: str, max_chars: int = 6000, offset: int = 0) -> dict:
+async def read_web_page(url: str, max_chars: int = 6000, offset: int = 0, timeout_s: float = 25.0) -> dict:
     """Fetch and extract readable article text via DNS-pinned, size-bounded safe_public_read_text.
 
     Returns a bounded window starting at `offset`; `total_chars`, `has_more`, and
@@ -605,7 +611,7 @@ async def read_web_page(url: str, max_chars: int = 6000, offset: int = 0) -> dic
     """
     client_cls = getattr(getattr(main, "httpx", httpx), "AsyncClient", httpx.AsyncClient)
     try:
-        async with client_cls(follow_redirects=False, timeout=25.0) as client:
+        async with client_cls(follow_redirects=False, timeout=timeout_s) as client:
             code, ctype, body = await safe_public_read_text(client, url, max_bytes=2_097_152, headers={"User-Agent": _BROWSER_UA})
     except Exception as exc:
         logger.warning(f"[SSRF GUARD] read_web_page fetch error for {url!r}: {exc}")

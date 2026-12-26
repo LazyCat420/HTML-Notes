@@ -15,29 +15,46 @@ from app.harness.hydration import WIDGET_CATALOG, commit_widget_to_canvas
 from app.harness.json_repair import parse_llm_json_object
 from app.harness.registry import EmptyToolArgs, ToolRegistry, ToolSpec, tool_registry
 
-_CANVAS_UPSERT_TOP_KEYS = frozenset({"widget_type", "config", "widget_id", "spoken_summary"})
-_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
+_CANVAS_UPSERT_TOP_KEYS = frozenset({"widget_type", "config", "widget_id", "spoken_summary", "turn_complete"})
+_ABBREV_RE = re.compile(r"\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|vs|etc|e\.g|i\.e|U\.S|U\.K)\.$", re.IGNORECASE)
+_SPOKEN_MAX_SENTENCES = 2
+_SPOKEN_MAX_WORDS = 25
 
 
 def _coerce_config_dict(raw: Any) -> Any:
     """Repair JSON-stringified `config` payloads emitted by smaller local models."""
-    parsed, err = parse_llm_json_object(raw)
+    parsed, err = parse_llm_json_object(raw, allow_truncated_strings=False)
     if err is None and parsed is not None:
         return parsed
     return raw
 
 
+def _split_sentences(text: str) -> list[str]:
+    sentences: list[str] = []
+    start = 0
+    for m in re.finditer(r"[.!?]+(?:\s+|$)", text):
+        candidate = text[start : m.end()].strip()
+        if _ABBREV_RE.search(candidate):
+            continue
+        sentences.append(candidate)
+        start = m.end()
+    tail = text[start:].strip()
+    if tail:
+        sentences.append(tail)
+    return sentences or [text]
+
+
 def _trim_spoken_summary(text: Optional[str]) -> str:
+    """Clamp spoken_summary to <=2 sentences and <=25 words on word boundaries."""
     clean = " ".join(str(text or "").split()).strip()
     if not clean:
         return ""
-    try:
-        from app.presentation.speech import first_sentences
-
-        return first_sentences(clean, max_sentences=2)
-    except Exception:
-        parts = _SENTENCE_SPLIT_RE.split(clean)
-        return " ".join(parts[:2]).strip()[:260]
+    clipped = " ".join(_split_sentences(clean)[:_SPOKEN_MAX_SENTENCES]).strip()
+    words = clipped.split()
+    if len(words) <= _SPOKEN_MAX_WORDS:
+        return clipped
+    short = " ".join(words[:_SPOKEN_MAX_WORDS]).rstrip(",;:-")
+    return short if short.endswith((".", "!", "?")) else f"{short}…"
 
 
 class CanvasUpsertWidgetArgs(BaseModel):
@@ -65,22 +82,35 @@ class CanvasUpsertWidgetArgs(BaseModel):
     spoken_summary: Optional[str] = Field(
         default=None,
         description=(
-            "Optional 1-2 short spoken sentences (<=25 words) summarizing the takeaway for chat/TTS "
-            "so single-widget turns can finish immediately without another model pass."
+            "Optional 1-2 short spoken sentences (<=25 words) summarizing the takeaway for chat/TTS."
+        ),
+    )
+    turn_complete: bool = Field(
+        default=False,
+        description=(
+            "Set true ONLY when this widget completes the entire user request (no additional widgets "
+            "or tool calls needed) and spoken_summary is provided, allowing immediate turn finish."
         ),
     )
 
     @model_validator(mode="before")
     @classmethod
     def _lift_top_level_config_fields(cls, value: Any) -> Any:
-        """Lift flattened widget fields into `config` instead of silently dropping them."""
+        """Lift flattened widget fields into `config` without masking a malformed nested config."""
         if not isinstance(value, dict):
             return value
         extra = {k: v for k, v in value.items() if k not in _CANVAS_UPSERT_TOP_KEYS}
         if not extra:
             return value
-        raw_cfg = _coerce_config_dict(value.get("config"))
-        merged_cfg = dict(raw_cfg) if isinstance(raw_cfg, dict) else {}
+        has_raw_cfg = "config" in value and value.get("config") not in (None, "")
+        if has_raw_cfg:
+            raw_cfg = _coerce_config_dict(value.get("config"))
+            if not isinstance(raw_cfg, dict):
+                # Preserve malformed config so Pydantic rejects it instead of silently discarding it.
+                return value
+            merged_cfg = dict(raw_cfg)
+        else:
+            merged_cfg = {}
         for k, v in extra.items():
             merged_cfg.setdefault(k, v)
         out = {k: v for k, v in value.items() if k in _CANVAS_UPSERT_TOP_KEYS}
@@ -130,6 +160,7 @@ async def _canvas_upsert_widget(args: CanvasUpsertWidgetArgs, ctx: HarnessTurnCo
             title=str(cfg.get("title") or cfg.get("symbol") or wtype),
             config=cfg,
             spoken_summary=spoken,
+            turn_complete=bool(args.turn_complete and spoken),
         )
     )
     ctx.emit_raw_sse(evt)

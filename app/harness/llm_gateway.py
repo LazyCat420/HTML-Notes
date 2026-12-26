@@ -21,13 +21,14 @@ from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 
 import httpx
 
-from app.harness.json_repair import extract_inline_tool_calls
+from app.harness.json_repair import extract_inline_tool_calls, strip_dangling_tool_markup
 
 logger = logging.getLogger("html_notes.harness.llm_gateway")
 
 _REAL_ASYNC_CLIENT = httpx.AsyncClient
 _DEFAULT_CONNECT_TIMEOUT_S = 3.0
 _DEFAULT_READ_TIMEOUT_S = 30.0
+_TOOL_TAG_PREFIX = "<tool_call"
 
 _MODEL_CACHE: Dict[str, Tuple[float, List[str]]] = {}
 _ENDPOINT_LAST_FAILURE: Dict[str, float] = {}
@@ -158,6 +159,26 @@ def _parse_sse_chunk(raw_line: str) -> Optional[Dict[str, Any]]:
         return None
 
 
+def _split_safe_streaming_prefix(pending: str) -> Tuple[str, str]:
+    """Split `pending` into `(safe_to_emit, keep_tail)` so split `<tool_call` tags never leak."""
+    low = pending.lower()
+    idx = low.find(_TOOL_TAG_PREFIX)
+    if idx >= 0:
+        return pending[:idx], pending[idx:]
+    # Retain any trailing suffix that could be the start of `<tool_call`.
+    max_hold = min(len(pending), len(_TOOL_TAG_PREFIX) - 1)
+    for k in range(max_hold, 0, -1):
+        if _TOOL_TAG_PREFIX.startswith(low[-k:]):
+            return pending[:-k], pending[-k:]
+    return pending, ""
+
+
+def _offered_tool_names(payload: Dict[str, Any]) -> Optional[set[str]]:
+    tools = payload.get("tools")
+    if not tools:
+        return None
+    names = {str((t.get("function") or {}).get("name") or "").strip() for t in tools if isinstance(t, dict)}
+    return {n for n in names if n} or None
 def _extract_choice_delta(chunk: Optional[Dict[str, Any]]) -> Tuple[str, str, list, str]:
     if not chunk:
         return "", "", [], ""
@@ -363,6 +384,29 @@ class LLMGateway:
                 return explicit_model
         return advertised[0] if advertised else None
 
+    def _consume_content_delta(
+        self,
+        content: str,
+        state: Dict[str, Any],
+        resolved_model: str,
+        base: str,
+        *,
+        allow_inline_tool_recovery: bool,
+    ) -> List[LLMStreamEvent]:
+        if not allow_inline_tool_recovery:
+            return self._emit_non_ws_delta(content, state, resolved_model, base)
+        if state["holding_markup"]:
+            state["held_parts"].append(content)
+            return []
+        safe, tail = _split_safe_streaming_prefix(state["pending_tail"] + content)
+        if tail.lower().startswith(_TOOL_TAG_PREFIX):
+            state["holding_markup"] = True
+            state["pending_tail"] = ""
+            state["held_parts"].append(tail)
+            return self._emit_non_ws_delta(safe, state, resolved_model, base) if safe else []
+        state["pending_tail"] = tail
+        return self._emit_non_ws_delta(safe, state, resolved_model, base) if safe else []
+
     async def _consume_sse_response(
         self,
         resp: httpx.Response,
@@ -380,18 +424,33 @@ class LLMGateway:
             if reasoning:
                 state["saw_reasoning"] = True
             if content:
-                if allow_inline_tool_recovery and (
-                    state["holding_markup"]
-                    or "<tool_call" in content.lower()
-                    or (not state["emitted_any"] and content.lstrip().startswith("<"))
+                for ev in self._consume_content_delta(
+                    content,
+                    state,
+                    resolved_model,
+                    base,
+                    allow_inline_tool_recovery=allow_inline_tool_recovery,
                 ):
-                    state["holding_markup"] = True
-                    state["held_parts"].append(content)
-                else:
-                    state["emitted_any"] = True
-                    yield LLMStreamEvent(kind="text_delta", text=content, model=resolved_model, endpoint=base)
+                    yield ev
             if tc_deltas:
                 _accumulate_tool_deltas(tool_builders, tc_deltas)
+
+    def _emit_non_ws_delta(
+        self,
+        text: str,
+        state: Dict[str, Any],
+        resolved_model: str,
+        base: str,
+    ) -> List[LLMStreamEvent]:
+        """Buffer leading whitespace until substantive text arrives so whitespace-only streams fail over."""
+        if not state["emitted_any"]:
+            state["leading_ws"] += text
+            if not state["leading_ws"].strip():
+                return []
+            text = state["leading_ws"]
+            state["leading_ws"] = ""
+        state["emitted_any"] = True
+        return [LLMStreamEvent(kind="text_delta", text=text, model=resolved_model, endpoint=base)]
 
     async def _stream_single_base(
         self,
@@ -409,8 +468,11 @@ class LLMGateway:
             "saw_reasoning": False,
             "holding_markup": False,
             "held_parts": [],
+            "pending_tail": "",
+            "leading_ws": "",
         }
-        has_tools = bool(payload.get("tools"))
+        allowed_tools = _offered_tool_names(payload)
+        has_tools = bool(allowed_tools)
         try:
             async with client.stream("POST", url, headers=self._headers(), json=payload) as resp:
                 if resp.status_code != 200:
@@ -428,15 +490,23 @@ class LLMGateway:
                 ):
                     yield ev
 
+            if state["pending_tail"]:
+                for ev in self._emit_non_ws_delta(state["pending_tail"], state, resolved_model, base):
+                    yield ev
             assembled = _finalize_tool_calls(tool_builders)
             if state["held_parts"]:
                 held_text = "".join(state["held_parts"])
-                cleaned_text, recovered = extract_inline_tool_calls(held_text) if not assembled else (held_text, [])
+                cleaned_text, recovered = (
+                    extract_inline_tool_calls(held_text, allowed_names=allowed_tools)
+                    if not assembled
+                    else (held_text, [])
+                )
                 if recovered:
                     assembled = recovered
-                if cleaned_text:
-                    state["emitted_any"] = True
-                    yield LLMStreamEvent(kind="text_delta", text=cleaned_text, model=resolved_model, endpoint=base)
+                cleaned_text = strip_dangling_tool_markup(cleaned_text)
+                if cleaned_text.strip():
+                    for ev in self._emit_non_ws_delta(cleaned_text, state, resolved_model, base):
+                        yield ev
             if assembled:
                 state["emitted_any"] = True
                 yield LLMStreamEvent(

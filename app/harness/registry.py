@@ -125,7 +125,10 @@ class ToolRegistry:
         spec = self._tools.get(name)
         if spec is None:
             return None, f"Unknown tool '{name}'. Available tools: {', '.join(sorted(self._tools.keys()))}"
-        parsed_args, parse_err = parse_llm_json_object(raw_args)
+        # Never accept truncated string values for mutating/write tools so partial
+        # generations cannot overwrite saved notes or canvas state.
+        allow_trunc = spec.side_effect == "read"
+        parsed_args, parse_err = parse_llm_json_object(raw_args, allow_truncated_strings=allow_trunc)
         if parse_err or parsed_args is None:
             return None, f"{parse_err or 'Invalid JSON arguments'} for {name}"
         try:

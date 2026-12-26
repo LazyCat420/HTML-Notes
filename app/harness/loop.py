@@ -15,7 +15,12 @@ from dataclasses import dataclass, field
 from typing import Any, AsyncGenerator, Dict, List, Optional, Tuple
 
 from app.harness.hooks import HarnessTurnContext, HookPipeline, _needs_fallback_synthesis, _serialize_tool_payload
-from app.harness.json_repair import extract_inline_tool_calls, looks_like_tool_markup, parse_llm_json_object
+from app.harness.json_repair import (
+    extract_inline_tool_calls,
+    looks_like_tool_markup,
+    parse_llm_json_object,
+    strip_dangling_tool_markup,
+)
 from app.harness.llm_gateway import LLMGateway, LLMGatewayError, get_llm_gateway
 from app.harness.prompt import build_system_prompt
 from app.harness.registry import ToolRegistry, tool_registry
@@ -187,8 +192,10 @@ class AgentHarness:
             if ev.kind == "text_delta" and ev.text:
                 state.text_parts.append(ev.text)
                 if state.buffer_flushed:
+                    if iter_tools is not None and looks_like_tool_markup(ev.text):
+                        continue
                     state.streamed_live = True
-                    yield _sse({"type": "chunk", "content": ev.text})
+                    yield SSEFormatter.chunk_frame(ev.text)
                     continue
                 state.buffer.append(ev.text)
                 joined_buf = "".join(state.buffer)
@@ -198,7 +205,7 @@ class AgentHarness:
                     state.buffer_flushed = True
                     state.streamed_live = True
                     state.buffer.clear()
-                    yield _sse({"type": "chunk", "content": joined_buf})
+                    yield SSEFormatter.chunk_frame(joined_buf)
             elif ev.kind == "tool_call" and ev.tool_calls:
                 state.tool_calls = ev.tool_calls
 
@@ -220,6 +227,26 @@ class AgentHarness:
         except Exception as persist_err:
             logger.warning("Mid-turn error persistence skipped: %s", persist_err)
 
+    def _canonicalize_tool_calls_for_history(
+        self,
+        tool_calls: List[Dict[str, Any]],
+        results: List[Tuple[str, str, Dict[str, Any], Dict[str, Any]]],
+    ) -> List[Dict[str, Any]]:
+        """Ensure assistant tool_calls stored in history carry valid JSON arguments for vLLM."""
+        by_id = {call_id: args_dict for call_id, _tname, args_dict, _res in results}
+        out: List[Dict[str, Any]] = []
+        for tc in tool_calls:
+            cid = str(tc.get("id") or "call_0")
+            fn = dict(tc.get("function") or {})
+            args_dict = by_id.get(cid)
+            if isinstance(args_dict, dict):
+                fn["arguments"] = json.dumps(args_dict, default=str)
+            else:
+                repaired, err = parse_llm_json_object(fn.get("arguments"))
+                fn["arguments"] = json.dumps(repaired if (err is None and repaired is not None) else {}, default=str)
+            out.append({**tc, "function": fn})
+        return out
+
     async def _handle_tool_calls_step(
         self,
         ctx: HarnessTurnContext,
@@ -230,12 +257,13 @@ class AgentHarness:
         for tc in tool_calls:
             yield _tool_call_preview_frame(tc)
         yield _sse({"type": "status", "message": _status_label_for_tools(tool_calls), "phase": "tool"})
+        results = await self._run_tool_batch(ctx, tool_calls)
+        history_calls = self._canonicalize_tool_calls_for_history(tool_calls, results)
         messages.append({
             "role": "assistant",
             "content": iter_text if iter_text.strip() else None,
-            "tool_calls": tool_calls,
+            "tool_calls": history_calls,
         })
-        results = await self._run_tool_batch(ctx, tool_calls)
         for sse_line in ctx.drain_sse():
             yield sse_line
         for call_id, tname, _args_dict, res_payload in results:
@@ -248,8 +276,10 @@ class AgentHarness:
         yield _sse({"type": "status", "message": "composing answer…", "phase": "composing"})
 
     def _finalize_buffered_text(self, state: _IterationState, final_text: str, ctx: HarnessTurnContext) -> Tuple[Optional[str], bool]:
+        if looks_like_tool_markup(final_text):
+            return None, state.streamed_live
         if state.buffer and not state.streamed_live and not _needs_fallback_synthesis(final_text, ctx):
-            return _sse({"type": "chunk", "content": "".join(state.buffer)}), True
+            return SSEFormatter.chunk_frame("".join(state.buffer)), True
         return None, state.streamed_live
 
     def _select_iter_tools(
@@ -305,12 +335,14 @@ class AgentHarness:
 
                 iter_text = "".join(state.text_parts)
                 if not state.tool_calls and iter_tools is not None:
-                    cleaned_text, inline_calls = extract_inline_tool_calls(iter_text)
+                    allowed = {str((t.get("function") or {}).get("name") or "") for t in iter_tools}
+                    cleaned_text, inline_calls = extract_inline_tool_calls(iter_text, allowed_names=allowed)
                     if inline_calls:
                         iter_text = cleaned_text
                         state.tool_calls = inline_calls
                 if not state.tool_calls:
-                    final_text = iter_text.strip()
+                    sanitized = strip_dangling_tool_markup(iter_text).strip()
+                    final_text = "" if looks_like_tool_markup(sanitized) else sanitized
                     buffered_frame, final_streamed_live = self._finalize_buffered_text(state, final_text, ctx)
                     if buffered_frame:
                         yield buffered_frame
@@ -320,18 +352,23 @@ class AgentHarness:
                 async for line in self._handle_tool_calls_step(ctx, messages, iter_text, state.tool_calls):
                     yield line
 
-                # Single-pass fast finish: if canvas_upsert_widget committed cleanly with
-                # an explicit spoken_summary and no errors, emit it and skip the 3rd LLM pass.
+                # Single-pass fast finish ONLY when the entire batch was canvas_upsert_widget,
+                # had zero errors/confirmations, and explicitly marked turn_complete=True.
+                batch_records = ctx.tool_history[-len(state.tool_calls):]
+                all_widget_calls = all(r.tool == "canvas_upsert_widget" for r in batch_records)
+                batch_clean = not any(
+                    r.is_error or r.result.get("confirmation_required") for r in batch_records
+                )
                 new_widgets = ctx.committed_widgets[prev_widgets:]
-                if (
-                    new_widgets
-                    and not any(r.is_error for r in ctx.tool_history[-len(state.tool_calls):])
-                ):
-                    spoken = next((w.spoken_summary for w in reversed(new_widgets) if w.spoken_summary), "")
+                if all_widget_calls and batch_clean and new_widgets:
+                    spoken = next(
+                        (w.spoken_summary for w in reversed(new_widgets) if w.turn_complete and w.spoken_summary),
+                        "",
+                    )
                     if spoken and not _needs_fallback_synthesis(spoken, ctx):
                         final_text = spoken
                         final_streamed_live = True
-                        yield _sse({"type": "chunk", "content": final_text})
+                        yield SSEFormatter.chunk_frame(final_text)
                         break
 
             final_text, synthesized = await self.hooks.post_turn(ctx, final_text, llm_gateway=self.gateway)

@@ -52,6 +52,7 @@ class CommittedWidget:
     title: str
     config: Dict[str, Any] = field(default_factory=dict)
     spoken_summary: str = ""
+    turn_complete: bool = False
 
 
 @dataclass

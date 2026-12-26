@@ -309,7 +309,7 @@ async def _fast_multimodal_json(content: list, max_tokens: int = 300,
     contract as fast_llm_json — returns None on any error."""
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(90.0, connect=5.0)) as client:
-            model = _fast_model["name"]
+            model = _fast_model.get("name")
             if not model:
                 resp = await client.get(f"{VLLM_URL}/v1/models")
                 model = resp.json()["data"][0]["id"]
@@ -319,10 +319,15 @@ async def _fast_multimodal_json(content: list, max_tokens: int = 300,
                 "temperature": temperature,
                 "max_tokens": max_tokens,
                 "messages": [{"role": "user", "content": content}],
+                "chat_template_kwargs": dict(NO_THINKING),
             })
-            text = resp.json()["choices"][0]["message"]["content"]
-        match = re.search(r'\{.*\}', text, re.DOTALL)
-        return json.loads(match.group(0)) if match else None
+            msg = (resp.json().get("choices") or [{}])[0].get("message") or {}
+            text = (msg.get("content") or "").strip()
+            reasoning = (msg.get("reasoning") or msg.get("reasoning_content") or "").strip()
+        parsed = _extract_json_from_llm_text(text) if text else None
+        if parsed is None and reasoning:
+            parsed = _extract_json_from_llm_text(reasoning)
+        return parsed
     except Exception as e:
         _fast_model["name"] = None
         logger.warning(f"_fast_multimodal_json failed: {type(e).__name__}: {e}")

@@ -17,63 +17,93 @@ from app.harness.json_repair import (
 from app.harness.llm_gateway import LLMGateway, LLMStreamEvent, reset_caches
 from app.harness.loop import AgentHarness
 from app.harness.tools import register_all_tools
-from app.harness.tools.canvas_tools import CanvasUpsertWidgetArgs
+from app.harness.tools.canvas_tools import CanvasUpsertWidgetArgs, _trim_spoken_summary
+from tests.test_harness_core import _FakeGateway
+from tests.test_research_iterations import _tool_events
 
 
 def test_parse_llm_json_repairs_fences_newlines_trailing_commas_and_truncation():
-    # Code fence + raw newline inside string + trailing comma
     raw = '```json\n{"widget_type": "data_card", "config": {"title": "Pasta",\n"answer": "Line 1\nLine 2",},}\n```'
     parsed, err = parse_llm_json_object(raw)
     assert err is None and parsed is not None
     assert parsed["widget_type"] == "data_card"
     assert parsed["config"]["answer"] == "Line 1\nLine 2"
 
-    # Double-encoded JSON string
     double_encoded = json.dumps(json.dumps({"query": "rust async"}))
     parsed2, err2 = parse_llm_json_object(double_encoded)
     assert err2 is None and parsed2 == {"query": "rust async"}
 
-    # Truncated closing braces near max_tokens
-    truncated = '{"widget_type": "data_card", "config": {"title": "Cut Off", "answer": "Complete text"'
-    parsed3, err3 = parse_llm_json_object(truncated)
-    assert err3 is None and parsed3 == {
-        "widget_type": "data_card",
-        "config": {"title": "Cut Off", "answer": "Complete text"},
-    }
+    # Missing outer brace after nested object must keep trailing fields (R1-F1)
+    nested_truncated = '{"items":[{"title":"A"}],"answer":"Important text" '
+    parsed3, err3 = parse_llm_json_object(nested_truncated, allow_truncated_strings=False)
+    assert err3 is None and parsed3 == {"items": [{"title": "A"}], "answer": "Important text"}
 
-    # Truly invalid non-object input fails cleanly
+    # Unterminated string is rejected when allow_truncated_strings=False (R1-F2)
+    cut_str = '{"note_id":"n1","rendered_html":"<p>First paragraph'
+    parsed_bad, err_bad = parse_llm_json_object(cut_str, allow_truncated_strings=False)
+    assert parsed_bad is None and err_bad is not None and "Truncated" in err_bad
+
     parsed4, err4 = parse_llm_json_object("not json at all")
     assert parsed4 is None and err4 is not None
 
 
-def test_extract_inline_tool_calls_recovers_xml_and_strips_markup():
+def test_extract_inline_tool_calls_ignores_fenced_examples_and_disallowed_tools():
     raw = (
         'Let me look that up.\n'
         '<tool_call>{"name": "web_search", "arguments": {"query": "best pasta 2026"}}</tool_call>'
     )
     assert looks_like_tool_markup(raw)
-    cleaned, calls = extract_inline_tool_calls(raw)
+    cleaned, calls = extract_inline_tool_calls(raw, allowed_names={"web_search"})
     assert cleaned == "Let me look that up."
     assert len(calls) == 1
     assert calls[0]["function"]["name"] == "web_search"
     assert json.loads(calls[0]["function"]["arguments"]) == {"query": "best pasta 2026"}
 
+    # Code-fenced documentation example must NOT execute (R1-F4)
+    example = 'Example:\n```xml\n<tool_call>{"name":"canvas_remove_widget","arguments":{"widget_id":"groceries"}}</tool_call>\n```'
+    ex_clean, ex_calls = extract_inline_tool_calls(example, allowed_names={"canvas_remove_widget"})
+    assert ex_calls == []
+    assert "<tool_call>" in ex_clean
 
-def test_canvas_upsert_lifts_flattened_top_level_fields_into_config():
+    # Unoffered tool name must NOT execute
+    _c2, disallowed = extract_inline_tool_calls(raw, allowed_names={"canvas_read"})
+    assert disallowed == []
+
+
+def test_canvas_upsert_lifts_flattened_fields_and_preserves_malformed_nested_config():
     args = CanvasUpsertWidgetArgs.model_validate({
         "widget_type": "data_card",
         "title": "Dune Messiah",
         "answer": "Directed by Denis Villeneuve.",
         "items": [{"title": "IMDb", "url": "https://example.com"}],
-        "spoken_summary": "Added a Dune Messiah card to your canvas. It covers the cast and release window. Extra third sentence.",
+        "spoken_summary": "Dr. Vance added a U.S. box office card. Second sentence stays. Third sentence drops.",
+        "turn_complete": True,
     })
     assert args.config["title"] == "Dune Messiah"
     assert args.config["answer"] == "Directed by Denis Villeneuve."
-    assert len(args.config["items"]) == 1
-    assert args.spoken_summary is not None
+    assert args.turn_complete is True
+
+    # Malformed nested config combined with flattened title must fail validation (R1-F5)
+    with pytest.raises(Exception):
+        CanvasUpsertWidgetArgs.model_validate({
+            "widget_type": "checklist",
+            "title": "Groceries",
+            "config": "{not valid json",
+        })
 
 
-def test_registry_validate_args_repairs_malformed_json_and_hints_expected_keys():
+def test_trim_spoken_summary_respects_abbreviations_and_word_boundaries():
+    abbrev = "Dr. Smith visited the U.S. capital today. He met with St. Jude staff. Third sentence omitted."
+    trimmed = _trim_spoken_summary(abbrev)
+    assert "Dr. Smith" in trimmed and "U.S. capital" in trimmed and "Third sentence" not in trimmed
+
+    long_one = " ".join(f"word{i}" for i in range(40))
+    clamped = _trim_spoken_summary(long_one)
+    assert len(clamped.rstrip("…").split()) == 25
+    assert clamped.endswith("…")
+
+
+def test_registry_validate_args_repairs_and_rejects_truncated_write_strings():
     reg = register_all_tools()
     raw = '{"widget_type": "data_card", "title": "Repair Test", "answer": "Line A\nLine B",}'
     validated, err = reg.validate_args("canvas_upsert_widget", raw)
@@ -81,15 +111,17 @@ def test_registry_validate_args_repairs_malformed_json_and_hints_expected_keys()
     assert validated.config["title"] == "Repair Test"
     assert validated.config["answer"] == "Line A\nLine B"
 
+    # Truncated string on write tool notes_update must be rejected (R1-F2)
+    _val_trunc, trunc_err = reg.validate_args("notes_update", '{"note_id":"n1","rendered_html":"<p>Half')
+    assert trunc_err is not None and "Truncated" in trunc_err
+
     _bad, bad_err = reg.validate_args("canvas_upsert_widget", {"widget_type": "not_a_widget"})
-    assert bad_err is not None
-    assert "expected keys:" in bad_err
-    assert "spoken_summary" in bad_err
+    assert bad_err is not None and "expected keys:" in bad_err and "spoken_summary" in bad_err
 
 
 @pytest.mark.asyncio
 @respx.mock
-async def test_gateway_fails_over_on_empty_length_starved_reasoning_stream():
+async def test_gateway_fails_over_on_empty_or_whitespace_reasoning_stream():
     reset_caches()
     respx.get("http://las.test:5591/vllm-shim/qwen/v1/models").mock(
         return_value=httpx.Response(200, json={"data": [{"id": "Reasoning-Model"}]})
@@ -97,10 +129,10 @@ async def test_gateway_fails_over_on_empty_length_starved_reasoning_stream():
     respx.get("http://fallback.test:8000/v1/models").mock(
         return_value=httpx.Response(200, json={"data": [{"id": "Fast-Model"}]})
     )
-    # First endpoint burns budget in reasoning_content and ends with finish_reason=length, no content
+    # Reasoning + whitespace-only content ending in length must still fail over (R1-F11)
     starved_sse = (
         'data: {"choices":[{"delta":{"reasoning_content":"thinking forever..."}}]}\n\n'
-        'data: {"choices":[{"delta":{},"finish_reason":"length"}]}\n\n'
+        'data: {"choices":[{"delta":{"content":"\\n  "},"finish_reason":"length"}]}\n\n'
         'data: [DONE]\n\n'
     )
     ok_sse = (
@@ -116,19 +148,20 @@ async def test_gateway_fails_over_on_empty_length_starved_reasoning_stream():
 
     gw = LLMGateway(las_url="http://las.test:5591", fallback_endpoints=["http://fallback.test:8000"])
     events = [ev async for ev in gw.stream_chat([{"role": "user", "content": "hi"}])]
-    text = "".join(ev.text for ev in events if ev.kind == "text_delta")
-    assert text == "Snappy answer."
+    assert "".join(ev.text for ev in events if ev.kind == "text_delta") == "Snappy answer."
 
 
 @pytest.mark.asyncio
 @respx.mock
-async def test_gateway_recovers_inline_tool_call_without_leaking_xml():
+async def test_gateway_recovers_split_inline_tool_call_and_drops_unclosed_markup():
     reset_caches()
     respx.get("http://las.test:5591/vllm-shim/qwen/v1/models").mock(
         return_value=httpx.Response(200, json={"data": [{"id": "Local-Model"}]})
     )
+    # Tag split across deltas AFTER prose started (R1-F10)
     xml_sse = (
-        'data: {"choices":[{"delta":{"content":"<tool_call>{\\"name\\": \\"web_search\\", "}}]}\n\n'
+        'data: {"choices":[{"delta":{"content":"Checking now. <to"}}]}\n\n'
+        'data: {"choices":[{"delta":{"content":"ol_call>{\\"name\\": \\"web_search\\", "}}]}\n\n'
         'data: {"choices":[{"delta":{"content":"\\"arguments\\": {\\"query\\": \\"test\\"}}</tool_call>"},"finish_reason":"stop"}]}\n\n'
         'data: [DONE]\n\n'
     )
@@ -139,14 +172,15 @@ async def test_gateway_recovers_inline_tool_call_without_leaking_xml():
     gw = LLMGateway(las_url="http://las.test:5591", fallback_endpoints=[])
     tools = [{"type": "function", "function": {"name": "web_search", "parameters": {"type": "object"}}}]
     events = [ev async for ev in gw.stream_chat([{"role": "user", "content": "search"}], tools=tools)]
-    assert not any(ev.kind == "text_delta" and "<tool_call" in ev.text for ev in events)
+    text_out = "".join(ev.text for ev in events if ev.kind == "text_delta")
+    assert "<to" not in text_out and "<tool_call" not in text_out
     tc_events = [ev for ev in events if ev.kind == "tool_call"]
     assert len(tc_events) == 1
     assert tc_events[0].tool_calls[0]["function"]["name"] == "web_search"
 
 
 @pytest.mark.asyncio
-async def test_loop_finishes_without_third_llm_pass_when_spoken_summary_provided(monkeypatch):
+async def test_loop_fast_finish_and_canonical_repaired_history_and_two_card_safety(monkeypatch):
     from app import database
 
     sid = "sess-single-pass-finish"
@@ -158,51 +192,85 @@ async def test_loop_finishes_without_third_llm_pass_when_spoken_summary_provided
 
     monkeypatch.setattr(reg.get("web_search"), "handler", _fake_search)
 
-    calls = []
-
-    class _TwoPassGateway:
-        async def stream_chat(self, messages, **kwargs):
-            calls.append(kwargs)
-            if len(calls) == 1:
-                yield LLMStreamEvent(
-                    kind="tool_call",
-                    tool_calls=[{"id": "s1", "type": "function", "function": {"name": "web_search", "arguments": '{"query": "python tips"}'}}],
-                    finish_reason="tool_calls",
-                )
-                yield LLMStreamEvent(kind="finish", finish_reason="tool_calls")
-            elif len(calls) == 2:
-                yield LLMStreamEvent(
-                    kind="tool_call",
-                    tool_calls=[{
-                        "id": "w1",
-                        "type": "function",
-                        "function": {
-                            "name": "canvas_upsert_widget",
-                            "arguments": json.dumps({
-                                "widget_type": "data_card",
-                                "config": {"title": "Python Tips", "answer": "Use list slicing `[::-1]` to reverse a list."},
-                                "spoken_summary": "Added a Python Tips card showing how to reverse a list cleanly.",
-                            }),
-                        },
-                    }],
-                    finish_reason="tool_calls",
-                )
-                yield LLMStreamEvent(kind="finish", finish_reason="tool_calls")
-            else:
-                raise AssertionError("Should not invoke a 3rd LLM pass when spoken_summary was provided!")
-
-    harness = AgentHarness(registry=reg, gateway=_TwoPassGateway())
+    # Pass 1 sends malformed JSON with trailing comma; verify Pass 2 receives canonical JSON in history (R1-F3)
+    malformed_search = [
+        LLMStreamEvent(
+            kind="tool_call",
+            tool_calls=[{"id": "s1", "type": "function", "function": {"name": "web_search", "arguments": '{"query": "python tips",}'}}],
+            finish_reason="tool_calls",
+        ),
+        LLMStreamEvent(kind="finish", finish_reason="tool_calls"),
+    ]
+    widget_finish = _tool_events(
+        "w1",
+        "canvas_upsert_widget",
+        {
+            "widget_type": "data_card",
+            "config": {"title": "Python Tips", "answer": "Use list slicing `[::-1]` to reverse a list."},
+            "spoken_summary": "Added a Python Tips card showing how to reverse a list cleanly.",
+            "turn_complete": True,
+        },
+    )
+    gw = _FakeGateway([malformed_search, widget_finish])
+    harness = AgentHarness(registry=reg, gateway=gw)
     ctx = HarnessTurnContext(session_id=sid, user_message="python list reverse tips", provider="vllm")
     frames = [json.loads(raw[6:]) async for raw in harness.run_turn(ctx) if raw.startswith("data: ")]
-    assert len(calls) == 2
-    assert all(c["thinking"] is False for c in calls)
+
+    assert len(gw.calls) == 2
+    assert not any(f.get("type") == "error" for f in frames)
+    # Assistant tool_calls sent to Pass 2 must be valid json.loads-parseable JSON (R1-F3)
+    assistant_msgs = [m for m in gw.calls[1]["messages"] if m.get("role") == "assistant" and m.get("tool_calls")]
+    assert json.loads(assistant_msgs[0]["tool_calls"][0]["function"]["arguments"]) == {"query": "python tips", "limit": 6}
     chunks = [f["content"] for f in frames if f.get("type") == "chunk"]
     assert chunks == ["Added a Python Tips card showing how to reverse a list cleanly."]
+
+    # Two sequential widgets with spoken_summary where first has turn_complete=False must NOT stop early (R1-F6)
+    card1 = _tool_events("c1", "canvas_upsert_widget", {
+        "widget_type": "data_card",
+        "config": {"title": "Card 1", "answer": "First."},
+        "spoken_summary": "Added card one.",
+        "turn_complete": False,
+    })
+    card2 = _tool_events("c2", "canvas_upsert_widget", {
+        "widget_type": "checklist",
+        "config": {"title": "Card 2", "items": ["A", "B"]},
+        "spoken_summary": "Added both cards to your canvas.",
+        "turn_complete": True,
+    })
+    gw2 = _FakeGateway([card1, card2])
+    ctx2 = HarnessTurnContext(session_id=sid, user_message="show two cards")
+    frames2 = [json.loads(raw[6:]) async for raw in AgentHarness(registry=reg, gateway=gw2).run_turn(ctx2) if raw.startswith("data: ")]
+    assert len(gw2.calls) == 2 and len(ctx2.committed_widgets) == 2
+    assert [f["content"] for f in frames2 if f.get("type") == "chunk"] == ["Added both cards to your canvas."]
+
+
+@pytest.mark.asyncio
+async def test_loop_recovers_inline_tool_call_using_shared_fake_gateway():
+    from app import database
+
+    sid = "sess-inline-xml-loop"
+    database.create_chat_session(sid, "Inline XML")
+    reg = register_all_tools()
+
+    gw = _FakeGateway([[
+        LLMStreamEvent(
+            kind="text_delta",
+            text='<tool_call>{"name": "canvas_upsert_widget", "arguments": {"widget_type": "checklist", "title": "Groceries", "items": ["Apples", "Milk"], "spoken_summary": "Added your Groceries checklist.", "turn_complete": true}}</tool_call>',
+        ),
+        LLMStreamEvent(kind="finish", finish_reason="stop"),
+    ]])
+    ctx = HarnessTurnContext(session_id=sid, user_message="make a groceries checklist")
+    frames = [json.loads(raw[6:]) async for raw in AgentHarness(registry=reg, gateway=gw).run_turn(ctx) if raw.startswith("data: ")]
+    assert len(gw.calls) == 1
+    assert not any(f.get("type") == "error" for f in frames)
+    chunks = [f["content"] for f in frames if f.get("type") == "chunk"]
+    assert chunks == ["Added your Groceries checklist."]
     assert any(f.get("type") == "component" for f in frames)
 
 
 @pytest.mark.asyncio
-async def test_fetch_top_result_page_texts_keeps_fast_url_when_other_hangs(monkeypatch):
+async def test_fetch_top_result_page_texts_and_read_web_page_timeout_bounds(monkeypatch):
+    from app.harness.tools import research_tools
     from app.services import page_fetch, search as search_service
 
     async def _mixed_fetch(item, max_chars=2500):
@@ -212,28 +280,45 @@ async def test_fetch_top_result_page_texts_keeps_fast_url_when_other_hangs(monke
         return "Fast page content"
 
     monkeypatch.setattr(search_service, "_fetch_news_page_text", _mixed_fetch)
-    results = [
-        {"url": "https://example.com/fast"},
-        {"url": "https://example.com/slow"},
-    ]
     texts = await page_fetch.fetch_top_result_page_texts(
-        results, limit=2, timeout_s=1.0, per_url_timeout_s=0.15, context_label="test"
+        [{"url": "https://example.com/fast"}, {"url": "https://example.com/slow"}],
+        limit=2,
+        timeout_s=1.0,
+        per_url_timeout_s=0.15,
+        context_label="test",
     )
     assert texts == ["Fast page content", ""]
+
+    # Direct read_web_page tool enforces wall-clock timeout cleanly (R1-F17)
+    import app.main as main
+
+    async def _stalled_read(url, max_chars=8000, offset=0):
+        await asyncio.sleep(5.0)
+        return {"url": url, "content": "late"}
+
+    monkeypatch.setattr(main, "read_web_page", _stalled_read)
+    monkeypatch.setattr(research_tools, "_READ_WEB_PAGE_TIMEOUT_S", 0.1)
+    res = await research_tools._read_web_page(
+        research_tools.ReadWebPageArgs(url="https://example.com/slow"),
+        HarnessTurnContext(session_id="s-slow", user_message="read recipe"),
+    )
+    assert res.get("is_error") is True and "Timed out reading" in res["error"]
 
 
 @pytest.mark.asyncio
 @respx.mock
-async def test_fast_llm_json_repairs_raw_newlines_and_trailing_commas(monkeypatch):
+async def test_fast_llm_json_and_multimodal_json_repair_with_scoped_caches(monkeypatch):
     from app import llm as llm_mod
 
     monkeypatch.setattr(llm_mod, "_configured_vllm_urls", lambda: ["http://vllm.test:8000"])
-    llm_mod._fast_model.clear()
-    llm_mod._ENDPOINT_LAST_FAILURE.clear()
+    monkeypatch.setattr(llm_mod, "VLLM_URL", "http://vllm.test:8000")
+    monkeypatch.setattr(llm_mod, "_fast_model", {"name": None})
+    monkeypatch.setattr(llm_mod, "_ENDPOINT_LAST_FAILURE", {})
+
     respx.get("http://vllm.test:8000/v1/models").mock(
         return_value=httpx.Response(200, json={"data": [{"id": "Local-JSON-Model"}]})
     )
-    respx.post("http://vllm.test:8000/v1/chat/completions").mock(
+    chat_route = respx.post("http://vllm.test:8000/v1/chat/completions").mock(
         return_value=httpx.Response(
             200,
             json={
@@ -248,35 +333,7 @@ async def test_fast_llm_json_repairs_raw_newlines_and_trailing_commas(monkeypatc
     data = await llm_mod.fast_llm_json("return json", max_tokens=200)
     assert data == {"overview": "Line 1\nLine 2", "items": []}
 
-
-@pytest.mark.asyncio
-async def test_loop_recovers_inline_tool_call_without_streaming_raw_xml(monkeypatch):
-    from app import database
-
-    sid = "sess-inline-xml-loop"
-    database.create_chat_session(sid, "Inline XML")
-    reg = register_all_tools()
-
-    class _InlineXmlGateway:
-        def __init__(self):
-            self.calls = 0
-
-        async def stream_chat(self, messages, **kwargs):
-            self.calls += 1
-            if self.calls == 1:
-                yield LLMStreamEvent(
-                    kind="text_delta",
-                    text='<tool_call>{"name": "canvas_upsert_widget", "arguments": {"widget_type": "checklist", "title": "Groceries", "items": ["Apples", "Milk"], "spoken_summary": "Added your Groceries checklist."}}</tool_call>',
-                )
-                yield LLMStreamEvent(kind="finish", finish_reason="stop")
-            else:
-                raise AssertionError("Should finish cleanly after recovering inline tool_call with spoken_summary")
-
-    harness = AgentHarness(registry=reg, gateway=_InlineXmlGateway())
-    ctx = HarnessTurnContext(session_id=sid, user_message="make a groceries checklist")
-    frames = [json.loads(raw[6:]) async for raw in harness.run_turn(ctx) if raw.startswith("data: ")]
-    chunks = [f["content"] for f in frames if f.get("type") == "chunk"]
-    assert all("<tool_call" not in c for c in chunks)
-    assert chunks == ["Added your Groceries checklist."]
-    assert any(f.get("type") == "component" for f in frames)
-
+    mm_data = await llm_mod._fast_multimodal_json([{"type": "text", "text": "judge image"}], max_tokens=120)
+    assert mm_data == {"overview": "Line 1\nLine 2", "items": []}
+    mm_sent = json.loads(chat_route.calls[-1].request.content)
+    assert mm_sent["chat_template_kwargs"] == dict(llm_mod.NO_THINKING)

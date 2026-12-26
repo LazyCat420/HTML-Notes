@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
+_CODE_BLOCK_RE = re.compile(r"```[\s\S]*?```|`[^`\n]+`")
 _TOOL_CALL_TAG_RE = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.IGNORECASE | re.DOTALL)
+_UNCLOSED_TOOL_TAG_RE = re.compile(r"<tool_call\b[\s\S]*$", re.IGNORECASE)
 _TOOL_MARKUP_PREFIX_RE = re.compile(
     r"^\s*(?:<tool_call\b|```(?:json)?\s*\{\s*\"(?:name|widget_type)\"|\{\s*\"(?:name|widget_type)\")",
     re.IGNORECASE,
@@ -95,8 +97,37 @@ def _strip_trailing_commas(text: str) -> str:
     return "".join(out)
 
 
-def _close_truncated_json(text: str) -> str:
-    """Attempt to close an unterminated string or missing closing braces/brackets."""
+def _extract_object_span(text: str) -> str:
+    """Return from the first `{` through its matching `}` (or EOF if truncated)."""
+    start = text.find("{")
+    if start < 0:
+        return text
+    depth = 0
+    in_string = False
+    escaped = False
+    for idx in range(start, len(text)):
+        ch = text[idx]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start : idx + 1]
+    return text[start:]
+
+
+def _close_truncated_json(text: str) -> Tuple[str, bool]:
+    """Close missing delimiters; return `(closed_text, closed_unterminated_string)`."""
     stack: List[str] = []
     in_string = False
     escaped = False
@@ -119,13 +150,15 @@ def _close_truncated_json(text: str) -> str:
             stack.pop()
     suffix = ""
     base = text
+    closed_string = False
     if in_string:
+        closed_string = True
         if escaped and base.endswith("\\"):
             base = base[:-1]
         suffix += '"'
     if stack:
         suffix += "".join(reversed(stack))
-    return base + suffix
+    return base + suffix, closed_string
 
 
 def _try_loads_dict(candidate: str) -> Optional[Dict[str, Any]]:
@@ -142,17 +175,11 @@ def _try_loads_dict(candidate: str) -> Optional[Dict[str, Any]]:
     return parsed if isinstance(parsed, dict) else None
 
 
-def _slice_outer_object(text: str) -> str:
-    start = text.find("{")
-    if start < 0:
-        return text
-    end = text.rfind("}")
-    if end > start:
-        return text[start : end + 1]
-    return text[start:]
-
-
-def parse_llm_json_object(raw: Any) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+def parse_llm_json_object(
+    raw: Any,
+    *,
+    allow_truncated_strings: bool = True,
+) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
     """Parse a local-LLM JSON object with deterministic repair for common formatting flaws."""
     if raw is None:
         return {}, None
@@ -170,15 +197,24 @@ def parse_llm_json_object(raw: Any) -> Tuple[Optional[Dict[str, Any]], Optional[
         return direct, None
 
     cleaned = _strip_fences(stripped)
-    sliced = _slice_outer_object(cleaned)
-    escaped = _escape_control_chars_in_strings(sliced)
+    # Run structural repair on the balanced span (keeping EOF when outer `{` is unclosed)
+    # so trailing fields after a nested object are never discarded.
+    span = _extract_object_span(cleaned)
+    escaped = _escape_control_chars_in_strings(span)
     no_trailing = _strip_trailing_commas(escaped)
-    closed = _strip_trailing_commas(_close_truncated_json(no_trailing))
 
-    for candidate in (cleaned, sliced, escaped, no_trailing, closed):
+    for candidate in (cleaned, span, escaped, no_trailing):
         parsed = _try_loads_dict(candidate)
         if parsed is not None:
             return parsed, None
+
+    closed_raw, closed_string = _close_truncated_json(no_trailing)
+    if closed_string and not allow_truncated_strings:
+        return None, "Truncated JSON string value — regenerate complete arguments."
+    closed = _strip_trailing_commas(closed_raw)
+    parsed = _try_loads_dict(closed)
+    if parsed is not None:
+        return parsed, None
 
     try:
         json.loads(stripped)
@@ -195,6 +231,13 @@ def looks_like_tool_markup(text: str) -> bool:
     if "<tool_call" in low:
         return True
     return bool(_TOOL_MARKUP_PREFIX_RE.match(text))
+
+
+def strip_dangling_tool_markup(text: str) -> str:
+    """Remove any unclosed `<tool_call...` tail so malformed markup never leaks to chat/TTS."""
+    if not text or "<tool_call" not in text.lower():
+        return text
+    return _UNCLOSED_TOOL_TAG_RE.sub("", text).strip()
 
 
 def _normalize_inline_tool_payload(payload: Dict[str, Any], idx: int) -> Optional[Dict[str, Any]]:
@@ -214,19 +257,32 @@ def _normalize_inline_tool_payload(payload: Dict[str, Any], idx: int) -> Optiona
     }
 
 
-def extract_inline_tool_calls(text: str) -> Tuple[str, List[Dict[str, Any]]]:
-    """Recover `<tool_call>{...}</tool_call>` blocks from prose and strip them from visible text."""
+def _inside_any_span(pos: int, spans: List[Tuple[int, int]]) -> bool:
+    return any(start <= pos < end for start, end in spans)
+
+
+def extract_inline_tool_calls(
+    text: str,
+    *,
+    allowed_names: Optional[Set[str]] = None,
+) -> Tuple[str, List[Dict[str, Any]]]:
+    """Recover `<tool_call>{...}</tool_call>` blocks outside code blocks and strip them."""
     if not text or "<tool_call" not in text.lower():
         return text, []
+    code_spans = [m.span() for m in _CODE_BLOCK_RE.finditer(text)]
     calls: List[Dict[str, Any]] = []
 
     def _replace(match: re.Match[str]) -> str:
-        parsed, _err = parse_llm_json_object(match.group(1))
+        if _inside_any_span(match.start(), code_spans):
+            return match.group(0)
+        parsed, _err = parse_llm_json_object(match.group(1), allow_truncated_strings=False)
         if parsed is not None:
             normalized = _normalize_inline_tool_payload(parsed, len(calls))
             if normalized is not None:
-                calls.append(normalized)
-                return ""
+                tname = normalized["function"]["name"]
+                if allowed_names is None or tname in allowed_names:
+                    calls.append(normalized)
+                    return ""
         return match.group(0)
 
     cleaned = _TOOL_CALL_TAG_RE.sub(_replace, text).strip()
