@@ -356,8 +356,8 @@ def _collect_evidence_bits(ctx: HarnessTurnContext) -> List[str]:
     return bits
 
 
-def _widget_fallback_summary(w: CommittedWidget) -> str:
-    if w.spoken_summary:
+def _widget_fallback_summary(w: CommittedWidget, ctx: Optional[HarnessTurnContext] = None) -> str:
+    if w.spoken_summary and (ctx is None or not _needs_fallback_synthesis(w.spoken_summary, ctx)):
         return w.spoken_summary
     cfg = w.config or {}
     for key in ("answer", "overview"):
@@ -401,13 +401,13 @@ async def _synthesize_fallback_reply(ctx: HarnessTurnContext, llm_gateway: Any =
                 temperature=0.2,
                 max_tokens=400,
             )
-            if reply:
+            if reply and not _needs_fallback_synthesis(reply, ctx):
                 return reply
         except Exception as e:
             logger.warning("Fallback reply LLM synthesis failed: %s", e)
 
     if ctx.committed_widgets:
-        return _widget_fallback_summary(ctx.committed_widgets[-1])
+        return _widget_fallback_summary(ctx.committed_widgets[-1], ctx=ctx)
     if ctx.emitted_open_apps:
         return f"Opened {', '.join(sorted(ctx.emitted_open_apps))} in a new tab."
     return "I couldn't gather enough verified data to answer that cleanly — could you rephrase or give me a little more detail?"

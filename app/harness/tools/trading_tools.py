@@ -208,32 +208,64 @@ async def _resolve_and_fetch_coin(raw: str, range_: str) -> Optional[Dict[str, A
     return await main.build_crypto_card_config((raw or "").strip(), range_=range_)
 
 
+def _canonical_cid(snap: Dict[str, Any], fallback: str) -> str:
+    raw = str(snap.get("coin_id") or snap.get("ref") or fallback).strip()
+    return raw if raw.startswith("dexs:") else raw.lower()
+
+
+async def _mount_crypto_card(snap: Dict[str, Any], cid: str, ctx: HarnessTurnContext) -> Optional[str]:
+    from app.harness.tools.canvas_tools import _widget_dedup_keys, resolve_or_reserve_widget_id
+
+    target_id = resolve_or_reserve_widget_id(ctx, "crypto_card", snap)
+    rid, evt, wtype, final_cfg = await commit_widget_to_canvas(
+        ctx.session_id,
+        "crypto_card",
+        snap,
+        widget_id=target_id or f"crypto-{cid}",
+        req_seq=ctx.req_seq,
+        user_message=ctx.user_message,
+    )
+    if not evt:
+        return None
+    for k in _widget_dedup_keys(wtype, final_cfg):
+        if k.startswith("crypto_card:alias:"):
+            ctx.reserved_widget_ids.setdefault(k, rid)
+        else:
+            ctx.reserved_widget_ids[k] = rid
+    ctx.canvas_mutated = True
+    ctx.record_committed_widget(
+        CommittedWidget(
+            widget_id=rid,
+            widget_type=wtype,
+            title=str(final_cfg.get("name") or final_cfg.get("symbol") or cid),
+            config=final_cfg,
+        )
+    )
+    ctx.emit_raw_sse(evt)
+    return rid
+
+
 async def _crypto_quote(args: CryptoQuoteArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
     import asyncio
-    from app.harness.tools.canvas_tools import _widget_dedup_keys, resolve_or_reserve_widget_id
 
     raw_queries = [c.strip() for c in args.coins if c and c.strip()]
     if not raw_queries:
         return {"is_error": True, "error": "At least one cryptocurrency name or symbol is required."}
 
     fetched = await asyncio.gather(*(_resolve_and_fetch_coin(q, args.range_) for q in raw_queries), return_exceptions=True)
-
-    # Deduplicate resolved assets by canonical coin_id before deciding mount count (e.g. "bitcoin" + "BTC" = 1 asset).
     resolved_snaps: List[Dict[str, Any]] = []
     seen_ids: set[str] = set()
     errors: List[Dict[str, Any]] = []
     for q, snap in zip(raw_queries, fetched):
         if isinstance(snap, Exception):
             errors.append({"query": q, "is_error": True, "error": str(snap)})
-            continue
-        if not isinstance(snap, dict) or snap.get("is_error"):
+        elif not isinstance(snap, dict) or snap.get("is_error"):
             errors.append({"query": q, "is_error": True, "error": f"Unable to fetch live quote for '{q}'."})
-            continue
-        cid = str(snap.get("coin_id") or snap.get("ref") or q.lower()).strip().lower()
-        if cid in seen_ids:
-            continue
-        seen_ids.add(cid)
-        resolved_snaps.append(snap)
+        else:
+            cid = _canonical_cid(snap, q)
+            if cid not in seen_ids:
+                seen_ids.add(cid)
+                resolved_snaps.append(snap)
 
     if not resolved_snaps:
         return {"is_error": True, "error": "Unable to fetch live crypto quotes for any requested asset.", "quotes": errors}
@@ -244,48 +276,20 @@ async def _crypto_quote(args: CryptoQuoteArgs, ctx: HarnessTurnContext) -> Dict[
     sources: List[str] = []
 
     for snap in resolved_snaps:
-        cid = str(snap.get("coin_id") or snap.get("ref") or "token").strip().lower()
+        cid = _canonical_cid(snap, "token")
         q_source = str(snap.get("source") or ("dexscreener" if cid.startswith("dexs:") else "coingecko_live"))
         if q_source not in sources:
             sources.append(q_source)
         if should_mount_cards:
-            target_id = resolve_or_reserve_widget_id(ctx, "crypto_card", snap)
-            rid, evt, wtype, final_cfg = await commit_widget_to_canvas(
-                ctx.session_id,
-                "crypto_card",
-                snap,
-                widget_id=target_id or f"crypto-{cid}",
-                req_seq=ctx.req_seq,
-                user_message=ctx.user_message,
-            )
-            if evt:
-                for k in _widget_dedup_keys(wtype, final_cfg):
-                    ctx.reserved_widget_ids[k] = rid
-                ctx.canvas_mutated = True
-                ctx.record_committed_widget(
-                    CommittedWidget(
-                        widget_id=rid,
-                        widget_type=wtype,
-                        title=str(final_cfg.get("name") or final_cfg.get("symbol") or cid),
-                        config=final_cfg,
-                    )
-                )
-                ctx.emit_raw_sse(evt)
+            rid = await _mount_crypto_card(snap, cid, ctx)
+            if rid:
                 mounted_ids.append(rid)
         quotes.append({
-            "coin_id": cid,
-            "source": q_source,
-            "name": snap.get("name"),
-            "symbol": snap.get("symbol"),
-            "price": snap.get("price"),
-            "price_str": snap.get("price_str"),
-            "change_pct": snap.get("change_pct"),
-            "market_cap": snap.get("market_cap"),
-            "market_cap_rank": snap.get("market_cap_rank"),
-            "volume": snap.get("volume"),
-            "high_24h": snap.get("high_24h"),
-            "low_24h": snap.get("low_24h"),
-            "ath": snap.get("ath"),
+            "coin_id": cid, "source": q_source, "name": snap.get("name"), "symbol": snap.get("symbol"),
+            "price": snap.get("price"), "price_str": snap.get("price_str"), "change_pct": snap.get("change_pct"),
+            "market_cap": snap.get("market_cap"), "market_cap_rank": snap.get("market_cap_rank"),
+            "volume": snap.get("volume"), "high_24h": snap.get("high_24h"),
+            "low_24h": snap.get("low_24h"), "ath": snap.get("ath"),
         })
 
     quotes.extend(errors)

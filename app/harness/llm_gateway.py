@@ -387,9 +387,11 @@ class LLMGateway:
         client: httpx.AsyncClient,
         *,
         strict_explicit: bool = False,
+        advertised: Optional[List[str]] = None,
     ) -> Optional[str]:
         """Pick the right model ID for `base`, honoring user-selected `explicit_model` when served."""
-        advertised = await self.discover_models(base, client=client)
+        if advertised is None:
+            advertised = await self.discover_models(base, client=client)
         if explicit_model:
             if explicit_model in advertised:
                 return explicit_model
@@ -512,7 +514,10 @@ class LLMGateway:
                 tail_text = state["pending_tail"]
                 prefix = state["emitted_text"]
                 if not is_position_in_code_span(prefix + tail_text, len(prefix)):
-                    tail_text = strip_dangling_tool_markup(tail_text)
+                    stripped_tail = strip_dangling_tool_markup(tail_text)
+                    if stripped_tail != tail_text and ("dsml" in tail_text.lower() or "｜" in tail_text or "<|" in tail_text):
+                        state["saw_dsml"] = True
+                    tail_text = stripped_tail
                 if tail_text:
                     state["emitted_text"] += tail_text
                     for ev in self._emit_non_ws_delta(tail_text, state, resolved_model, base):
@@ -577,29 +582,22 @@ class LLMGateway:
         elif len(bases) == 1:
             discovered[bases[0]] = await self.discover_models(bases[0], client=client)
 
-        def _pick(base: str, strict_explicit: bool) -> Optional[str]:
-            advertised = discovered.get(base) or []
-            if explicit_model:
-                if explicit_model in advertised:
-                    return explicit_model
-                if strict_explicit:
-                    return None
-                if not advertised:
-                    return None
-            return advertised[0] if advertised else None
-
         attempts: List[Tuple[str, str]] = []
         seen_bases: set[str] = set()
         if explicit_model:
             for base in bases:
-                mid = _pick(base, strict_explicit=True)
+                mid = await self._resolve_endpoint_model(
+                    base, explicit_model, client, strict_explicit=True, advertised=discovered.get(base, [])
+                )
                 if mid:
                     attempts.append((base, mid))
                     seen_bases.add(base)
         for base in bases:
             if base in seen_bases:
                 continue
-            mid = _pick(base, strict_explicit=False)
+            mid = await self._resolve_endpoint_model(
+                base, explicit_model, client, strict_explicit=False, advertised=discovered.get(base, [])
+            )
             if mid:
                 attempts.append((base, mid))
                 seen_bases.add(base)

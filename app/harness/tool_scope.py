@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Set, Tuple
 
+from app.lib.crypto_patterns import CRYPTO_WORD_RE
 from app.harness.hooks import HarnessTurnContext
 from app.harness.registry import ToolRegistry
 
@@ -26,13 +27,15 @@ _DOMAIN_RULES: Tuple[Tuple[re.Pattern[str], Tuple[str, ...]], ...] = (
     (
         re.compile(
             r"\b(stock|stocks|market|markets|ticker|tickers|spy|qqq|nasdaq|dow|s&p|vix|"
-            r"crypto|cryptocurrency|cryptocurrencies|btc|eth|sol|doge|ada|ltc|link|xrp|bnb|dot|sui|pepe|shib|ton|"
-            r"bitcoin|ethereum|solana|dogecoin|cardano|litecoin|chainlink|ripple|polkadot|avax|avalanche|usdc|usdt|"
             r"portfolio|watchlist|screener|earnings|fed|inflation|yield|macro|congress|insider|whale|buy|sell|bull|bear|"
             r"nvda|aapl|msft|tsla|amzn|meta|goog|googl|amd|pltr|briefing|finance|trading)\b|\$[a-z]{1,5}\b",
             re.I,
         ),
         ("market_briefing", "stock_analysis", "market_screener", "trading_portfolio", "smart_money_and_macro", "crypto_quote"),
+    ),
+    (
+        CRYPTO_WORD_RE,
+        ("crypto_quote", "market_briefing"),
     ),
     (
         re.compile(

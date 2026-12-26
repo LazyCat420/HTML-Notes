@@ -284,25 +284,11 @@ def strip_dangling_tool_markup(text: str) -> str:
     return text
 
 
-_ECHO_STOPWORDS = frozenset({
-    "what", "whats", "is", "the", "in", "a", "an", "of", "for", "to",
-    "do", "you", "your", "my", "me", "i", "are", "how", "can", "about",
-})
-_CLARIFY_MARKERS = (
-    "clarify", "which", "mean", "specify", "confirm", "would you like",
-    "do you want", "what city", "where are you", "which ticker", "which coin",
-    "can you share", "could you", "please provide",
+_CANNED_UNRELATED_WEATHER_RE = re.compile(
+    r"^\s*what(?:'s| is)\s+the\s+weather\s+in\s+[a-z][a-z\s]{1,30}\?\s*$",
+    re.IGNORECASE,
 )
-
-
-def _is_unrelated_canned_question(clean_reply: str, low_r: str, r_words: List[str], u_words: List[str]) -> bool:
-    if not (clean_reply.endswith("?") and len(r_words) <= 10):
-        return False
-    r_content = {w for w in r_words if w not in _ECHO_STOPWORDS}
-    u_content = {w for w in u_words if w not in _ECHO_STOPWORDS}
-    if not (r_content and u_content) or (r_content & u_content):
-        return False
-    return not any(m in low_r for m in _CLARIFY_MARKERS)
+_WEATHER_PROMPT_RE = re.compile(r"\b(weather|forecast|temperature|rain|snow|wind|humidity)\b", re.IGNORECASE)
 
 
 def is_degenerate_prompt_echo(reply: str, user_message: str) -> bool:
@@ -315,6 +301,8 @@ def is_degenerate_prompt_echo(reply: str, user_message: str) -> bool:
         return False
     if _DANGLING_FRAGMENT_START_RE.match(clean_reply):
         return True
+    if _CANNED_UNRELATED_WEATHER_RE.match(clean_reply) and not _WEATHER_PROMPT_RE.search(clean_user):
+        return True
     low_r = clean_reply.lower().strip(" .?!\"'")
     low_u = clean_user.lower().strip(" .?!\"'")
     if not low_r:
@@ -323,15 +311,15 @@ def is_degenerate_prompt_echo(reply: str, user_message: str) -> bool:
     u_words = _WORD_RE.findall(low_u)
     if not (r_words and u_words):
         return False
+    if len(r_words) >= 2 and low_r == low_u:
+        return True
     if len(r_words) >= 3 and low_r in low_u:
         return True
     u_set = set(u_words)
     if len(r_words) == 1 and len(u_words) >= 5 and r_words[0] in u_set and " or " not in f" {low_u} ":
         return True
     overlap = sum(1 for w in r_words if w in u_set)
-    if 4 <= len(r_words) <= 14 and (overlap / len(r_words)) >= 0.8:
-        return True
-    return _is_unrelated_canned_question(clean_reply, low_r, r_words, u_words)
+    return 4 <= len(r_words) <= 14 and (overlap / len(r_words)) >= 0.8
 
 
 def clean_spoken_reply(text: str) -> str:

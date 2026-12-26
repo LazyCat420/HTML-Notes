@@ -369,3 +369,69 @@ async def test_trading_hub_screener_exact_cache_key_and_invalidation(monkeypatch
     monkeypatch.setattr(hub, "_get_json", AsyncMock(return_value=None))
     fb = await hub.screen_market(sector="Energy")
     assert fb["fallback_used"] is True
+
+
+@pytest.mark.asyncio
+async def test_round2_hardening_regressions():
+    from app.harness.hooks import _synthesize_fallback_reply
+
+    # R2-codex-3 & R2-codex-4: exact 2-word echo rejected; short missing-info clarifications preserved
+    assert is_degenerate_prompt_echo("Bitcoin price", "Bitcoin price") is True
+    assert is_degenerate_prompt_echo("What time?", "Remind me to call Mom") is False
+    assert is_degenerate_prompt_echo("Which date?", "Schedule my dentist appointment") is False
+
+    # R1-F22: fallback synthesis rejects echoed LLM reply and falls back to clean widget summary
+    ctx = HarnessTurnContext(session_id="s-fb", user_message="What is the weather in Seattle today?")
+    ctx.record_committed_widget(
+        CommittedWidget(
+            widget_id="weather-seattle",
+            widget_type="weather",
+            title="Seattle",
+            config={"overview": "Seattle is 40°F and overcast."},
+            spoken_summary="'s the weather in Seattle today?",
+        )
+    )
+    fake_gw = AsyncMock()
+    fake_gw.complete_text = AsyncMock(return_value="'s the weather in Seattle today?")
+    reply = await _synthesize_fallback_reply(ctx, llm_gateway=fake_gw)
+    assert reply == "Seattle is 40°F and overcast."
+
+    # R2-codex-1: explicit model preserved on non-strict pass even when discovery returns empty
+    gw = LLMGateway(las_url="http://las:5591", fallback_endpoints=[])
+    gw.discover_models = AsyncMock(return_value=[])
+    async with httpx.AsyncClient() as client:
+        attempts = await gw._ordered_attempts(["http://las:5591/vllm-shim/qwen"], "Qwen4-35B-A3B-NVFP4", client=client)
+    assert attempts == [("http://las:5591/vllm-shim/qwen", "Qwen4-35B-A3B-NVFP4")]
+
+    # R2-codex-6 & R2-codex-7: distinct tokens sharing ticker do not collide; Base58 Solana ref preserves case
+    ctx_tok = HarnessTurnContext(session_id="s-tok", user_message="Compare two tokens")
+    id_a = resolve_or_reserve_widget_id(ctx_tok, "crypto_card", {"coin_id": "dexs:solana:AbC123XyZ", "symbol": "PEPE"})
+    id_b = resolve_or_reserve_widget_id(ctx_tok, "crypto_card", {"coin_id": "dexs:ethereum:0x999", "symbol": "PEPE"})
+    assert id_a != id_b
+
+    async def fake_sol_snap(raw: str, range_: str = "30d"):
+        return {
+            "is_error": False,
+            "coin_id": "dexs:solana:So11111111111111111111111111111111111111112",
+            "source": "dexscreener",
+            "name": "Wrapped SOL",
+            "symbol": "SOL",
+            "price": 150.0,
+            "price_str": "$150",
+            "change_pct": 1.2,
+        }
+
+    async def fake_commit(sid, wtype, cfg, widget_id=None, **kw):
+        return widget_id or "crypto-x", 'data: {"type":"component"}\n\n', wtype, cfg
+
+    with (
+        patch.object(app_main, "build_crypto_card_config", side_effect=fake_sol_snap),
+        patch("app.harness.tools.trading_tools.commit_widget_to_canvas", side_effect=fake_commit),
+    ):
+        sol_res = await _crypto_quote(CryptoQuoteArgs(coins=["So11111111111111111111111111111111111111112"]), ctx_tok)
+    assert sol_res["quotes"][0]["coin_id"] == "dexs:solana:So11111111111111111111111111111111111111112"
+
+    # R2-codex-9: shared CRYPTO_WORD_RE covers Monero, BONK, Uniswap, DAI, Polygon in fresh chat
+    for prompt in ("What is the price of Monero?", "Check BONK price", "Uniswap DAI Polygon"):
+        assert "crypto_quote" in select_tool_names_for_turn(HarnessTurnContext(session_id="s", user_message=prompt))
+
