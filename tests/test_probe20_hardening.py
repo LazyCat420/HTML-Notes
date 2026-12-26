@@ -4,8 +4,10 @@ from __future__ import annotations
 import asyncio
 from unittest.mock import AsyncMock, patch
 
+import httpx
 import pytest
 
+import app.main as app_main
 from app.harness.hedging import run_hedged_attempts
 from app.harness.hooks import CommittedWidget, HarnessTurnContext
 from app.harness.hydration import _hydrate_checklist, _sanitize_data_card_items
@@ -128,7 +130,8 @@ async def test_ordered_attempts_promotes_distinct_model_for_hedging():
         "http://jetson:8000": ["Qwen4-35B-A3B-NVFP4"],
     }
     gw.discover_models = AsyncMock(side_effect=lambda b, client=None: fake_models.get(b, []))
-    attempts = await gw._ordered_attempts(list(fake_models.keys()), None, client=None)  # type: ignore[arg-type]
+    async with httpx.AsyncClient() as client:
+        attempts = await gw._ordered_attempts(list(fake_models.keys()), None, client=client)
     assert attempts[0] == ("http://las:5591/vllm-shim/qwen", "DeepSeek-V4.1-Flash-1214")
     assert attempts[1] == ("http://jetson:8000", "Qwen4-35B-A3B-NVFP4")
 
@@ -167,7 +170,7 @@ async def test_crypto_quote_mounts_up_to_two_cards_and_summarizes_three_plus():
 
     with (
         patch("app.crypto.resolve_crypto", side_effect=fake_resolve),
-        patch("app.services.finance._crypto_snapshot", side_effect=fake_snap),
+        patch.object(app_main, "_crypto_snapshot", side_effect=fake_snap),
         patch("app.harness.tools.trading_tools.commit_widget_to_canvas", side_effect=fake_commit),
     ):
         res2 = await _crypto_quote(CryptoQuoteArgs(coins=["BTC", "ETH"]), ctx)
@@ -232,7 +235,7 @@ def test_tool_scope_includes_crypto_quote_and_notes_list():
 
 
 @pytest.mark.asyncio
-async def test_trading_hub_screener_caches_and_marks_fallback():
+async def test_trading_hub_screener_caches_and_marks_fallback(monkeypatch):
     hub = TradingHub(base_url="http://127.0.0.1:9")
     hub._screener_cache.clear()
     calls = 0
@@ -244,7 +247,7 @@ async def test_trading_hub_screener_caches_and_marks_fallback():
             return {"as_of": "2026-12-25", "total": 1, "rows": [{"ticker": "NVDA"}]}
         return {}
 
-    hub._get_json = fake_get_json  # type: ignore[method-assign]
+    monkeypatch.setattr(hub, "_get_json", fake_get_json)
     r1 = await hub.screen_market(sector="Technology")
     r2 = await hub.screen_market(sector="Technology")
     assert r1["rows"] == [{"ticker": "NVDA"}]
@@ -252,6 +255,6 @@ async def test_trading_hub_screener_caches_and_marks_fallback():
     assert calls == 1
 
     hub._screener_cache.clear()
-    hub._get_json = AsyncMock(return_value=None)  # type: ignore[method-assign]
+    monkeypatch.setattr(hub, "_get_json", AsyncMock(return_value=None))
     fb = await hub.screen_market(sector="Energy")
     assert fb["fallback_used"] is True

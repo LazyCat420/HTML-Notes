@@ -87,6 +87,8 @@ async def _notes_get(args: NotesGetArgs, ctx: HarnessTurnContext) -> Dict[str, A
 def _list_vault_notes_sync() -> List[Dict[str, Any]]:
     import datetime
     import pathlib
+    import app.main as _main
+    _ = _main
     from app.routes.notes import OBSIDIAN_VAULT_DIR, _parse_frontmatter
 
     vault = pathlib.Path(OBSIDIAN_VAULT_DIR)

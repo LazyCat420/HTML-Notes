@@ -197,13 +197,13 @@ async def _smart_money_and_macro(args: SmartMoneyMacroArgs, ctx: HarnessTurnCont
 
 
 async def _resolve_and_fetch_coin(raw: str, range_: str) -> Tuple[str, Dict[str, Any]]:
+    import app.main as main
     from app.crypto import resolve_crypto
-    from app.services.finance import _crypto_snapshot
 
     cleaned = (raw or "").strip()
     resolved = await resolve_crypto(cleaned)
     coin_id = str((resolved or {}).get("coin_id") or cleaned.lower())
-    snap = await _crypto_snapshot(coin_id, range_)
+    snap = await main._crypto_snapshot(coin_id, range_)
     return coin_id, snap
 
 

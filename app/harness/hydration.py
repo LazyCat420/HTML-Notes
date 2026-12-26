@@ -146,14 +146,13 @@ async def _hydrate_crypto_card(cfg: Dict[str, Any], main: Any) -> Dict[str, Any]
         return cfg
     try:
         from app.crypto import resolve_crypto
-        from app.services.finance import _crypto_snapshot
 
         coin_id = str(cfg.get("coin_id") or "").strip().lower()
         if not coin_id or len(coin_id) <= 5:
             resolved = await resolve_crypto(raw_ref)
             if resolved and resolved.get("coin_id"):
                 coin_id = str(resolved["coin_id"])
-        data = await _crypto_snapshot(coin_id or raw_ref.lower(), str(cfg.get("range") or "30d"))
+        data = await main._crypto_snapshot(coin_id or raw_ref.lower(), str(cfg.get("range") or "30d"))
         if data and not data.get("is_error"):
             return {**data, **cfg, "coin_id": data.get("coin_id", coin_id)}
     except Exception as e:

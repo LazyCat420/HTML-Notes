@@ -132,6 +132,43 @@ class _IterationState:
     failover_reason: str = ""
 
 
+def _llm_debug_frame(state: _IterationState) -> Optional[str]:
+    if not (state.model or state.endpoint):
+        return None
+    return _sse({
+        "type": "debug",
+        "path": "agent",
+        "harness": "html-notes-in-repo",
+        "llm": {
+            "model": state.model,
+            "endpoint": state.endpoint,
+            "hedged": state.hedged,
+            "failover_reason": state.failover_reason or None,
+        },
+    })
+
+
+def _fast_finish_spoken(
+    ctx: HarnessTurnContext,
+    tool_calls: List[Dict[str, Any]],
+    prev_widgets: int,
+) -> str:
+    """Return cleaned spoken_summary when a clean canvas_upsert_widget batch completes the turn."""
+    batch_records = ctx.tool_history[-len(tool_calls):]
+    if not all(r.tool == "canvas_upsert_widget" for r in batch_records):
+        return ""
+    if any(r.is_error or r.result.get("confirmation_required") for r in batch_records):
+        return ""
+    new_widgets = ctx.committed_widgets[prev_widgets:]
+    spoken = next(
+        (w.spoken_summary for w in reversed(new_widgets) if w.turn_complete and w.spoken_summary),
+        "",
+    )
+    if spoken and not _needs_fallback_synthesis(spoken, ctx):
+        return clean_spoken_reply(spoken)
+    return ""
+
+
 class AgentHarness:
     """Self-contained repo-owned agentic harness for HTML-Notes."""
 
@@ -360,54 +397,24 @@ class AgentHarness:
                     buffered_frame, final_streamed_live = self._finalize_buffered_text(state, final_text, ctx)
                     if buffered_frame:
                         yield buffered_frame
-                    if state.model or state.endpoint:
-                        yield _sse({
-                            "type": "debug",
-                            "path": "agent",
-                            "harness": "html-notes-in-repo",
-                            "llm": {
-                                "model": state.model,
-                                "endpoint": state.endpoint,
-                                "hedged": state.hedged,
-                                "failover_reason": state.failover_reason or None,
-                            },
-                        })
+                    dbg = _llm_debug_frame(state)
+                    if dbg:
+                        yield dbg
                     break
 
                 prev_widgets = len(ctx.committed_widgets)
                 async for line in self._handle_tool_calls_step(ctx, messages, iter_text, state.tool_calls):
                     yield line
 
-                # Single-pass fast finish ONLY when the entire batch was canvas_upsert_widget,
-                # had zero errors/confirmations, and explicitly marked turn_complete=True.
-                batch_records = ctx.tool_history[-len(state.tool_calls):]
-                all_widget_calls = all(r.tool == "canvas_upsert_widget" for r in batch_records)
-                batch_clean = not any(
-                    r.is_error or r.result.get("confirmation_required") for r in batch_records
-                )
-                new_widgets = ctx.committed_widgets[prev_widgets:]
-                if all_widget_calls and batch_clean and new_widgets:
-                    spoken = next(
-                        (w.spoken_summary for w in reversed(new_widgets) if w.turn_complete and w.spoken_summary),
-                        "",
-                    )
-                    if spoken and not _needs_fallback_synthesis(spoken, ctx):
-                        final_text = clean_spoken_reply(spoken)
-                        final_streamed_live = True
-                        yield SSEFormatter.chunk_frame(final_text)
-                        if state.model or state.endpoint:
-                            yield _sse({
-                                "type": "debug",
-                                "path": "agent",
-                                "harness": "html-notes-in-repo",
-                                "llm": {
-                                    "model": state.model,
-                                    "endpoint": state.endpoint,
-                                    "hedged": state.hedged,
-                                    "failover_reason": state.failover_reason or None,
-                                },
-                            })
-                        break
+                fast_spoken = _fast_finish_spoken(ctx, state.tool_calls, prev_widgets)
+                if fast_spoken:
+                    final_text = fast_spoken
+                    final_streamed_live = True
+                    yield SSEFormatter.chunk_frame(final_text)
+                    dbg = _llm_debug_frame(state)
+                    if dbg:
+                        yield dbg
+                    break
 
             final_text, synthesized = await self.hooks.post_turn(ctx, final_text, llm_gateway=self.gateway)
             for sse_line in ctx.drain_sse():
