@@ -140,12 +140,45 @@ class CanvasReadArgs(BaseModel):
 EmptyCanvasArgs = EmptyToolArgs
 
 
+def _widget_dedup_key(widget_type: str, cfg: Dict[str, Any]) -> str:
+    """Return a normalized subject key for same-turn duplicate-widget prevention."""
+    if not isinstance(cfg, dict):
+        return ""
+    if widget_type == "stock_card":
+        return str(cfg.get("symbol") or "").strip().upper().lstrip("$")
+    if widget_type == "crypto_card":
+        return str(cfg.get("coin_id") or cfg.get("symbol") or "").strip().lower()
+    if widget_type == "weather":
+        return str(cfg.get("location") or "").strip().lower()
+    if widget_type == "data_card":
+        return " ".join(str(cfg.get("title") or "").strip().lower().split())
+    return ""
+
+
+def _resolve_same_turn_widget_id(
+    ctx: HarnessTurnContext,
+    widget_type: str,
+    cfg: Dict[str, Any],
+    explicit_id: Optional[str],
+) -> Optional[str]:
+    if explicit_id:
+        return explicit_id
+    key = _widget_dedup_key(widget_type, cfg)
+    if not key:
+        return None
+    for existing in reversed(ctx.committed_widgets):
+        if existing.widget_type == widget_type and _widget_dedup_key(existing.widget_type, existing.config) == key:
+            return existing.widget_id
+    return None
+
+
 async def _canvas_upsert_widget(args: CanvasUpsertWidgetArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
+    target_widget_id = _resolve_same_turn_widget_id(ctx, args.widget_type, args.config, args.widget_id)
     rid, evt, wtype, cfg = await commit_widget_to_canvas(
         ctx.session_id,
         args.widget_type,
         args.config,
-        widget_id=args.widget_id,
+        widget_id=target_widget_id,
         req_seq=ctx.req_seq,
         user_message=ctx.user_message,
     )
@@ -153,16 +186,22 @@ async def _canvas_upsert_widget(args: CanvasUpsertWidgetArgs, ctx: HarnessTurnCo
         return {"is_error": True, "error": f"Failed to commit widget '{wtype}' to canvas."}
     spoken = _trim_spoken_summary(args.spoken_summary)
     ctx.canvas_mutated = True
-    ctx.committed_widgets.append(
-        CommittedWidget(
-            widget_id=rid,
-            widget_type=wtype,
-            title=str(cfg.get("title") or cfg.get("symbol") or wtype),
-            config=cfg,
-            spoken_summary=spoken,
-            turn_complete=bool(args.turn_complete and spoken),
-        )
+    committed = CommittedWidget(
+        widget_id=rid,
+        widget_type=wtype,
+        title=str(cfg.get("title") or cfg.get("symbol") or wtype),
+        config=cfg,
+        spoken_summary=spoken,
+        turn_complete=bool(args.turn_complete and spoken),
     )
+    replaced = False
+    for idx, existing in enumerate(ctx.committed_widgets):
+        if existing.widget_id == rid:
+            ctx.committed_widgets[idx] = committed
+            replaced = True
+            break
+    if not replaced:
+        ctx.committed_widgets.append(committed)
     ctx.emit_raw_sse(evt)
     return {
         "success": True,

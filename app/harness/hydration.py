@@ -139,12 +139,23 @@ async def _hydrate_stock_card(cfg: Dict[str, Any], main: Any) -> Dict[str, Any]:
 
 
 async def _hydrate_crypto_card(cfg: Dict[str, Any], main: Any) -> Dict[str, Any]:
-    if not cfg.get("coin_id") or cfg.get("price") is not None:
+    if cfg.get("price") is not None and cfg.get("values"):
+        return cfg
+    raw_ref = str(cfg.get("coin_id") or cfg.get("symbol") or cfg.get("title") or "").strip()
+    if not raw_ref:
         return cfg
     try:
-        data = await main.crypto_card_data(str(cfg["coin_id"]))
+        from app.crypto import resolve_crypto
+        from app.services.finance import _crypto_snapshot
+
+        coin_id = str(cfg.get("coin_id") or "").strip().lower()
+        if not coin_id or len(coin_id) <= 5:
+            resolved = await resolve_crypto(raw_ref)
+            if resolved and resolved.get("coin_id"):
+                coin_id = str(resolved["coin_id"])
+        data = await _crypto_snapshot(coin_id or raw_ref.lower(), str(cfg.get("range") or "30d"))
         if data and not data.get("is_error"):
-            return {**data, **cfg}
+            return {**data, **cfg, "coin_id": data.get("coin_id", coin_id)}
     except Exception as e:
         logger.warning("crypto_card hydration failed: %s", e)
     return cfg
@@ -168,13 +179,36 @@ def _hydrate_checklist(cfg: Dict[str, Any]) -> Dict[str, Any]:
         norm_items = []
         for it in raw_items:
             if isinstance(it, str) and it.strip():
-                norm_items.append({"text": it.strip(), "checked": False})
+                norm_items.append({"text": it.strip(), "done": False, "checked": False})
             elif isinstance(it, dict):
                 label = str(it.get("text") or it.get("title") or it.get("label") or "").strip()
                 if label:
-                    norm_items.append({"text": label, "checked": bool(it.get("checked", False))})
+                    is_done = bool(it.get("done", it.get("checked", False)))
+                    norm_items.append({"text": label, "done": is_done, "checked": is_done})
         cfg["items"] = norm_items
     cfg.setdefault("title", "Checklist")
+    return cfg
+
+
+def _sanitize_data_card_items(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """Ensure `data_card` items only carry valid http(s) URLs; move non-URL values into description."""
+    for key in ("items", "sources"):
+        raw = cfg.get(key)
+        if not isinstance(raw, list):
+            continue
+        cleaned = []
+        for it in raw:
+            if not isinstance(it, dict):
+                cleaned.append(it)
+                continue
+            item = dict(it)
+            raw_url = str(item.get("url") or "").strip()
+            if raw_url and not raw_url.lower().startswith(("http://", "https://")):
+                item.pop("url", None)
+                if raw_url != "#" and not item.get("description"):
+                    item["description"] = raw_url
+            cleaned.append(item)
+        cfg[key] = cleaned
     return cfg
 
 
@@ -470,6 +504,7 @@ async def _synthesize_recipe_card(cfg: Dict[str, Any], query_hint: str,
 async def _hydrate_data_card(cfg: Dict[str, Any], query_hint: str, main: Any) -> Dict[str, Any]:
     from app.utils import _data_card_prose
 
+    cfg = _sanitize_data_card_items(cfg)
     hint = query_hint or cfg.get("title", "")
     if _is_recipe_request(hint, cfg):
         answer = _data_card_prose(cfg)

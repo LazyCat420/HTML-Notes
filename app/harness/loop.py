@@ -16,6 +16,7 @@ from typing import Any, AsyncGenerator, Dict, List, Optional, Tuple
 
 from app.harness.hooks import HarnessTurnContext, HookPipeline, _needs_fallback_synthesis, _serialize_tool_payload
 from app.harness.json_repair import (
+    clean_spoken_reply,
     extract_inline_tool_calls,
     looks_like_tool_markup,
     offered_tool_names,
@@ -125,6 +126,10 @@ class _IterationState:
     buffer_flushed: bool = False
     streamed_live: bool = False
     tool_calls: List[Dict[str, Any]] = field(default_factory=list)
+    model: str = ""
+    endpoint: str = ""
+    hedged: bool = False
+    failover_reason: str = ""
 
 
 class AgentHarness:
@@ -193,16 +198,17 @@ class AgentHarness:
         ):
             if ev.kind == "text_delta" and ev.text:
                 state.text_parts.append(ev.text)
+                # While tools are offered, hold prose until the pass ends without tool calls so
+                # mid-turn monologue ("Let me try the screener again...") never leaks to chat.
+                if iter_tools is not None:
+                    state.buffer.append(ev.text)
+                    continue
                 if state.buffer_flushed:
-                    if iter_tools is not None and looks_like_tool_markup("".join(state.text_parts)):
-                        continue
                     state.streamed_live = True
                     yield SSEFormatter.chunk_frame(ev.text)
                     continue
                 state.buffer.append(ev.text)
                 joined_buf = "".join(state.buffer)
-                if iter_tools is not None and looks_like_tool_markup(joined_buf):
-                    continue
                 if len(joined_buf) > threshold:
                     state.buffer_flushed = True
                     state.streamed_live = True
@@ -210,6 +216,11 @@ class AgentHarness:
                     yield SSEFormatter.chunk_frame(joined_buf)
             elif ev.kind == "tool_call" and ev.tool_calls:
                 state.tool_calls = ev.tool_calls
+            elif ev.kind == "finish":
+                state.model = ev.model or state.model
+                state.endpoint = ev.endpoint or state.endpoint
+                state.hedged = bool(ev.hedged)
+                state.failover_reason = ev.failover_reason or state.failover_reason
 
     async def _run_tool_batch(
         self,
@@ -344,11 +355,23 @@ class AgentHarness:
                             iter_text = cleaned_text
                             state.tool_calls = inline_calls
                 if not state.tool_calls:
-                    sanitized = strip_dangling_tool_markup(iter_text).strip()
+                    sanitized = clean_spoken_reply(strip_dangling_tool_markup(iter_text))
                     final_text = "" if looks_like_tool_markup(sanitized) else sanitized
                     buffered_frame, final_streamed_live = self._finalize_buffered_text(state, final_text, ctx)
                     if buffered_frame:
                         yield buffered_frame
+                    if state.model or state.endpoint:
+                        yield _sse({
+                            "type": "debug",
+                            "path": "agent",
+                            "harness": "html-notes-in-repo",
+                            "llm": {
+                                "model": state.model,
+                                "endpoint": state.endpoint,
+                                "hedged": state.hedged,
+                                "failover_reason": state.failover_reason or None,
+                            },
+                        })
                     break
 
                 prev_widgets = len(ctx.committed_widgets)
@@ -369,9 +392,21 @@ class AgentHarness:
                         "",
                     )
                     if spoken and not _needs_fallback_synthesis(spoken, ctx):
-                        final_text = spoken
+                        final_text = clean_spoken_reply(spoken)
                         final_streamed_live = True
                         yield SSEFormatter.chunk_frame(final_text)
+                        if state.model or state.endpoint:
+                            yield _sse({
+                                "type": "debug",
+                                "path": "agent",
+                                "harness": "html-notes-in-repo",
+                                "llm": {
+                                    "model": state.model,
+                                    "endpoint": state.endpoint,
+                                    "hedged": state.hedged,
+                                    "failover_reason": state.failover_reason or None,
+                                },
+                            })
                         break
 
             final_text, synthesized = await self.hooks.post_turn(ctx, final_text, llm_gateway=self.gateway)

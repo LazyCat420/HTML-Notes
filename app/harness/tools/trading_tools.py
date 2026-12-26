@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional, Tuple
 
 from pydantic import BaseModel, Field
 
@@ -46,6 +46,22 @@ EmptyTradingArgs = EmptyToolArgs
 
 class SmartMoneyMacroArgs(BaseModel):
     ticker: Optional[str] = Field(default=None, description="Optional ticker to filter Congress trades and institutional signals.")
+
+
+class CryptoQuoteArgs(BaseModel):
+    coins: List[str] = Field(
+        ...,
+        min_length=1,
+        max_length=10,
+        description="One or more cryptocurrency names or tickers (e.g. ['bitcoin', 'ethereum'] or ['BTC', 'ETH']).",
+    )
+    range_: str = Field(default="30d", alias="range", description="Chart range: 1d, 7d, 30d, 1y, max.")
+    place_card: bool = Field(
+        default=True,
+        description="Mount live crypto_card widgets for up to 2 coins (for 3+ coins, returns data for a summary table/data_card).",
+    )
+
+    model_config = {"populate_by_name": True}
 
 
 def _headline_card_item(h: Dict[str, Any], badge: str = "") -> Dict[str, Any]:
@@ -124,6 +140,9 @@ async def _market_briefing(args: MarketBriefingArgs, ctx: HarnessTurnContext) ->
             )
             ctx.emit_raw_sse(evt)
             brief["canvas_widget_id"] = rid
+            brief["canvas_note"] = (
+                f"Already mounted on canvas as widget_id='{rid}'; do not call canvas_upsert_widget again for this briefing."
+            )
     return brief
 
 
@@ -153,6 +172,9 @@ async def _stock_analysis(args: StockAnalysisArgs, ctx: HarnessTurnContext) -> D
             )
             ctx.emit_raw_sse(evt)
             intel["canvas_widget_id"] = rid
+            intel["canvas_note"] = (
+                f"Already mounted stock_card on canvas as widget_id='{rid}'; do not call canvas_upsert_widget again for {intel['symbol']}."
+            )
     return intel
 
 
@@ -172,6 +194,85 @@ async def _trading_portfolio(args: EmptyToolArgs, ctx: HarnessTurnContext) -> Di
 
 async def _smart_money_and_macro(args: SmartMoneyMacroArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
     return await trading_hub.get_smart_money_and_macro(ticker=args.ticker)
+
+
+async def _resolve_and_fetch_coin(raw: str, range_: str) -> Tuple[str, Dict[str, Any]]:
+    from app.crypto import resolve_crypto
+    from app.services.finance import _crypto_snapshot
+
+    cleaned = (raw or "").strip()
+    resolved = await resolve_crypto(cleaned)
+    coin_id = str((resolved or {}).get("coin_id") or cleaned.lower())
+    snap = await _crypto_snapshot(coin_id, range_)
+    return coin_id, snap
+
+
+async def _crypto_quote(args: CryptoQuoteArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
+    import asyncio
+
+    seen: set[str] = set()
+    queries = [c.strip() for c in args.coins if c and c.strip() and c.strip().lower() not in seen and not seen.add(c.strip().lower())]
+    if not queries:
+        return {"is_error": True, "error": "At least one cryptocurrency name or symbol is required."}
+
+    fetched = await asyncio.gather(*(_resolve_and_fetch_coin(q, args.range_) for q in queries), return_exceptions=True)
+    quotes: List[Dict[str, Any]] = []
+    mounted_ids: List[str] = []
+    should_mount_cards = bool(args.place_card and len(queries) <= 2)
+
+    for q, item in zip(queries, fetched):
+        if isinstance(item, Exception):
+            quotes.append({"query": q, "is_error": True, "error": str(item)})
+            continue
+        coin_id, snap = item
+        if not isinstance(snap, dict) or snap.get("is_error"):
+            quotes.append({"query": q, "coin_id": coin_id, "is_error": True, "error": f"Unable to fetch live quote for '{q}'."})
+            continue
+        if should_mount_cards:
+            rid, evt, wtype, final_cfg = await commit_widget_to_canvas(
+                ctx.session_id,
+                "crypto_card",
+                snap,
+                widget_id=f"crypto-{coin_id}",
+                req_seq=ctx.req_seq,
+                user_message=ctx.user_message,
+            )
+            if evt:
+                ctx.canvas_mutated = True
+                ctx.committed_widgets.append(
+                    CommittedWidget(
+                        widget_id=rid,
+                        widget_type=wtype,
+                        title=str(final_cfg.get("name") or final_cfg.get("symbol") or coin_id),
+                        config=final_cfg,
+                    )
+                )
+                ctx.emit_raw_sse(evt)
+                mounted_ids.append(rid)
+        quotes.append({
+            "coin_id": snap.get("coin_id", coin_id),
+            "name": snap.get("name"),
+            "symbol": snap.get("symbol"),
+            "price": snap.get("price"),
+            "price_str": snap.get("price_str"),
+            "change_pct": snap.get("change_pct"),
+            "market_cap": snap.get("market_cap"),
+            "market_cap_rank": snap.get("market_cap_rank"),
+            "volume": snap.get("volume"),
+            "high_24h": snap.get("high_24h"),
+            "low_24h": snap.get("low_24h"),
+            "ath": snap.get("ath"),
+        })
+
+    out: Dict[str, Any] = {"source": "coingecko_live", "quotes": quotes, "mounted_widget_ids": mounted_ids}
+    if mounted_ids:
+        out["canvas_note"] = (
+            f"Live crypto_card widget(s) already mounted ({', '.join(mounted_ids)}); "
+            "do not call canvas_upsert_widget again for these coins. Summarize prices briefly."
+        )
+    elif len(queries) >= 3:
+        out["canvas_note"] = "3+ coins requested; present them in a single table or data_card widget."
+    return out
 
 
 _TRADING_SPECS = (
@@ -212,6 +313,14 @@ _TRADING_SPECS = (
         "Read Congress trades, 13F institutional consensus, FRED macro indicators (rates, inflation, unemployment, VIX), and economic calendar.",
         SmartMoneyMacroArgs,
         _smart_money_and_macro,
+        "trading",
+        "read",
+    ),
+    ToolSpec(
+        "crypto_quote",
+        "Get live cryptocurrency prices, 24h change, market cap, volume, and 30d charts from CoinGecko. Automatically mounts up to 2 live crypto_card widgets (for 3+ coins, returns data for a summary table/data_card).",
+        CryptoQuoteArgs,
+        _crypto_quote,
         "trading",
         "read",
     ),

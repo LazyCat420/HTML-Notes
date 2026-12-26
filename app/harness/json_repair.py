@@ -16,10 +16,14 @@ _CODE_SPAN_RE = re.compile(r"```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]+`
 _TOOL_CALL_TAG_RE = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.IGNORECASE | re.DOTALL)
 _UNCLOSED_TOOL_TAG_RE = re.compile(r"<tool_call\b[\s\S]*$", re.IGNORECASE)
 _TRAILING_TOOL_PREFIX_RE = re.compile(r"<tool_(?:c(?:a(?:l(?:l)?)?)?)?\s*$", re.IGNORECASE)
+_DSML_TAG_RE = re.compile(r"</?[\s]*[|｜]DSML[|｜][\s\S]*?(?:>|$)", re.IGNORECASE)
+_DSML_BLOCK_RE = re.compile(r"</?[\s]*[|｜]DSML[|｜][\s\S]*$", re.IGNORECASE)
 _TOOL_MARKUP_PREFIX_RE = re.compile(
-    r"^\s*(?:<tool_call\b|```(?:json)?\s*\{\s*\"(?:name|widget_type)\"|\{\s*\"(?:name|widget_type)\")",
+    r"^\s*(?:<tool_call\b|</?[\s]*[|｜]DSML[|｜]|```(?:json)?\s*\{\s*\"(?:name|widget_type)\"|\{\s*\"(?:name|widget_type)\")",
     re.IGNORECASE,
 )
+_DANGLING_FRAGMENT_START_RE = re.compile(r"^(?:'s\b|-[a-z]|[,;:\)\]\}])", re.IGNORECASE)
+_WORD_RE = re.compile(r"[a-z0-9]+", re.IGNORECASE)
 
 
 def _protected_code_spans(text: str) -> List[Tuple[int, int]]:
@@ -245,30 +249,86 @@ def parse_llm_json_object(
 
 
 def looks_like_tool_markup(text: str) -> bool:
-    """True if `text` starts with or contains unprotected tool-call markup outside code blocks."""
+    """True if `text` starts with or contains unprotected tool-call or DeepSeek DSML markup."""
     if not text:
         return False
     spans = _protected_code_spans(text)
-    for m in re.finditer(r"<tool_call\b", text, re.IGNORECASE):
-        if not _inside_any_span(m.start(), spans):
-            return True
+    for pattern in (r"<tool_call\b", r"</?[\s]*[|｜]DSML[|｜]"):
+        for m in re.finditer(pattern, text, re.IGNORECASE):
+            if not _inside_any_span(m.start(), spans):
+                return True
     if _TOOL_MARKUP_PREFIX_RE.match(text):
         return not _inside_any_span(0, spans) or text.lstrip().startswith("```")
     return False
 
 
 def strip_dangling_tool_markup(text: str) -> str:
-    """Remove unprotected unclosed `<tool_call...` or `<tool_c...` tails while preserving code blocks."""
+    """Remove unprotected `<tool_call...`, DeepSeek DSML tags, or partial tails while preserving code blocks."""
     if not text:
         return text
     spans = _protected_code_spans(text)
-    for m in re.finditer(r"<tool_call\b", text, re.IGNORECASE):
-        if not _inside_any_span(m.start(), spans):
-            return text[: m.start()].rstrip()
+    cut_at: Optional[int] = None
+    for pattern in (r"<tool_call\b", r"</?[\s]*[|｜]DSML[|｜]"):
+        for m in re.finditer(pattern, text, re.IGNORECASE):
+            if not _inside_any_span(m.start(), spans):
+                cut_at = m.start() if cut_at is None else min(cut_at, m.start())
+                break
+    if cut_at is not None:
+        return text[:cut_at].rstrip()
     tail_m = _TRAILING_TOOL_PREFIX_RE.search(text)
     if tail_m and not _inside_any_span(tail_m.start(), spans):
         return text[: tail_m.start()].rstrip()
     return text
+
+
+def is_degenerate_prompt_echo(reply: str, user_message: str) -> bool:
+    """Detect corrupted short tool-less replies that merely echo/continue the user prompt."""
+    clean_reply = " ".join((reply or "").split()).strip()
+    clean_user = " ".join((user_message or "").split()).strip()
+    if not clean_reply:
+        return True
+    if looks_like_tool_markup(clean_reply):
+        return True
+    if len(clean_reply) > 160 or not clean_user:
+        return False
+    # Truncated mid-word / mid-contraction start (e.g. "'s the weather...", "-hosted apps...")
+    if _DANGLING_FRAGMENT_START_RE.match(clean_reply):
+        return True
+    low_r = clean_reply.lower().strip(" .?!\"'")
+    low_u = clean_user.lower().strip(" .?!\"'")
+    if not low_r:
+        return True
+    # Direct substring or suffix echo of the user's own prompt (e.g. "me a full breakdown of NVDA...")
+    if len(low_r) >= 4 and low_r in low_u:
+        return True
+    r_words = _WORD_RE.findall(low_r)
+    u_words = _WORD_RE.findall(low_u)
+    if r_words and u_words:
+        # Nearly all reply words come verbatim from the user's question (e.g. "latest Congress stock trades 2026")
+        u_set = set(u_words)
+        overlap = sum(1 for w in r_words if w in u_set)
+        if len(r_words) <= 14 and (overlap / len(r_words)) >= 0.75:
+            return True
+    # Hallucinated unrelated short question when the user asked a question (e.g. "What's the weather in Tokyo?")
+    if clean_reply.endswith("?") and len(r_words) <= 10 and not any(
+        w in low_r for w in ("clarify", "which", "mean", "specify", "confirm", "would you like", "do you want")
+    ):
+        return True
+    return False
+
+
+def clean_spoken_reply(text: str) -> str:
+    """Trim leaked unbalanced leading/trailing quotes from final spoken chat replies."""
+    s = (text or "").strip()
+    if not s:
+        return ""
+    if s.startswith('"') and s.endswith('"') and s.count('"') == 2:
+        s = s[1:-1].strip()
+    elif s.startswith('"') and s.count('"') % 2 == 1:
+        s = s[1:].lstrip()
+    elif s.endswith('"') and s.count('"') % 2 == 1:
+        s = s[:-1].rstrip()
+    return s
 
 
 def _normalize_inline_tool_payload(payload: Dict[str, Any], idx: int) -> Optional[Dict[str, Any]]:

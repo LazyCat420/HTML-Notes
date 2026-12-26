@@ -21,8 +21,10 @@ from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 
 import httpx
 
+from app.harness.hedging import NO_ENDPOINT_ERROR, run_hedged_attempts
 from app.harness.json_repair import (
     extract_inline_tool_calls,
+    is_degenerate_prompt_echo,
     is_position_in_code_span,
     offered_tool_names,
     strip_dangling_tool_markup,
@@ -33,7 +35,7 @@ logger = logging.getLogger("html_notes.harness.llm_gateway")
 _REAL_ASYNC_CLIENT = httpx.AsyncClient
 _DEFAULT_CONNECT_TIMEOUT_S = 3.0
 _DEFAULT_READ_TIMEOUT_S = 30.0
-_TOOL_TAG_PREFIX = "<tool_call"
+_TOOL_TAG_PREFIXES = ("<tool_call", "<｜dsml｜", "</｜dsml｜", "<|dsml|", "</|dsml|")
 
 _MODEL_CACHE: Dict[str, Tuple[float, List[str]]] = {}
 _ENDPOINT_LAST_FAILURE: Dict[str, float] = {}
@@ -71,6 +73,8 @@ class LLMStreamEvent:
     finish_reason: str = ""
     model: str = ""
     endpoint: str = ""
+    hedged: bool = False
+    failover_reason: str = ""
 
 
 class LLMGatewayError(RuntimeError):
@@ -165,17 +169,31 @@ def _parse_sse_chunk(raw_line: str) -> Optional[Dict[str, Any]]:
 
 
 def _split_safe_streaming_prefix(pending: str) -> Tuple[str, str]:
-    """Split `pending` into `(safe_to_emit, keep_tail)` so split `<tool_call` tags never leak."""
+    """Split `pending` into `(safe_to_emit, keep_tail)` so split `<tool_call` or DSML tags never leak."""
     low = pending.lower()
-    idx = low.find(_TOOL_TAG_PREFIX)
-    if idx >= 0:
-        return pending[:idx], pending[idx:]
-    # Retain any trailing suffix that could be the start of `<tool_call`.
-    max_hold = min(len(pending), len(_TOOL_TAG_PREFIX) - 1)
+    earliest = -1
+    for prefix in _TOOL_TAG_PREFIXES:
+        idx = low.find(prefix)
+        if idx >= 0 and (earliest < 0 or idx < earliest):
+            earliest = idx
+    if earliest >= 0:
+        return pending[:earliest], pending[earliest:]
+    # Retain any trailing suffix that could be the start of a tool/DSML tag.
+    max_hold = min(len(pending), max(len(p) for p in _TOOL_TAG_PREFIXES) - 1)
     for k in range(max_hold, 0, -1):
-        if _TOOL_TAG_PREFIX.startswith(low[-k:]):
+        suffix = low[-k:]
+        if any(p.startswith(suffix) for p in _TOOL_TAG_PREFIXES):
             return pending[:-k], pending[-k:]
     return pending, ""
+
+
+def _last_user_message(messages: List[Dict[str, Any]]) -> str:
+    for msg in reversed(messages or []):
+        if msg.get("role") == "user":
+            content = msg.get("content")
+            if isinstance(content, str) and content.strip():
+                return content.strip()
+    return ""
 def _extract_choice_delta(chunk: Optional[Dict[str, Any]]) -> Tuple[str, str, list, str]:
     if not chunk:
         return "", "", [], ""
@@ -392,7 +410,8 @@ class LLMGateway:
             state["held_parts"].append(content)
             return []
         safe, tail = _split_safe_streaming_prefix(state["pending_tail"] + content)
-        if tail.lower().startswith(_TOOL_TAG_PREFIX):
+        low_tail = tail.lower()
+        if any(low_tail.startswith(p) for p in _TOOL_TAG_PREFIXES):
             prefix_so_far = state["emitted_text"] + safe
             if is_position_in_code_span(prefix_so_far + tail, len(prefix_so_far)):
                 # Inside a fenced (``` or ~~~) or inline backtick code span: emit verbatim.
@@ -539,8 +558,8 @@ class LLMGateway:
         explicit_model: Optional[str],
         client: httpx.AsyncClient,
     ) -> List[Tuple[str, str]]:
-        """Build `(base, model)` attempts concurrently so dead fallbacks never stall discovery."""
-        if explicit_model and len(bases) > 1:
+        """Build `(base, model)` attempts concurrently, placing a distinct backup model second for hedging."""
+        if len(bases) > 1:
             await asyncio.gather(*(self.discover_models(b, client=client) for b in bases), return_exceptions=True)
         attempts: List[Tuple[str, str]] = []
         seen_bases: set[str] = set()
@@ -557,7 +576,42 @@ class LLMGateway:
             if mid:
                 attempts.append((base, mid))
                 seen_bases.add(base)
+        # When hedging without an explicit model pin, promote the first distinct model to index 1
+        # so the hedge races two different backends/models (e.g. DeepSeek on dell2 vs Qwen4 on jetson).
+        if not explicit_model and len(attempts) >= 3:
+            primary_model = attempts[0][1]
+            if attempts[1][1] == primary_model:
+                for idx in range(2, len(attempts)):
+                    if attempts[idx][1] != primary_model:
+                        attempts.insert(1, attempts.pop(idx))
+                        break
         return attempts
+
+    async def _collect_validated_attempt(
+        self,
+        client: httpx.AsyncClient,
+        base: str,
+        resolved_model: str,
+        payload: Dict[str, Any],
+        user_message: str,
+    ) -> List[LLMStreamEvent]:
+        """Collect one tool-enabled attempt and reject degenerate prompt-echo / DSML-only output."""
+        events: List[LLMStreamEvent] = []
+        text_parts: List[str] = []
+        has_tools = False
+        async for ev in self._stream_single_base(client, base, resolved_model, payload):
+            events.append(ev)
+            if ev.kind == "text_delta" and ev.text:
+                text_parts.append(ev.text)
+            elif ev.kind == "tool_call" and ev.tool_calls:
+                has_tools = True
+        if not has_tools and payload.get("tools"):
+            joined = "".join(text_parts).strip()
+            if is_degenerate_prompt_echo(joined, user_message):
+                raise _RetryableEndpointError(
+                    f"{base} ({resolved_model}) returned degenerate prompt-echo/markup without tool calls: {joined[:80]!r}"
+                )
+        return events
 
     async def stream_chat(
         self,
@@ -570,14 +624,44 @@ class LLMGateway:
         max_tokens: int = 2048,
         thinking: bool = False,
     ) -> AsyncIterator[LLMStreamEvent]:
-        """Stream an OpenAI-compatible chat completion with failover across local endpoints."""
+        """Stream an OpenAI-compatible chat completion with hedged dual-box failover on tool passes."""
         explicit_model = model.strip() if isinstance(model, str) and is_chat_capable_model(model) else None
         bases = self.candidate_bases(provider=provider, explicit_model=explicit_model)
         timeout = httpx.Timeout(self.read_timeout, connect=self.connect_timeout)
-        last_error = "No local vLLM endpoint reachable"
+        last_error = NO_ENDPOINT_ERROR
+        user_msg = _last_user_message(messages)
 
         async with self._get_client(timeout) as client:
             attempts = await self._ordered_attempts(bases, explicit_model, client)
+            if tools and attempts:
+                async def _run_one(base: str, resolved_model: str) -> List[LLMStreamEvent]:
+                    payload = _build_chat_payload(
+                        resolved_model=resolved_model,
+                        messages=messages,
+                        tools=tools,
+                        temperature=temperature,
+                        max_tokens=max_tokens,
+                        thinking=thinking,
+                    )
+                    return await self._collect_validated_attempt(client, base, resolved_model, payload, user_msg)
+
+                try:
+                    # Hedge only when no explicit model is pinned and 2+ endpoints are live;
+                    # otherwise single/sequential attempts still get echo/DSML validation + failover.
+                    hedge_delay = None if (not explicit_model and len(attempts) >= 2) else 3600.0
+                    outcome = await run_hedged_attempts(
+                        attempts, _run_one, _RetryableEndpointError, hedge_delay_s=hedge_delay
+                    )
+                    for ev in outcome.events:
+                        if ev.kind == "finish":
+                            ev.hedged = outcome.hedged
+                            ev.failover_reason = outcome.failover_reason
+                        yield ev
+                    return
+                except _RetryableEndpointError as e:
+                    last_error = str(e)
+                    raise LLMGatewayError(last_error) from e
+
             for base, resolved_model in attempts:
                 payload = _build_chat_payload(
                     resolved_model=resolved_model,

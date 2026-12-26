@@ -25,12 +25,13 @@ _ALWAYS_CORE: Tuple[str, ...] = (
 _DOMAIN_RULES: Tuple[Tuple[re.Pattern[str], Tuple[str, ...]], ...] = (
     (
         re.compile(
-            r"\b(stock|stocks|market|markets|ticker|tickers|spy|qqq|nasdaq|dow|s&p|vix|crypto|btc|eth|portfolio|"
+            r"\b(stock|stocks|market|markets|ticker|tickers|spy|qqq|nasdaq|dow|s&p|vix|crypto|btc|eth|sol|"
+            r"bitcoin|ethereum|solana|dogecoin|xrp|cardano|avax|usdc|usdt|portfolio|"
             r"watchlist|screener|earnings|fed|inflation|yield|macro|congress|insider|whale|buy|sell|bull|bear|"
             r"nvda|aapl|msft|tsla|amzn|meta|goog|googl|amd|pltr|briefing|finance|trading)\b|\$[a-z]{1,5}\b",
             re.I,
         ),
-        ("market_briefing", "stock_analysis", "market_screener", "trading_portfolio", "smart_money_and_macro"),
+        ("market_briefing", "stock_analysis", "market_screener", "trading_portfolio", "smart_money_and_macro", "crypto_quote"),
     ),
     (
         re.compile(
@@ -51,7 +52,7 @@ _DOMAIN_RULES: Tuple[Tuple[re.Pattern[str], Tuple[str, ...]], ...] = (
     ),
     (
         re.compile(r"\b(note|notes|journal|obsidian|save\s+this|remember|link\s+notes?|my\s+notes)\b", re.I),
-        ("notes_search", "notes_get", "notes_create", "notes_update", "notes_link"),
+        ("notes_search", "notes_list", "notes_get", "notes_create", "notes_update", "notes_link"),
     ),
     (
         re.compile(r"\b(weather|forecast|temperature|rain|snow|humid|wind|degrees|celsius|fahrenheit)\b", re.I),

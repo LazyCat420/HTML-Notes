@@ -106,7 +106,8 @@ class HarnessTurnContext:
             "web_search", "read_web_page", "get_news", "get_weather",
             "get_sports_scores", "market_briefing", "stock_analysis",
             "market_screener", "trading_portfolio", "smart_money_and_macro",
-            "notes_get", "notes_search", "wallgarden_library", "music_browse",
+            "crypto_quote", "notes_get", "notes_search", "notes_list",
+            "wallgarden_library", "music_browse",
         }
         return any(rec.tool in info_tools and not rec.is_error for rec in self.tool_history)
 
