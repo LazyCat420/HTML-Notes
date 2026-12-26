@@ -517,26 +517,11 @@ async def news_search(topic: str, limit: int = 6, category: str = "",
     """Current headlines with real photos and summaries. Returns
     [{title, url, image, meta, snippet, date, category?, consensus?, stub?}].
 
-    An EMPTY topic means "today's top headlines" and is a valid request, not a
-    missing argument. `category` narrows that to a section (world, business,
-    technology...) and is meaningless for a keyword search.
-
-    Order for a TOPIC:
-    1. The SHARED news_search tool in lazy-agent-service (~1s).
-    2. Google News RSS (~0.1s, reliable, keyless).
-    3. scraper-service news/DDG collector.
-    4. GDELT (keyless).
-    5. Generic web search.
-
-    Order for the TOP STORIES: tiers 1 and 2 only. Tiers 3-5 have no concept of
-    a headline — they are keyword searches, and the only way to use them for a
-    general ask is to invent a query. That is precisely the defect this path
-    was fixed for once already: the scraper tier searched the literal words
-    "news top stories" and the web tier "top news headlines", both of which
-    keyword-match roundup pages CONTAINING the phrase rather than returning the
-    news. They were fixed in tier 1 and left in place here, where they fire
-    only in the degraded state — the moment quality matters most. An empty
-    result is now the honest answer.
+    Empty `topic` means top headlines (category may narrow); keyword search
+    otherwise. For a topic: shared news_search -> Google News RSS -> scraper
+    news/DDG -> GDELT -> web search. For top headlines only tiers 1-2 apply:
+    lower tiers are keyword searches and match roundups, so an empty result
+    is the honest answer.
     """
     with news_link_resolution_scope():
         return await _news_search_impl(
