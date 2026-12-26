@@ -357,12 +357,21 @@ def _collect_evidence_bits(ctx: HarnessTurnContext) -> List[str]:
 
 
 def _widget_fallback_summary(w: CommittedWidget, ctx: Optional[HarnessTurnContext] = None) -> str:
-    if w.spoken_summary and (ctx is None or not _needs_fallback_synthesis(w.spoken_summary, ctx)):
+    def _is_valid(cand: str) -> bool:
+        if not cand:
+            return False
+        if ctx is None:
+            return not looks_like_tool_markup(cand)
+        return not (_needs_fallback_synthesis(cand, ctx) or is_degenerate_prompt_echo(cand, ctx.user_message))
+
+    if w.spoken_summary and _is_valid(w.spoken_summary):
         return w.spoken_summary
     cfg = w.config or {}
     for key in ("answer", "overview"):
         if cfg.get(key):
-            return str(cfg[key]).strip()[:800]
+            cand = str(cfg[key]).strip()[:800]
+            if _is_valid(cand):
+                return cand
     if w.widget_type == "mini_music_player":
         label = cfg.get("queueLabel") or cfg.get("genre") or "your music"
         return f"Started playing {label} in the Walkman player."

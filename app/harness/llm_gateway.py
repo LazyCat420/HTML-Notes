@@ -515,7 +515,7 @@ class LLMGateway:
                 prefix = state["emitted_text"]
                 if not is_position_in_code_span(prefix + tail_text, len(prefix)):
                     stripped_tail = strip_dangling_tool_markup(tail_text)
-                    if stripped_tail != tail_text and ("dsml" in tail_text.lower() or "｜" in tail_text or "<|" in tail_text):
+                    if stripped_tail != tail_text and any(tok in tail_text.lower() for tok in ("dsml", "｜", "<|", "</|")):
                         state["saw_dsml"] = True
                     tail_text = stripped_tail
                 if tail_text:

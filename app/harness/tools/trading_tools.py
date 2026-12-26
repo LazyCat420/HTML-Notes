@@ -208,13 +208,8 @@ async def _resolve_and_fetch_coin(raw: str, range_: str) -> Optional[Dict[str, A
     return await main.build_crypto_card_config((raw or "").strip(), range_=range_)
 
 
-def _canonical_cid(snap: Dict[str, Any], fallback: str) -> str:
-    raw = str(snap.get("coin_id") or snap.get("ref") or fallback).strip()
-    return raw if raw.startswith("dexs:") else raw.lower()
-
-
 async def _mount_crypto_card(snap: Dict[str, Any], cid: str, ctx: HarnessTurnContext) -> Optional[str]:
-    from app.harness.tools.canvas_tools import _widget_dedup_keys, resolve_or_reserve_widget_id
+    from app.harness.tools.canvas_tools import register_widget_reservations, resolve_or_reserve_widget_id
 
     target_id = resolve_or_reserve_widget_id(ctx, "crypto_card", snap)
     rid, evt, wtype, final_cfg = await commit_widget_to_canvas(
@@ -224,14 +219,11 @@ async def _mount_crypto_card(snap: Dict[str, Any], cid: str, ctx: HarnessTurnCon
         widget_id=target_id or f"crypto-{cid}",
         req_seq=ctx.req_seq,
         user_message=ctx.user_message,
+        already_hydrated=True,
     )
     if not evt:
         return None
-    for k in _widget_dedup_keys(wtype, final_cfg):
-        if k.startswith("crypto_card:alias:"):
-            ctx.reserved_widget_ids.setdefault(k, rid)
-        else:
-            ctx.reserved_widget_ids[k] = rid
+    register_widget_reservations(ctx, wtype, final_cfg, rid)
     ctx.canvas_mutated = True
     ctx.record_committed_widget(
         CommittedWidget(
@@ -247,6 +239,7 @@ async def _mount_crypto_card(snap: Dict[str, Any], cid: str, ctx: HarnessTurnCon
 
 async def _crypto_quote(args: CryptoQuoteArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
     import asyncio
+    from app.harness.tools.canvas_tools import canonical_crypto_ref
 
     raw_queries = [c.strip() for c in args.coins if c and c.strip()]
     if not raw_queries:
@@ -262,7 +255,7 @@ async def _crypto_quote(args: CryptoQuoteArgs, ctx: HarnessTurnContext) -> Dict[
         elif not isinstance(snap, dict) or snap.get("is_error"):
             errors.append({"query": q, "is_error": True, "error": f"Unable to fetch live quote for '{q}'."})
         else:
-            cid = _canonical_cid(snap, q)
+            cid = canonical_crypto_ref(snap, q)
             if cid not in seen_ids:
                 seen_ids.add(cid)
                 resolved_snaps.append(snap)
@@ -276,7 +269,7 @@ async def _crypto_quote(args: CryptoQuoteArgs, ctx: HarnessTurnContext) -> Dict[
     sources: List[str] = []
 
     for snap in resolved_snaps:
-        cid = _canonical_cid(snap, "token")
+        cid = canonical_crypto_ref(snap, "token")
         q_source = str(snap.get("source") or ("dexscreener" if cid.startswith("dexs:") else "coingecko_live"))
         if q_source not in sources:
             sources.append(q_source)

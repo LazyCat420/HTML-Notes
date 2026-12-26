@@ -631,12 +631,16 @@ async def commit_widget_to_canvas(
     widget_id: Optional[str] = None,
     req_seq: int = 0,
     user_message: str = "",
+    already_hydrated: bool = False,
 ) -> Tuple[str, Optional[str], str, Dict[str, Any]]:
-    """Hydrate, render, commit to live session canvas, and return `(resolved_id, sse_event, wtype, cfg)`."""
+    """Hydrate (unless already hydrated), render, commit to live session canvas, and return `(resolved_id, sse_event, wtype, cfg)`."""
     import app.main as main
     from app.canvas_manager import commit_canvas, remember_widget_recipe, remember_widget_subject
 
-    wtype, cfg = await hydrate_widget_config(widget_type, config, query_hint=user_message)
+    if already_hydrated:
+        wtype, cfg = widget_type, dict(config or {})
+    else:
+        wtype, cfg = await hydrate_widget_config(widget_type, config, query_hint=user_message)
     resolved_id = _resolve_widget_id(wtype, widget_id)
     if wtype == "custom":
         cfg = _persist_custom_widget(resolved_id, cfg)

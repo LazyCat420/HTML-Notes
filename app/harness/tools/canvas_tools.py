@@ -140,11 +140,25 @@ class CanvasReadArgs(BaseModel):
 EmptyCanvasArgs = EmptyToolArgs
 
 
-def _canonical_crypto_ref(cfg: Dict[str, Any]) -> str:
-    raw = str(cfg.get("coin_id") or cfg.get("ref") or "").strip()
+def canonical_crypto_ref(cfg: Dict[str, Any], fallback: str = "") -> str:
+    raw = str(cfg.get("coin_id") or cfg.get("ref") or fallback).strip()
     if not raw:
         return ""
     return raw if raw.startswith("dexs:") else raw.lower()
+
+
+def register_widget_reservations(
+    ctx: HarnessTurnContext,
+    widget_type: str,
+    cfg: Dict[str, Any],
+    widget_id: str,
+) -> None:
+    """Record canonical and first-writer alias reservations for a widget ID."""
+    for k in _widget_dedup_keys(widget_type, cfg):
+        if widget_type == "crypto_card" and k.startswith("crypto_card:alias:"):
+            ctx.reserved_widget_ids.setdefault(k, widget_id)
+        else:
+            ctx.reserved_widget_ids[k] = widget_id
 
 
 def _widget_dedup_keys(widget_type: str, cfg: Dict[str, Any]) -> Tuple[str, ...]:
@@ -155,7 +169,7 @@ def _widget_dedup_keys(widget_type: str, cfg: Dict[str, Any]) -> Tuple[str, ...]
         return ()
     keys: list[str] = []
     if widget_type == "crypto_card":
-        canonical = _canonical_crypto_ref(cfg)
+        canonical = canonical_crypto_ref(cfg)
         if canonical:
             keys.append(f"crypto_card:ref:{canonical}")
         for field in ("symbol", "name"):
@@ -183,7 +197,7 @@ def _deterministic_subject_widget_id(widget_type: str, cfg: Dict[str, Any]) -> O
         sym = str(cfg.get("symbol") or "").strip().lower().lstrip("$")
         return sanitize_widget_id(f"stock-{sym}") if sym else _resolve_widget_id(widget_type, None)
     if widget_type == "crypto_card":
-        canonical = _canonical_crypto_ref(cfg)
+        canonical = canonical_crypto_ref(cfg)
         if canonical:
             return sanitize_widget_id(f"crypto-{canonical}")
         sym = str(cfg.get("symbol") or "").strip().lower().lstrip("$")
@@ -195,7 +209,7 @@ def _deterministic_subject_widget_id(widget_type: str, cfg: Dict[str, Any]) -> O
 
 
 def _crypto_refs_conflict(existing_cfg: Dict[str, Any], incoming_cfg: Dict[str, Any]) -> bool:
-    c1, c2 = _canonical_crypto_ref(existing_cfg), _canonical_crypto_ref(incoming_cfg)
+    c1, c2 = canonical_crypto_ref(existing_cfg), canonical_crypto_ref(incoming_cfg)
     return bool(c1 and c2 and c1 != c2)
 
 
@@ -209,12 +223,11 @@ def resolve_or_reserve_widget_id(
     keys = _widget_dedup_keys(widget_type, cfg)
     if explicit_id:
         clean_id = sanitize_widget_id(explicit_id)
-        for k in keys:
-            ctx.reserved_widget_ids[k] = clean_id
+        register_widget_reservations(ctx, widget_type, cfg, clean_id)
         return clean_id
     # For crypto_card with a canonical ref, only reuse an existing ref match (never overwrite a different token sharing a ticker).
-    if widget_type == "crypto_card" and _canonical_crypto_ref(cfg):
-        ref_key = f"crypto_card:ref:{_canonical_crypto_ref(cfg)}"
+    if widget_type == "crypto_card" and canonical_crypto_ref(cfg):
+        ref_key = f"crypto_card:ref:{canonical_crypto_ref(cfg)}"
         if ref_key in ctx.reserved_widget_ids:
             return ctx.reserved_widget_ids[ref_key]
     else:
@@ -229,16 +242,11 @@ def resolve_or_reserve_widget_id(
             if widget_type == "crypto_card" and _crypto_refs_conflict(existing.config, cfg):
                 continue
             if set(_widget_dedup_keys(existing.widget_type, existing.config)) & key_set:
-                for k in keys:
-                    ctx.reserved_widget_ids[k] = existing.widget_id
+                register_widget_reservations(ctx, widget_type, cfg, existing.widget_id)
                 return existing.widget_id
         reserved = _deterministic_subject_widget_id(widget_type, cfg)
         if reserved:
-            for k in keys:
-                if widget_type == "crypto_card" and k.startswith("crypto_card:alias:"):
-                    ctx.reserved_widget_ids.setdefault(k, reserved)
-                else:
-                    ctx.reserved_widget_ids[k] = reserved
+            register_widget_reservations(ctx, widget_type, cfg, reserved)
             return reserved
     return None
 
@@ -247,7 +255,7 @@ async def _canvas_upsert_widget(args: CanvasUpsertWidgetArgs, ctx: HarnessTurnCo
     from app.harness.hydration import hydrate_widget_config
 
     wtype, hydrated_cfg = await hydrate_widget_config(args.widget_type, args.config, query_hint=ctx.user_message)
-    # Reconcile canonical identity AFTER hydration so concurrent BTC + bitcoin calls merge onto one widget ID.
+    # Reconcile canonical identity AFTER single hydration pass so concurrent BTC + bitcoin calls merge onto one ID.
     target_widget_id = resolve_or_reserve_widget_id(ctx, wtype, hydrated_cfg, args.widget_id)
     rid, evt, wtype, cfg = await commit_widget_to_canvas(
         ctx.session_id,
@@ -256,14 +264,11 @@ async def _canvas_upsert_widget(args: CanvasUpsertWidgetArgs, ctx: HarnessTurnCo
         widget_id=target_widget_id,
         req_seq=ctx.req_seq,
         user_message=ctx.user_message,
+        already_hydrated=True,
     )
     if not evt:
         return {"is_error": True, "error": f"Failed to commit widget '{wtype}' to canvas."}
-    for k in _widget_dedup_keys(wtype, cfg):
-        if wtype == "crypto_card" and k.startswith("crypto_card:alias:"):
-            ctx.reserved_widget_ids.setdefault(k, rid)
-        else:
-            ctx.reserved_widget_ids[k] = rid
+    register_widget_reservations(ctx, wtype, cfg, rid)
     spoken = _trim_spoken_summary(args.spoken_summary)
     ctx.canvas_mutated = True
     ctx.record_committed_widget(

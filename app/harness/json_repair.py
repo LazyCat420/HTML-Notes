@@ -284,11 +284,26 @@ def strip_dangling_tool_markup(text: str) -> str:
     return text
 
 
-_CANNED_UNRELATED_WEATHER_RE = re.compile(
-    r"^\s*what(?:'s| is)\s+the\s+weather\s+in\s+[a-z][a-z\s]{1,30}\?\s*$",
+_UNRELATED_FACTUAL_Q_RE = re.compile(
+    r"^\s*(?:what(?:'s| is)|who(?:'s| is)|where(?:'s| is)|when (?:did|was))\s+(?:the\s+)?[a-z]",
     re.IGNORECASE,
 )
-_WEATHER_PROMPT_RE = re.compile(r"\b(weather|forecast|temperature|rain|snow|wind|humidity)\b", re.IGNORECASE)
+_Q_STOPWORDS = frozenset({
+    "what", "whats", "who", "whos", "where", "wheres", "when", "did", "was", "is",
+    "the", "a", "an", "of", "in", "on", "at", "for", "to", "my", "your", "you", "are",
+})
+
+
+def _is_unrelated_factual_question(clean_reply: str, r_words: List[str], u_words: List[str]) -> bool:
+    """Catch canned unrelated factual questions (e.g. 'What is the capital of France?') while keeping clarifications."""
+    if not (clean_reply.endswith("?") and 4 <= len(r_words) <= 12 and _UNRELATED_FACTUAL_Q_RE.match(clean_reply)):
+        return False
+    low = clean_reply.lower()
+    if any(w in low for w in ("your ", " you ", "city are you", "location", "prefer", "want", "need", "which ")):
+        return False
+    r_content = {w for w in r_words if w not in _Q_STOPWORDS}
+    u_content = {w for w in u_words if w not in _Q_STOPWORDS}
+    return bool(r_content and u_content) and not (r_content & u_content)
 
 
 def is_degenerate_prompt_echo(reply: str, user_message: str) -> bool:
@@ -301,8 +316,6 @@ def is_degenerate_prompt_echo(reply: str, user_message: str) -> bool:
         return False
     if _DANGLING_FRAGMENT_START_RE.match(clean_reply):
         return True
-    if _CANNED_UNRELATED_WEATHER_RE.match(clean_reply) and not _WEATHER_PROMPT_RE.search(clean_user):
-        return True
     low_r = clean_reply.lower().strip(" .?!\"'")
     low_u = clean_user.lower().strip(" .?!\"'")
     if not low_r:
@@ -311,6 +324,8 @@ def is_degenerate_prompt_echo(reply: str, user_message: str) -> bool:
     u_words = _WORD_RE.findall(low_u)
     if not (r_words and u_words):
         return False
+    if _is_unrelated_factual_question(clean_reply, r_words, u_words):
+        return True
     if len(r_words) >= 2 and low_r == low_u:
         return True
     if len(r_words) >= 3 and low_r in low_u:

@@ -435,3 +435,48 @@ async def test_round2_hardening_regressions():
     for prompt in ("What is the price of Monero?", "Check BONK price", "Uniswap DAI Polygon"):
         assert "crypto_quote" in select_tool_names_for_turn(HarnessTurnContext(session_id="s", user_message=prompt))
 
+
+@pytest.mark.asyncio
+async def test_round3_hardening_regressions():
+    from app.harness.hooks import _widget_fallback_summary
+    from app.harness.tools.canvas_tools import CanvasUpsertWidgetArgs, _canvas_upsert_widget, canonical_crypto_ref
+
+    # R3-F1: widget answer/overview echoed text is rejected in _widget_fallback_summary
+    ctx = HarnessTurnContext(session_id="s-r3", user_message="Show me my trading bot portfolio performance")
+    w = CommittedWidget(
+        widget_id="dc-1",
+        widget_type="data_card",
+        title="Portfolio",
+        config={"overview": "Show me my trading bot portfolio performance"},
+    )
+    assert _widget_fallback_summary(w, ctx=ctx) == "Updated your canvas with Portfolio."
+
+    # R3-F2 & R3-F3: unrelated factual question rejected; short clarifications preserved; </|DS stripped
+    assert is_degenerate_prompt_echo("What is the capital of France?", "Show me my trading bot portfolio performance") is True
+    assert is_degenerate_prompt_echo("What time?", "Remind me to call Mom") is False
+    assert strip_dangling_tool_markup("Done </|DS") == "Done"
+
+    # R3-F4: _canvas_upsert_widget hydrates exactly once (passes already_hydrated=True to commit)
+    hydrate_calls = 0
+
+    async def fake_hydrate(wtype, cfg, query_hint=""):
+        nonlocal hydrate_calls
+        hydrate_calls += 1
+        return wtype, {**cfg, "coin_id": "bitcoin", "price": 50000.0}
+
+    seen_already_hydrated = []
+
+    async def fake_commit(sid, wtype, cfg, widget_id=None, req_seq=0, user_message="", already_hydrated=False):
+        seen_already_hydrated.append(already_hydrated)
+        return widget_id or "crypto-bitcoin", 'data: {"type":"component"}\n\n', wtype, cfg
+
+    with (
+        patch("app.harness.hydration.hydrate_widget_config", side_effect=fake_hydrate),
+        patch("app.harness.tools.canvas_tools.commit_widget_to_canvas", side_effect=fake_commit),
+    ):
+        await _canvas_upsert_widget(CanvasUpsertWidgetArgs(widget_type="crypto_card", config={"symbol": "BTC"}), ctx)
+    assert hydrate_calls == 1
+    assert seen_already_hydrated == [True]
+    assert canonical_crypto_ref({"coin_id": "dexs:solana:AbC123"}) == "dexs:solana:AbC123"
+
+
