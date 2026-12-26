@@ -51,6 +51,8 @@ class CommittedWidget:
     widget_type: str
     title: str
     config: Dict[str, Any] = field(default_factory=dict)
+    spoken_summary: str = ""
+    turn_complete: bool = False
 
 
 @dataclass
@@ -340,6 +342,8 @@ def _collect_evidence_bits(ctx: HarnessTurnContext) -> List[str]:
 
 
 def _widget_fallback_summary(w: CommittedWidget) -> str:
+    if w.spoken_summary:
+        return w.spoken_summary
     cfg = w.config or {}
     for key in ("answer", "overview"):
         if cfg.get(key):

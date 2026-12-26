@@ -1,3 +1,4 @@
+import asyncio
 import sys
 import app.main as main
 sys.modules[__name__].__dict__.update(main.__dict__)
@@ -36,18 +37,18 @@ async def _backfill_snippets(results: list, top_n: int = 3, min_len: int = 80) -
     if not thin:
         return
 
-    # Snippet backfill uses read_web_page (DNS-pinned safe_public_read_text with
-    # bounded HTML/text streaming and article/main extraction). Keep SSRF pinning
-    # active for every fetched candidate URL.
-    pages = await asyncio.gather(
-        *(read_web_page(r["url"], max_chars=500) for r in thin),
-        return_exceptions=True,
+    # Reuse the shared bounded page-fetch helper so snippet backfill shares
+    # per-URL timeout and partial-result preservation with search enrichment.
+    pages = await fetch_top_result_page_texts(
+        thin,
+        limit=len(thin),
+        max_chars=500,
+        timeout_s=6.0,
+        per_url_timeout_s=5.0,
+        context_label="snippet_backfill",
     )
-    for result, page_res in zip(thin, pages):
-        if isinstance(page_res, BaseException) or not isinstance(page_res, dict) or page_res.get("is_error"):
-            continue
-        page = page_res.get("content") or ""
-        if not page:
+    for result, page in zip(thin, pages):
+        if not isinstance(page, str) or not page:
             continue
         # Keep link text, drop the link targets, collapse whitespace.
         text = _MD_LINK_RE.sub(r"\1", _MD_IMAGE_RE.sub("", page))
@@ -596,7 +597,7 @@ _UNTRUSTED_PAGE_NOTE = (
 )
 
 
-async def read_web_page(url: str, max_chars: int = 6000, offset: int = 0) -> dict:
+async def read_web_page(url: str, max_chars: int = 6000, offset: int = 0, timeout_s: float = 25.0) -> dict:
     """Fetch and extract readable article text via DNS-pinned, size-bounded safe_public_read_text.
 
     Returns a bounded window starting at `offset`; `total_chars`, `has_more`, and
@@ -605,7 +606,7 @@ async def read_web_page(url: str, max_chars: int = 6000, offset: int = 0) -> dic
     """
     client_cls = getattr(getattr(main, "httpx", httpx), "AsyncClient", httpx.AsyncClient)
     try:
-        async with client_cls(follow_redirects=False, timeout=25.0) as client:
+        async with client_cls(follow_redirects=False, timeout=timeout_s) as client:
             code, ctype, body = await safe_public_read_text(client, url, max_bytes=2_097_152, headers={"User-Agent": _BROWSER_UA})
     except Exception as exc:
         logger.warning(f"[SSRF GUARD] read_web_page fetch error for {url!r}: {exc}")

@@ -114,6 +114,30 @@ async def discover_fallback_vllm_model() -> Optional[tuple[str, str]]:
     return None
 
 
+def _extract_json_from_llm_text(src: str) -> Optional[dict]:
+    from app.harness.json_repair import parse_llm_json_object
+
+    if not src or not src.strip():
+        return None
+    parsed, err = parse_llm_json_object(src)
+    if err is None and parsed is not None:
+        return parsed
+    matches = list(re.finditer(r'\{[\s\S]*\}', src))
+    for m in reversed(matches):
+        cand = m.group(0)
+        try:
+            return json.loads(cand)
+        except Exception:
+            end_pos = cand.rfind("}")
+            while end_pos > 0:
+                sub = cand[:end_pos + 1]
+                try:
+                    return json.loads(sub)
+                except Exception:
+                    end_pos = cand.rfind("}", 0, end_pos)
+    return None
+
+
 async def fast_llm_json(instruction: str, max_tokens: int = 1024,
                         endpoint_timeout: Optional[float] = None) -> Optional[dict]:
     """One tool-free completion against the local vLLM, parsed as JSON.
@@ -141,24 +165,6 @@ async def fast_llm_json(instruction: str, max_tokens: int = 1024,
     # tokens returns valid JSON in ~1.2s, and the floor only bought a slower
     # generation on every call on every path.
     token_budget = max_tokens
-
-    def _extract_json(src: str) -> Optional[dict]:
-        if not src or not src.strip():
-            return None
-        matches = list(re.finditer(r'\{[\s\S]*\}', src))
-        for m in reversed(matches):
-            cand = m.group(0)
-            try:
-                return json.loads(cand)
-            except Exception:
-                end_pos = cand.rfind("}")
-                while end_pos > 0:
-                    sub = cand[:end_pos + 1]
-                    try:
-                        return json.loads(sub)
-                    except Exception:
-                        end_pos = cand.rfind("}", 0, end_pos)
-        return None
 
     for target_url in urls:
         try:
@@ -204,9 +210,9 @@ async def fast_llm_json(instruction: str, max_tokens: int = 1024,
                 reasoning = (msg.get("reasoning") or "").strip()
 
                 # Prioritize content, fall back to reasoning if content is empty
-                parsed = _extract_json(content) if content else None
+                parsed = _extract_json_from_llm_text(content) if content else None
                 if parsed is None and reasoning:
-                    parsed = _extract_json(reasoning)
+                    parsed = _extract_json_from_llm_text(reasoning)
 
                 if parsed is not None:
                     return parsed
@@ -303,7 +309,7 @@ async def _fast_multimodal_json(content: list, max_tokens: int = 300,
     contract as fast_llm_json — returns None on any error."""
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(90.0, connect=5.0)) as client:
-            model = _fast_model["name"]
+            model = _fast_model.get("name")
             if not model:
                 resp = await client.get(f"{VLLM_URL}/v1/models")
                 model = resp.json()["data"][0]["id"]
@@ -313,10 +319,15 @@ async def _fast_multimodal_json(content: list, max_tokens: int = 300,
                 "temperature": temperature,
                 "max_tokens": max_tokens,
                 "messages": [{"role": "user", "content": content}],
+                "chat_template_kwargs": dict(NO_THINKING),
             })
-            text = resp.json()["choices"][0]["message"]["content"]
-        match = re.search(r'\{.*\}', text, re.DOTALL)
-        return json.loads(match.group(0)) if match else None
+            msg = (resp.json().get("choices") or [{}])[0].get("message") or {}
+            text = (msg.get("content") or "").strip()
+            reasoning = (msg.get("reasoning") or msg.get("reasoning_content") or "").strip()
+        parsed = _extract_json_from_llm_text(text) if text else None
+        if parsed is None and reasoning:
+            parsed = _extract_json_from_llm_text(reasoning)
+        return parsed
     except Exception as e:
         _fast_model["name"] = None
         logger.warning(f"_fast_multimodal_json failed: {type(e).__name__}: {e}")
