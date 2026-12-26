@@ -294,14 +294,24 @@ _Q_STOPWORDS = frozenset({
 })
 
 
+_PARAM_CLARIFY_WORDS = frozenset({
+    "ticker", "symbol", "date", "time", "city", "location", "address", "recipient",
+    "name", "title", "url", "link", "query", "topic", "amount", "budget", "currency",
+    "coin", "token", "file", "note", "range", "period", "league", "team", "channel",
+    "playlist", "artist", "song", "genre", "company", "stock", "app", "service",
+})
+
+
 def _is_unrelated_factual_question(clean_reply: str, r_words: List[str], u_words: List[str]) -> bool:
     """Catch canned unrelated factual questions (e.g. 'What is the capital of France?') while keeping clarifications."""
     if not (clean_reply.endswith("?") and 4 <= len(r_words) <= 12 and _UNRELATED_FACTUAL_Q_RE.match(clean_reply)):
         return False
     low = clean_reply.lower()
-    if any(w in low for w in ("your ", " you ", "city are you", "location", "prefer", "want", "need", "which ")):
+    if any(w in low for w in ("your ", " you ", "city are you", "prefer", "want", "need", "which ")):
         return False
     r_content = {w for w in r_words if w not in _Q_STOPWORDS}
+    if r_content & _PARAM_CLARIFY_WORDS:
+        return False
     u_content = {w for w in u_words if w not in _Q_STOPWORDS}
     return bool(r_content and u_content) and not (r_content & u_content)
 

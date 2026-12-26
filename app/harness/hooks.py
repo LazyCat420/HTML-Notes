@@ -17,7 +17,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from app.harness.json_repair import is_degenerate_prompt_echo, looks_like_tool_markup
+from app.harness.json_repair import is_degenerate_prompt_echo, looks_like_tool_markup, strip_dangling_tool_markup
 from app.harness.registry import ToolRegistry, ToolSpec
 from app.harness.safety import validate_widget_html_safety
 
@@ -357,21 +357,26 @@ def _collect_evidence_bits(ctx: HarnessTurnContext) -> List[str]:
 
 
 def _widget_fallback_summary(w: CommittedWidget, ctx: Optional[HarnessTurnContext] = None) -> str:
-    def _is_valid(cand: str) -> bool:
+    def _clean_valid(raw: str) -> str:
+        cand = strip_dangling_tool_markup(raw).strip()
         if not cand:
-            return False
+            return ""
         if ctx is None:
-            return not looks_like_tool_markup(cand)
-        return not (_needs_fallback_synthesis(cand, ctx) or is_degenerate_prompt_echo(cand, ctx.user_message))
+            return "" if looks_like_tool_markup(cand) else cand
+        if _needs_fallback_synthesis(cand, ctx) or is_degenerate_prompt_echo(cand, ctx.user_message):
+            return ""
+        return cand
 
-    if w.spoken_summary and _is_valid(w.spoken_summary):
-        return w.spoken_summary
+    if w.spoken_summary:
+        cleaned = _clean_valid(w.spoken_summary)
+        if cleaned:
+            return cleaned
     cfg = w.config or {}
     for key in ("answer", "overview"):
         if cfg.get(key):
-            cand = str(cfg[key]).strip()[:800]
-            if _is_valid(cand):
-                return cand
+            cleaned = _clean_valid(str(cfg[key]).strip()[:800])
+            if cleaned:
+                return cleaned
     if w.widget_type == "mini_music_player":
         label = cfg.get("queueLabel") or cfg.get("genre") or "your music"
         return f"Started playing {label} in the Walkman player."
@@ -410,8 +415,9 @@ async def _synthesize_fallback_reply(ctx: HarnessTurnContext, llm_gateway: Any =
                 temperature=0.2,
                 max_tokens=400,
             )
-            if reply and not _needs_fallback_synthesis(reply, ctx):
-                return reply
+            cleaned_reply = strip_dangling_tool_markup(reply or "").strip()
+            if cleaned_reply and not _needs_fallback_synthesis(cleaned_reply, ctx):
+                return cleaned_reply
         except Exception as e:
             logger.warning("Fallback reply LLM synthesis failed: %s", e)
 

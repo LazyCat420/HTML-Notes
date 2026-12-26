@@ -480,3 +480,20 @@ async def test_round3_hardening_regressions():
     assert canonical_crypto_ref({"coin_id": "dexs:solana:AbC123"}) == "dexs:solana:AbC123"
 
 
+def test_closing_check_regressions():
+    from app.harness.hooks import _widget_fallback_summary
+
+    # R4-F1: missing-parameter clarifications preserved while unrelated trivia rejected
+    assert is_degenerate_prompt_echo("What is the ticker symbol?", "Show me a stock chart") is False
+    assert is_degenerate_prompt_echo("What is the due date?", "Remind me to pay rent") is False
+    assert is_degenerate_prompt_echo("What is the capital of France?", "Show me my trading bot portfolio performance") is True
+
+    # R4-F2: dangling partial DSML opening/closing tags stripped from widget fallback candidates
+    ctx = HarnessTurnContext(session_id="s-r4", user_message="Show me the weather in Seattle")
+    w_close = CommittedWidget(widget_id="w1", widget_type="weather", title="Seattle", config={"overview": "Seattle is rainy today. </|DS"})
+    assert _widget_fallback_summary(w_close, ctx=ctx) == "Seattle is rainy today."
+    w_open = CommittedWidget(widget_id="w2", widget_type="weather", title="Seattle", config={"overview": "Seattle is rainy today. <｜DSM"})
+    assert _widget_fallback_summary(w_open, ctx=ctx) == "Seattle is rainy today."
+
+
+
