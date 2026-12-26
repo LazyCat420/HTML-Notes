@@ -40,6 +40,16 @@ def test_dsml_markup_detection_and_stripping():
     assert tail.startswith("</｜DSML｜")
 
 
+def test_dsml_after_prose_preamble_and_partial_opener_rejected():
+    assert strip_dangling_tool_markup("Let me check.<｜DSML｜function_calls>") == "Let me check."
+    assert strip_dangling_tool_markup("Hello <｜DSM") == "Hello"
+    gw = LLMGateway(las_url="http://las:5591", fallback_endpoints=[])
+    state = {"emitted_any": False, "holding_markup": False, "saw_dsml": False, "held_parts": [], "pending_tail": "", "leading_ws": "", "emitted_text": ""}
+    gw._consume_content_delta("Let me check.<｜DSML｜function_calls>", state, "DeepSeek", "http://dell2")
+    assert state["saw_dsml"] is True
+    assert state["holding_markup"] is True
+
+
 def test_degenerate_prompt_echo_detection_preserves_valid_answers_and_clarifications():
     # Corrupted prompt-echoes & hallucinated unrelated questions -> True
     assert is_degenerate_prompt_echo("'s the weather in Seattle today and this week?", "What is the weather in Seattle today and this week?") is True

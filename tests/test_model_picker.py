@@ -31,6 +31,14 @@ def test_model_dropdown_trusts_server_provider_order():
     assert 'val.provider === "vllm"' not in body
 
 
+def test_model_picker_defaults_to_auto_fastest_local():
+    """Default browser turn omits explicit model pin so server hedging runs automatically."""
+    start = JS.index("async function fetchModels()")
+    body = JS[start:start + 2600]
+    assert 'value: ""' in body and "Auto (Fastest Local)" in body
+    assert "elements.modelSelect.options[0].value" not in JS[JS.index("let provider ="):JS.index("let provider =") + 500]
+
+
 def test_models_endpoint_hides_models_that_cannot_chat():
     """A model the user cannot successfully pick must not be in the list."""
     from tests._sources import HARNESS_GATEWAY_SRC
