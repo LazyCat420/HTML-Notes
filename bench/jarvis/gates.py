@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
-from app.harness.json_repair import looks_like_tool_markup
+from app.harness.json_repair import has_repetitive_line_loop, looks_like_tool_markup
 from app.recipe_text import _QUANTITY_RE, _recipe_bake_is_complete, _substantive_ingredients, _substantive_steps
 
 _PLANNING_LEAK_RE = re.compile(
@@ -72,6 +72,8 @@ def check_universal_gates(parsed: Dict[str, Any], chat_text: str, add: Callable[
         (not chat_clean and not parsed["text"].strip() and not parsed["widgets"])
         or bool(chat_clean and _DEGENERATE_REPLY_RE.match(chat_clean))
         or bool(prose_clean and _DEGENERATE_REPLY_RE.match(prose_clean))
+        or has_repetitive_line_loop(chat_text or "")
+        or has_repetitive_line_loop(parsed.get("answer_prose") or "")
         or bool(chat_clean and not parsed["widgets"] and _SEARCH_FRAGMENT_RE.match(chat_clean))
     )
     bad_sample = chat_clean[:60] if chat_clean else prose_clean[:60]

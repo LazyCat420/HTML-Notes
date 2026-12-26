@@ -7,6 +7,7 @@ deterministically avoids wasted retry loops and blank canvas cards.
 """
 from __future__ import annotations
 
+from collections import Counter
 import json
 import re
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -41,7 +42,12 @@ _TOOL_MARKUP_PATTERNS = (
     r"</?[\s]*[|｜]DSML[|｜]",
     r"\bto=(?:functions|tool)\.[a-zA-Z0-9_.-]+\b",
     r"\(commentary\)\s+code:",
+    r"#\s*Valid\s+channels\s*:\s*analysis\b",
+    r"^\s*#\s*Juice\s*:\s*\d+\s*$",
+    r"\"parameters\"\s*:\s*\{\s*\"properties\"\s*:\s*\{",
+    r"\{\s*\"name\"\s*:\s*\"[a-z][a-z0-9_.-]{1,64}\"\s*,\s*\"description\"\s*:\s*\"[^\"\n]{8,}\"\s*,\s*\"parameters\"\s*:\s*\{",
 )
+_DIVIDER_LINE_RE = re.compile(r"^[-=_*|:\s]+$")
 _DANGLING_FRAGMENT_START_RE = re.compile(r"^(?:'s\b|-[a-z]|[,;:\)\]\}])", re.IGNORECASE)
 _BARE_HTML_TAG_RE = re.compile(r"^(?:</?[a-z][a-z0-9]*(?:\s*/?)>\s*)+$", re.IGNORECASE)
 _META_CONTINUATION_TOKENS = frozenset({
@@ -326,7 +332,7 @@ def looks_like_tool_markup(text: str) -> bool:
         return False
     spans = _protected_code_spans(text)
     for pattern in _TOOL_MARKUP_PATTERNS:
-        for m in re.finditer(pattern, text, re.IGNORECASE):
+        for m in re.finditer(pattern, text, re.IGNORECASE | re.MULTILINE):
             if not _inside_any_span(m.start(), spans):
                 return True
     if _looks_like_tool_json_payload(text):
@@ -341,7 +347,7 @@ def strip_dangling_tool_markup(text: str) -> str:
     spans = _protected_code_spans(text)
     cut_at: Optional[int] = None
     for pattern in _TOOL_MARKUP_PATTERNS:
-        for m in re.finditer(pattern, text, re.IGNORECASE):
+        for m in re.finditer(pattern, text, re.IGNORECASE | re.MULTILINE):
             if not _inside_any_span(m.start(), spans):
                 cut_at = m.start() if cut_at is None else min(cut_at, m.start())
                 break
@@ -428,11 +434,24 @@ def _is_search_query_fragment(clean_reply: str, r_words: List[str], u_words: Lis
     return True
 
 
+def has_repetitive_line_loop(text: str) -> bool:
+    """Detect degenerate generation loops where one non-divider line repeats >= 6 times and >= 40% of lines."""
+    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    if len(lines) < 6:
+        return False
+    counts = Counter(ln for ln in lines if len(ln) >= 3 and not _DIVIDER_LINE_RE.match(ln))
+    if not counts:
+        return False
+    _, top_count = counts.most_common(1)[0]
+    return top_count >= 6 and (top_count / len(lines)) >= 0.4
+
+
 def is_degenerate_prompt_echo(reply: str, user_message: str) -> bool:
-    """Detect corrupted short tool-less replies that merely echo/continue the user prompt."""
-    clean_reply = " ".join((reply or "").split()).strip()
+    """Detect corrupted tool-less replies that echo prompts, leak markup/schemas, or loop degenerately."""
+    raw_reply = reply or ""
+    clean_reply = " ".join(raw_reply.split()).strip()
     clean_user = " ".join((user_message or "").split()).strip()
-    if not clean_reply or looks_like_tool_markup(clean_reply):
+    if not clean_reply or looks_like_tool_markup(raw_reply) or has_repetitive_line_loop(raw_reply):
         return True
     if _BARE_HTML_TAG_RE.match(clean_reply):
         return True

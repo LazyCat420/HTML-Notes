@@ -326,6 +326,15 @@ def _is_fallback_ingredient_bullet(raw: str) -> bool:
     )
 
 
+def _inline_bullet_ingredients(raw: str) -> list[str]:
+    """Extract inline `•`-delimited measured ingredients from a single component line."""
+    if "•" not in raw:
+        return []
+    parts = [part.strip() for part in raw.split("•") if part.strip()]
+    items = [f"• {part}" for part in parts if _is_fallback_ingredient_bullet(f"• {part}")]
+    return items if len(items) >= 2 else []
+
+
 def _structural_recipe_fallback(
     lines: list, need_ingredients: bool, need_steps: bool
 ) -> tuple[list, list]:
@@ -353,8 +362,12 @@ def _structural_recipe_fallback(
             continue
         if in_other or not raw.strip():
             continue
-        if need_ingredients and not in_steps and _BULLET_LINE_RE.match(raw):
-            if _is_fallback_ingredient_bullet(raw):
+        if need_ingredients and not in_steps:
+            inline_items = _inline_bullet_ingredients(raw)
+            if inline_items:
+                fb_ingredients.extend(inline_items)
+                continue
+            if _BULLET_LINE_RE.match(raw) and _is_fallback_ingredient_bullet(raw):
                 fb_ingredients.append(raw.strip())
                 continue
         if need_steps:
