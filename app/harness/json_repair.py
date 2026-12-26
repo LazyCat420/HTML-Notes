@@ -12,13 +12,19 @@ import re
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
-_CODE_BLOCK_RE = re.compile(r"```[\s\S]*?```|`[^`\n]+`")
+_CODE_SPAN_RE = re.compile(r"```[\s\S]*?(?:```|$)|`[^`\n]+`")
 _TOOL_CALL_TAG_RE = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.IGNORECASE | re.DOTALL)
 _UNCLOSED_TOOL_TAG_RE = re.compile(r"<tool_call\b[\s\S]*$", re.IGNORECASE)
+_TRAILING_TOOL_PREFIX_RE = re.compile(r"<tool_c(?:a(?:l(?:l)?)?)?\s*$", re.IGNORECASE)
 _TOOL_MARKUP_PREFIX_RE = re.compile(
     r"^\s*(?:<tool_call\b|```(?:json)?\s*\{\s*\"(?:name|widget_type)\"|\{\s*\"(?:name|widget_type)\")",
     re.IGNORECASE,
 )
+
+
+def _protected_code_spans(text: str) -> List[Tuple[int, int]]:
+    """Spans for closed/unclosed fenced code blocks and inline backticks."""
+    return [m.span() for m in _CODE_SPAN_RE.finditer(text)]
 
 
 def _strip_fences(text: str) -> str:
@@ -197,8 +203,11 @@ def parse_llm_json_object(
         return direct, None
 
     cleaned = _strip_fences(stripped)
-    # Reject valid non-object JSON containers (e.g. stringified arrays) before
-    # span extraction so an array of objects never silently collapses to its first item.
+    # Reject array-shaped input (valid, trailing-comma, or truncated) and other
+    # valid non-object JSON containers before span extraction so an array of
+    # objects never silently collapses to its first item.
+    if cleaned.lstrip().startswith("["):
+        return None, "Arguments must be a JSON object."
     try:
         already_valid = json.loads(cleaned)
     except (json.JSONDecodeError, TypeError, ValueError):
@@ -234,20 +243,30 @@ def parse_llm_json_object(
 
 
 def looks_like_tool_markup(text: str) -> bool:
-    """True if `text` starts with or contains raw tool-call markup that must not stream to chat."""
+    """True if `text` starts with or contains unprotected tool-call markup outside code blocks."""
     if not text:
         return False
-    low = text.lower()
-    if "<tool_call" in low:
-        return True
-    return bool(_TOOL_MARKUP_PREFIX_RE.match(text))
+    spans = _protected_code_spans(text)
+    for m in re.finditer(r"<tool_call\b", text, re.IGNORECASE):
+        if not _inside_any_span(m.start(), spans):
+            return True
+    if _TOOL_MARKUP_PREFIX_RE.match(text):
+        return not _inside_any_span(0, spans) or text.lstrip().startswith("```")
+    return False
 
 
 def strip_dangling_tool_markup(text: str) -> str:
-    """Remove any unclosed `<tool_call...` tail so malformed markup never leaks to chat/TTS."""
-    if not text or "<tool_call" not in text.lower():
+    """Remove unprotected unclosed `<tool_call...` or `<tool_c...` tails while preserving code blocks."""
+    if not text:
         return text
-    return _UNCLOSED_TOOL_TAG_RE.sub("", text).strip()
+    spans = _protected_code_spans(text)
+    for m in re.finditer(r"<tool_call\b", text, re.IGNORECASE):
+        if not _inside_any_span(m.start(), spans):
+            return text[: m.start()].rstrip()
+    tail_m = _TRAILING_TOOL_PREFIX_RE.search(text)
+    if tail_m and not _inside_any_span(tail_m.start(), spans):
+        return text[: tail_m.start()].rstrip()
+    return text
 
 
 def _normalize_inline_tool_payload(payload: Dict[str, Any], idx: int) -> Optional[Dict[str, Any]]:
@@ -287,7 +306,7 @@ def extract_inline_tool_calls(
     """Recover `<tool_call>{...}</tool_call>` blocks outside code blocks and strip them."""
     if not text or "<tool_call" not in text.lower():
         return text, []
-    code_spans = [m.span() for m in _CODE_BLOCK_RE.finditer(text)]
+    code_spans = _protected_code_spans(text)
     calls: List[Dict[str, Any]] = []
 
     def _replace(match: re.Match[str]) -> str:

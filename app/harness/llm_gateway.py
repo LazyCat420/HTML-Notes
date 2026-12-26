@@ -494,8 +494,12 @@ class LLMGateway:
                     yield ev
 
             if state["pending_tail"]:
-                for ev in self._emit_non_ws_delta(state["pending_tail"], state, resolved_model, base):
-                    yield ev
+                tail_text = state["pending_tail"]
+                if not state["in_code_fence"]:
+                    tail_text = strip_dangling_tool_markup(tail_text)
+                if tail_text:
+                    for ev in self._emit_non_ws_delta(tail_text, state, resolved_model, base):
+                        yield ev
             assembled = _finalize_tool_calls(tool_builders)
             if state["held_parts"]:
                 held_text = "".join(state["held_parts"])

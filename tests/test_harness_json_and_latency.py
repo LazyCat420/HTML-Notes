@@ -91,13 +91,14 @@ def test_canvas_upsert_lifts_flattened_fields_and_preserves_malformed_nested_con
             "config": "{not valid json",
         })
 
-    # Stringified JSON array config must fail validation instead of collapsing to item[0] (R2-F1)
-    with pytest.raises(Exception):
-        CanvasUpsertWidgetArgs.model_validate({
-            "widget_type": "checklist",
-            "title": "Shopping",
-            "config": '[{"title":"Milk"},{"title":"Bread"}]',
-        })
+    # Stringified JSON array config (valid or trailing-comma) must fail validation (R2-F1, R3-F1)
+    for bad_array in ('[{"title":"Milk"},{"title":"Bread"}]', '[{"title":"Milk"},{"title":"Bread"},]'):
+        with pytest.raises(Exception):
+            CanvasUpsertWidgetArgs.model_validate({
+                "widget_type": "checklist",
+                "title": "Shopping",
+                "config": bad_array,
+            })
 
 
 def test_trim_spoken_summary_respects_abbreviations_and_word_boundaries():
@@ -297,6 +298,52 @@ async def test_loop_fast_finish_and_canonical_repaired_history_and_two_card_safe
     frames4 = [json.loads(raw[6:]) async for raw in AgentHarness(registry=reg, gateway=gw4).run_turn(ctx4) if raw.startswith("data: ")]
     chunks4 = [f["content"] for f in frames4 if f.get("type") == "chunk"]
     assert chunks4 == ["Done."] and all("<tool_call" not in c for c in chunks4)
+
+
+@pytest.mark.asyncio
+async def test_fenced_tool_examples_are_never_executed_or_stripped_and_incomplete_tag_stripped(monkeypatch):
+    from app import database
+
+    sid = "sess-fenced-examples"
+    database.create_chat_session(sid, "Fenced Examples")
+    reg = register_all_tools()
+    removed_called = {"flag": False}
+
+    async def _fail_if_removed(args, ctx):
+        removed_called["flag"] = True
+        return {"success": True}
+
+    monkeypatch.setattr(reg.get("canvas_remove_widget"), "handler", _fail_if_removed)
+
+    # Truncated unclosed fenced example must NOT execute canvas_remove_widget (R3-F2)
+    truncated_fenced = 'Example:\n```xml\n<tool_call>{"name":"canvas_remove_widget","arguments":{"widget_id":"groceries"}}</tool_call>'
+    gw_trunc = _FakeGateway([[
+        LLMStreamEvent(kind="text_delta", text=truncated_fenced),
+        LLMStreamEvent(kind="finish", finish_reason="length"),
+    ]])
+    ctx_trunc = HarnessTurnContext(session_id=sid, user_message="show example of removing a widget")
+    _ = [f async for f in AgentHarness(registry=reg, gateway=gw_trunc).run_turn(ctx_trunc)]
+    assert removed_called["flag"] is False
+
+    # Complete fenced example + following prose must reach user unchanged (R3-F3)
+    full_fenced = truncated_fenced + "\n```\nAfter the example."
+    gw_full = _FakeGateway([[
+        LLMStreamEvent(kind="text_delta", text=full_fenced),
+        LLMStreamEvent(kind="finish", finish_reason="stop"),
+    ]])
+    ctx_full = HarnessTurnContext(session_id=sid, user_message="show tool call format")
+    frames_full = [json.loads(raw[6:]) async for raw in AgentHarness(registry=reg, gateway=gw_full).run_turn(ctx_full) if raw.startswith("data: ")]
+    chunks_full = "".join(f["content"] for f in frames_full if f.get("type") == "chunk")
+    assert chunks_full == full_fenced and removed_called["flag"] is False
+
+    # Length-truncated incomplete opening tag `<tool_cal` is stripped at end of stream (R3-F4)
+    gw_inc = _FakeGateway([[
+        LLMStreamEvent(kind="text_delta", text="Done. <tool_cal"),
+        LLMStreamEvent(kind="finish", finish_reason="length"),
+    ]])
+    ctx_inc = HarnessTurnContext(session_id=sid, user_message="finish cleanly")
+    frames_inc = [json.loads(raw[6:]) async for raw in AgentHarness(registry=reg, gateway=gw_inc).run_turn(ctx_inc) if raw.startswith("data: ")]
+    assert [f["content"] for f in frames_inc if f.get("type") == "chunk"] == ["Done."]
 
 
 @pytest.mark.asyncio
