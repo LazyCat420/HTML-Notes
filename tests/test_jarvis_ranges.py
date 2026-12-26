@@ -42,6 +42,12 @@ async def test_real_router_forwards_stock_snapshot_range(monkeypatch):
 
     monkeypatch.setattr(cb, "_resolve_ticker", resolve_ticker)
     monkeypatch.setattr(cb, "stock_snapshot", snapshot)
+    for compact in ("3mo", "6mo"):
+        built = await cb.build_router_widget(
+            {"type": "stock", "query": "NVDA", "range": compact}, "sess", f"NVDA chart {compact}")
+        assert built is not None and built[0] == "stock_card"
+        assert calls["snapshot"] == ("NVDA", compact)
+        assert built[2]["range"] == compact
     built = await cb.build_router_widget(
         {"type": "stock", "query": "NVDA", "range": "1y"}, "sess", "NVDA chart 1y")
     assert built is not None and built[0] == "stock_card"
@@ -123,3 +129,32 @@ def test_deepseek_preference_puts_configured_deepseek_first(monkeypatch):
     ordered = m._ordered_fast_llm_urls(prefer="deepseek")
     assert ordered[0] == "http://10.0.0.37:8888", ordered
     assert ordered.index("http://10.0.0.37:8888") < ordered.index("http://10.0.0.30:8000")
+
+
+@pytest.mark.asyncio
+async def test_real_router_cleans_crypto_query_for_canonical_range(monkeypatch):
+    calls = {}
+
+    async def cg_coin(coin_id):
+        calls["coin_id"] = coin_id
+        return {"id": "bitcoin", "name": "Bitcoin", "symbol": "btc", "market_cap_rank": 1}
+
+    async def cg_search(query):
+        calls["search"] = query
+        return []
+
+    async def snapshot(ref, range_="30d"):
+        calls["snapshot"] = (ref, range_)
+        return {"coin_id": ref, "range": range_, "labels": ["Jan"], "values": [1.0]}
+
+    monkeypatch.setattr(cb.cryptolib, "cg_coin", cg_coin)
+    monkeypatch.setattr(cb.cryptolib, "cg_search", cg_search)
+    monkeypatch.setattr(cb, "_crypto_snapshot", snapshot)
+    built = await cb.build_router_widget(
+        {"type": "crypto", "query": "chart of bitcoin over the last three months",
+         "range": "90d"},
+        "sess", "chart of bitcoin over the last three months")
+    assert built is not None and built[0] == "crypto_card"
+    assert calls.get("coin_id") == "bitcoin"
+    assert "search" not in calls
+    assert calls["snapshot"] == ("bitcoin", "90d")

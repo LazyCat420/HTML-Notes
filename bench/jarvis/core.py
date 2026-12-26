@@ -221,9 +221,9 @@ class _ComponentParser(HTMLParser):
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
-        self._stack: List[Tuple[str, bool, bool, bool, bool]] = []
+        self._stack: List[Tuple[str, bool, bool, bool, bool, bool]] = []
         self._skip_depth = 0
-        self._prose_depth = 0
+        self._prose_depth = self._widget_depth = 0
         self._chart_depth = 0
         self._chart_buf: List[str] = []
         self._list_stack: List[Dict[str, Any]] = []
@@ -239,18 +239,16 @@ class _ComponentParser(HTMLParser):
         self.text_parts: List[str] = []
         self.prose_parts: List[str] = []
 
-    def _maybe_widget(self, attrs_d: Dict[str, str], classes: set) -> None:
+    def _maybe_widget(self, attrs_d: Dict[str, str], classes: set) -> bool:
         wid = (attrs_d.get("id") or "").strip()
         wt_attr = (attrs_d.get("data-widget-type") or "").strip()
         classified = classify_canvas_widget(
             wt_attr, attrs_d.get("class") or classes, attrs_d.get("x-data") or ""
         )
-        is_widget = (
-            bool(wt_attr) or bool(classes & _WIDGET_CLASSES)
-            or wid.startswith("widget-") or classified != "custom"
-        )
+        is_widget = (bool(wt_attr) or bool(classes & _WIDGET_CLASSES)
+                     or wid.startswith("widget-") or classified != "custom")
         if not is_widget:
-            return
+            return False
         wtype = classified if classified != "custom" else "widget"
         title = (attrs_d.get("data-widget-title") or attrs_d.get("data-title") or "").strip()
         key = wid or f"__anon_{len(self._widget_order)}"
@@ -262,19 +260,41 @@ class _ComponentParser(HTMLParser):
         else:
             self.widgets[key] = {"id": wid, "type": wtype, "title": title}
             self._widget_order.append(key)
+        return True
+
+    def _record_link(self, attrs_d: Dict[str, str], style_hidden: bool) -> None:
+        href = (attrs_d.get("href") or "").strip()
+        if not href.lower().startswith(("http://", "https://")):
+            return
+        self.links.append(href)
+        if (self._li_depth and not (self._prose_depth or self._skip_depth
+                                    or style_hidden or not self._widget_depth
+                                    or self._li_entries[-1][2])):
+            self.story_links.append(href)
+
+    def _open_list_item(self, tag: str, skip_added: bool) -> Tuple[bool, str]:
+        if tag in ("ul", "ol"):
+            self._list_stack.append({"kind": "ol" if tag == "ol" else "ul", "count": 0})
+        li_added = tag == "li" and bool(self._list_stack) and self._skip_depth == 0 and not skip_added
+        if not li_added:
+            return False, ""
+        ctx = self._list_stack[-1]
+        ctx["count"] += 1
+        in_prose = self._prose_depth > 0
+        self._li_entries.append((ctx["kind"], [], in_prose))
+        self._li_depth += 1
+        if not in_prose:
+            return True, ""
+        return True, (f"{ctx['count']}. " if ctx["kind"] == "ol" else "• ")
 
     def handle_starttag(self, tag: str, attrs: List[Tuple[str, Optional[str]]]) -> None:
         tag = tag.lower()
         attrs_d = {k.lower(): (v or "") for k, v in attrs}
         classes = set(normalize_canvas_classes(attrs_d.get("class") or ""))
         style_hidden = "display:none" in (attrs_d.get("style") or "").replace(" ", "").lower()
-        self._maybe_widget(attrs_d, classes)
+        is_widget = self._maybe_widget(attrs_d, classes)
         if tag == "a":
-            href = (attrs_d.get("href") or "").strip()
-            if href.lower().startswith(("http://", "https://")):
-                self.links.append(href)
-                if self._li_depth > 0:
-                    self.story_links.append(href)
+            self._record_link(attrs_d, style_hidden)
         if tag == "br":
             if self._skip_depth == 0 and self._chart_depth == 0:
                 self.text_parts.append("\n")
@@ -283,6 +303,7 @@ class _ComponentParser(HTMLParser):
             return
         if tag in _VOID_TAGS:
             return
+        self._widget_depth += is_widget
         skip_added = tag in _SKIP_TAGS or style_hidden
         prose_added = "answer-prose" in classes
         if prose_added:
@@ -292,18 +313,7 @@ class _ComponentParser(HTMLParser):
             if self._chart_depth == 0:
                 self._chart_buf = []
             self._chart_depth += 1
-        li_marker = ""
-        if tag in ("ul", "ol"):
-            self._list_stack.append({"kind": "ol" if tag == "ol" else "ul", "count": 0})
-        li_added = tag == "li" and bool(self._list_stack) and self._skip_depth == 0 and not skip_added
-        if li_added:
-            ctx = self._list_stack[-1]
-            ctx["count"] += 1
-            in_prose = self._prose_depth > 0
-            self._li_entries.append((ctx["kind"], [], in_prose))
-            self._li_depth += 1
-            if in_prose:
-                li_marker = f"{ctx['count']}. " if ctx["kind"] == "ol" else "• "
+        li_added, li_marker = self._open_list_item(tag, skip_added)
         if skip_added:
             self._skip_depth += 1
         if tag in _BLOCK_TAGS and self._skip_depth == 0 and self._chart_depth == 0:
@@ -314,7 +324,7 @@ class _ComponentParser(HTMLParser):
             self.text_parts.append(li_marker)
             if self._prose_depth > 0:
                 self.prose_parts.append(li_marker)
-        self._stack.append((tag, skip_added, prose_added, chart_added, li_added))
+        self._stack.append((tag, skip_added, prose_added, chart_added, li_added, is_widget))
 
     def handle_startendtag(self, tag: str, attrs: List[Tuple[str, Optional[str]]]) -> None:
         self.handle_starttag(tag, attrs)
@@ -329,11 +339,12 @@ class _ComponentParser(HTMLParser):
         if idx is None:
             return
         while len(self._stack) > idx:
-            t, skip_added, prose_added, chart_added, li_added = self._stack.pop()
+            t, skip_added, prose_added, chart_added, li_added, widget_added = self._stack.pop()
             if skip_added:
                 self._skip_depth -= 1
             if prose_added:
                 self._prose_depth -= 1
+            self._widget_depth -= widget_added
             if li_added:
                 self._li_depth = max(0, self._li_depth - 1)
                 if self._li_entries:
@@ -420,7 +431,7 @@ def _recipe_material(parsed: Dict[str, Any]) -> Tuple[List[str], List[str]]:
     if ordered and not _substantive_steps(steps):
         steps = ordered
         ingredients = [line for line in ingredients if line not in set(ordered)]
-    if unordered and not (has_step_heading and _substantive_ingredients(ingredients)):
+    if unordered and not has_step_heading and not _substantive_ingredients(ingredients):
         ingredients = unordered
     return ingredients, steps
 

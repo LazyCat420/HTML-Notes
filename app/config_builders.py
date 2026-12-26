@@ -14,7 +14,7 @@ from app.services.search import resolve_google_news_links
 
 # Stock-style asks that have an equivalent CoinGecko window. 6mo is deferred
 # because _CRYPTO_RANGES has no 180-day key.
-_CRYPTO_RANGE_ALIASES = {"5d": "7d", "1mo": "30d", "3mo": "90d"}
+from app.intent_lexicon import CRYPTO_RANGE_ALIASES as _CRYPTO_RANGE_ALIASES
 
 
 def _stock_range_key(range_) -> Optional[str]:
@@ -2017,6 +2017,34 @@ async def build_app_grid_config(query: str = "") -> dict:
     }
 
 
+def _build_music_router_widget(query: str, message: str, mods: dict) -> tuple:
+    """Build the mini music player config for a router 'music' spec."""
+    genre = (query or "").strip() or extract_music_genre(message)
+    if query and not music_query_grounded(query, message):
+        logger.info(f"[ROUTER] music query {query!r} not in {message[:60]!r} — "
+                    f"using the message's own subject")
+        genre = extract_music_genre(message)
+        mods = {}
+    kind = mods.get("kind") if mods.get("kind") in ("genre", "artist") else ""
+    if not kind and genre:
+        kind = resolve_music_kind(genre)
+    return ("mini_music_player", "music",
+            {"genre": genre, "kind": kind, "autoplay": True})
+
+
+def _build_clock_router_widget(query: str, message: str) -> tuple:
+    """Build timer/stopwatch/clock config for a router 'clock' spec."""
+    text = (query or message).lower()
+    if re.search(r"\b(timer|countdown|pomodoro)\b", text):
+        secs = _parse_duration_seconds(query or message) or (
+            25 * 60 if "pomodoro" in text else 60)
+        return ("clock", "clock", {"mode": "countdown", "duration_seconds": secs})
+    if "stopwatch" in text:
+        return ("clock", "clock", {"mode": "stopwatch"})
+    tz = _resolve_timezone(query or message)
+    return ("clock", "clock", {"timezone": tz} if tz else {})
+
+
 async def build_router_widget(spec: dict, session_id: str, message: str,
                               defaults: Optional[dict] = None) -> Optional[tuple]:
     """One router widget spec -> (widget_type, id_prefix, config) ready to spawn,
@@ -2250,34 +2278,7 @@ async def build_router_widget(spec: dict, session_id: str, message: str,
             return None if not cfg else ("image", "image", cfg)
 
         if widget_type == "music":
-            # The router already named the subject (prompt: query = ONLY the
-            # act's name or the style). Re-deriving it from the raw message with
-            # the filler-word stripper is what turned "buckethead instrumental
-            # music" into the mix query "buckethead instrumental", and the old
-            # "lofi" default invented a genre for a bare "play music". Only a
-            # spec WITHOUT a query (follow-up refills, composition) falls back
-            # to the stripper; nothing left = "" = the service's default mix.
-            genre = (query or "").strip() or extract_music_genre(message)
-            # Grounding: the subject must come from what the user typed. The
-            # small router model once copied a prompt example ("buckethead")
-            # into the query for "heavy metal music" (2026-11-03). A query that
-            # shares no word stem with the message is discarded (typo fixes
-            # like "coletrain" -> "Coltrane" keep a shared word or stem).
-            if query and not music_query_grounded(query, message):
-                logger.info(f"[ROUTER] music query {query!r} not in {message[:60]!r} — "
-                            f"using the message's own subject")
-                genre = extract_music_genre(message)
-                mods = {}
-            # kind steers the music-player service's pipeline choice: genre →
-            # LLM/MusicBrainz artist discovery, artist → direct search. When the
-            # router left it out, resolve_music_kind checks the subject against
-            # the MusicBrainz genre list (data, not a heuristic); still unknown
-            # = "" and the widget's genre→artist failover decides.
-            kind = mods.get("kind") if mods.get("kind") in ("genre", "artist") else ""
-            if not kind and genre:
-                kind = resolve_music_kind(genre)
-            return ("mini_music_player", "music",
-                    {"genre": genre, "kind": kind, "autoplay": True})
+            return _build_music_router_widget(query, message, mods)
 
         if widget_type == "answer":
             return ("data_card", "answer", await build_answer_config(query or message))
@@ -2318,15 +2319,7 @@ async def build_router_widget(spec: dict, session_id: str, message: str,
             return ("reminder", "reminder", build_reminder_config(query or message))
 
         if widget_type == "clock":
-            text = (query or message).lower()
-            if re.search(r"\b(timer|countdown|pomodoro)\b", text):
-                secs = _parse_duration_seconds(query or message) or (
-                    25 * 60 if "pomodoro" in text else 60)
-                return ("clock", "clock", {"mode": "countdown", "duration_seconds": secs})
-            if "stopwatch" in text:
-                return ("clock", "clock", {"mode": "stopwatch"})
-            tz = _resolve_timezone(query or message)
-            return ("clock", "clock", {"timezone": tz} if tz else {})
+            return _build_clock_router_widget(query, message)
     except Exception as e:
         logger.warning(f"[ROUTER] build {widget_type!r} failed for {query!r}: {type(e).__name__}: {e}")
         return None

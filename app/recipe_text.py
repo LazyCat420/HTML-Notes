@@ -50,10 +50,11 @@ _STEP_VERB_RE = re.compile(
     r"rinse|preheat|roast|grill|serve|garnish|cover|cool|melt|fold|knead|"
     r"pour|place|transfer|bring|reduce|toss)\b")
 _INGREDIENT_HEADING_RE = re.compile(
-    r"(?i)^\s*(?:>\s*)?(?:#{1,6}\s*)?[*_]*(?:\d+[.)]\s*)?"
+    r"(?i)^\s*(?:>\s*)?(?:#{1,6}\s*)?[*_]*"
     r"(?:(?-i:(?:[A-Z][A-Za-z/&'-]*\s+){1,3}))?"
     r"ingredients?[*_]*\s*(?:\([^)]*\))?[*_]*"
-    r"(?:[^:]*)?(?::\s*(.*))?$")
+    r"(?:(?::\s*|—\s*|-\s+)(.*)"
+    r"|\s+(?:for|of|with|to|makes?|serves?|yield)\b.*)?$")
 _SERVING_INFO_RE = re.compile(
     r"(?i)^\s*\(?\s*(?:serves?|servings?|serving\s+size|yield|makes?|"
     r"enough\s+for|sufficient\s+for)\b|"
@@ -150,6 +151,12 @@ def _recipe_sections(text: str) -> tuple[list, list]:
     numbered_ingredients = False
     for raw in lines:
         ing = _INGREDIENT_HEADING_RE.match(raw)
+        if ing:
+            stripped = re.sub(
+                r"^\s*(?:>\s*)?(?:#{1,6}\s*)?[*_]*(?:\d+[.)]\s*)?", "", raw
+            ).strip("*_ ")
+            if _STEP_VERB_RE.match(stripped):
+                ing = None
         stp = _STEP_HEADING_RE.match(raw)
         md = _MARKDOWN_HEADING_RE.match(raw)
         md_level = len(md.group(1)) if md else 0

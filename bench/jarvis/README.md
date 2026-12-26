@@ -22,7 +22,7 @@ Default prompts:
 
 Quality gates:
 
-- recipe: at least 2 substantive ingredients, 2 substantive steps, 3 distinct
+- recipe: at least 2 substantive ingredients, 3 substantive steps, 2 distinct
   reference links;
 - news: a >=120-char summary, >=3 resolved publisher links (Google News stubs
   do not count), and a data card;

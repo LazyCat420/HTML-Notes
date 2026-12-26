@@ -446,6 +446,27 @@ def test_score_recipe_counts_rendered_bulleted_instructions_as_steps():
     assert _check(result, "steps")["passed"]
 
 
+def test_score_recipe_does_not_count_bulleted_instructions_as_ingredients():
+    card = render_data_card("pizza", {
+        "answer": (
+            "## Instructions\n"
+            "- Preheat the oven to 450 degrees Fahrenheit.\n"
+            "- Shape the dough on a floured surface.\n"
+            "- Bake the pizza until golden brown."
+        ),
+        "items": [
+            {"title": "Pizza Guide", "url": "https://example.com/pizza"},
+            {"title": "Baking Notes", "url": "https://example.com/baking"},
+            {"title": "Oven Tips", "url": "https://example.com/oven"},
+        ],
+    })
+    result = score_quality("give me a pizza recipe", card)
+    assert result["passed"] is False
+    assert result["metrics"]["recipe"]["ingredients"] == 0
+    assert result["metrics"]["recipe"]["steps"] == 3
+    assert not _check(result, "ingredients")["passed"]
+
+
 def _news_html(summary="", links=3, wtype="data_card", stubs=0):
     def url(i):
         if i <= stubs:
@@ -530,6 +551,37 @@ def test_score_news_distinguishes_publisher_links_from_google_stubs():
     assert not _check(all_stub, "links_3")["passed"]
     assert all_stub["metrics"]["publisher_link_count"] == 0
     assert all_stub["metrics"]["stub_link_count"] == 3
+
+
+def test_score_news_ignores_prose_citations_hidden_and_unrelated_list_links():
+    long_summary = (
+        "Today's top stories cover markets, technology and world events in detail. " * 2
+    ).strip()
+    citations = "".join(
+        f'<li><a href="https://news.example/{i}">Citation {i}</a></li>'
+        for i in range(1, 4)
+    )
+    prose_only = f"""
+    <div id="news-1" class="widget-container data-card" data-widget-type="data_card"
+         data-widget-title="News">
+      <div class="answer-prose"><p>{long_summary}</p><ul>{citations}</ul></div>
+    </div>
+    """
+    result = score_quality("news for the day please", prose_only)
+    assert not _check(result, "links_3")["passed"]
+    assert result["metrics"]["publisher_link_count"] == 0
+
+    hidden_and_unrelated = f"""
+    <ul>{citations}</ul>
+    <div id="news-1" class="widget-container data-card" data-widget-type="data_card"
+         data-widget-title="News">
+      <div class="answer-prose"><p>{long_summary}</p></div>
+      <ul style="display:none">{citations}</ul>
+    </div>
+    """
+    hidden = score_quality("news for the day please", hidden_and_unrelated)
+    assert not _check(hidden, "links_3")["passed"]
+    assert hidden["metrics"]["publisher_link_count"] == 0
 
 
 def _chart_html(points=True, wtype="chart", values=None, labels=None, datasets=None):

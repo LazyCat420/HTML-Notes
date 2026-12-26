@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from app import main  # noqa: F401  (load main first: service modules copy its namespace)
+from app import main  # noqa: F401 — load main first: service modules copy its namespace
 from app.harness.hooks import HarnessTurnContext
 from app.harness.tools import trading_tools as TT
 from app.services import search as S

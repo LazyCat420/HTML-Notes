@@ -10,6 +10,16 @@ import re
 from typing import Any, Dict, List, Optional
 
 from app.recipe_text import _text_is_explicit_cooking_request
+from app.intent_lexicon import (
+    CASHTAG_RE,
+    CRYPTO_WORD_RE,
+    EVM_ADDR_RE,
+    KNOWN_CRYPTO_MAJORS,
+    MUSIC_FILLER_WORDS,
+    VALID_SMART_MIXES,
+    extract_music_genre,
+    has_ticker_token as _shared_has_ticker_token,
+)
 
 # ── Compound asks ────────────────────────────────────────────────────────────
 _CONJUNCTION_RE = re.compile(r"\b(?:and|then|also|plus|as\s+well\s+as)\b", re.I)
@@ -105,20 +115,7 @@ MUSIC_SMART_MIX_RE = re.compile(r"\b(?:smart\s*mix|smartmix)\b", re.I)
 MUSIC_FILLER_RE = re.compile(
     r"\b(?:some|any|my|the|a|an|please|now|all|from|of|on|songs?|tracks?|music|"
     r"radio|stations?)\b", re.I)
-SMART_MIX_KEYS = (
-    "morning-mix", "late-night", "flow-state", "rediscovery",
-    "discovery-weekly", "youtube-likes",
-)
-_MUSIC_FILLER_WORDS = frozenset({
-    "add", "show", "open", "play", "create", "pull", "up", "get", "find",
-    "search", "insert", "inject", "spawn", "display", "put", "start", "give",
-    "a", "an", "the", "some", "any", "to", "on", "for", "with", "in", "at",
-    "of", "by", "please", "now", "here", "thanks", "thank", "you", "would",
-    "like", "want", "need", "can", "could", "me", "us", "hey", "hi", "i", "im",
-    "ive", "wanna", "listen", "listening", "hear", "it", "that", "this",
-    "widget", "player", "music", "radio", "song", "songs", "audio", "track",
-    "tracks", "tune", "tunes", "playlist", "station",
-})
+SMART_MIX_KEYS = VALID_SMART_MIXES
 
 
 def smart_mix_match(text: str) -> Optional[str]:
@@ -151,11 +148,6 @@ def playlist_name(rest: str) -> str:
     if not name or name.lower() in {"my", "the", "a", "an", "music", "songs", "favorites"}:
         return ""
     return name
-
-
-def extract_music_genre(query_text: str) -> str:
-    text = re.sub(r"[^\w\s]", "", (query_text or "").lower().strip())
-    return " ".join(word for word in text.split() if word not in _MUSIC_FILLER_WORDS)
 
 
 def music_subject(text: str) -> str:
@@ -248,29 +240,10 @@ NONFIN_CHART_RE = re.compile(
     r"function|equation|math|sine|cosine|sin|cos|tan|salary|rent|debt|savings|"
     r"income|pollution|rainfall|market\s+share|exchange\s+rate|currenc(?:y|ies)|forex)\b",
     re.I)
-CASHTAG_RE = re.compile(r"\$([A-Za-z][A-Za-z0-9]{1,9})\b")
-EVM_ADDR_RE = re.compile(r"\b0x[a-fA-F0-9]{40}\b")
-CRYPTO_WORD_RE = re.compile(
-    r"\b(?:crypto\w*|blockchain|on[\s-]?chain|de[\s-]?fi|web3|memecoin|shitcoin|"
-    r"altcoin|stablecoin|erc[\s-]?20|spl token|bitcoin|btc|ethereum|dogecoin|doge|"
-    r"solana|sol|shiba|shib|pepe|bonk|cardano|ada|ripple|xrp|litecoin|polkadot|"
-    r"avalanche|avax|chainlink|link|uniswap|uni|tether|usdt|usdc|dai|matic|polygon|"
-    r"tron|trx|monero|xmr|dogwifhat|wif|floki|mog|wojak|turbo|brett|degen|toshi)\b",
-    re.I)
 AMBIGUOUS_CRYPTO_SYMBOLS = frozenset({
     "sol", "ada", "link", "uni", "dai", "dot", "atom", "near", "apt", "op",
     "ton", "cro", "sui", "sei", "wif", "mog", "arb", "turbo", "brett", "degen",
     "toshi",
-})
-KNOWN_CRYPTO_MAJORS = frozenset({
-    "bitcoin", "btc", "ethereum", "eth", "ether", "solana", "sol", "dogecoin",
-    "doge", "ripple", "xrp", "cardano", "ada", "litecoin", "ltc", "polkadot",
-    "dot", "avalanche", "avax", "chainlink", "link", "tron", "trx", "polygon",
-    "matic", "shiba", "shib", "shiba inu", "pepe", "uniswap", "uni", "tether",
-    "usdt", "usdc", "dai", "monero", "xmr", "stellar", "xlm", "cosmos", "atom",
-    "bonk", "dogwifhat", "wif", "near", "aptos", "apt", "arbitrum", "arb",
-    "optimism", "op", "bnb", "binance coin", "cronos", "cro", "toncoin", "ton",
-    "sui", "sei", "hbar", "floki", "mog", "brett",
 })
 KNOWN_EQUITY_TICKERS = frozenset({
     "nvda", "tsla", "aapl", "msft", "googl", "goog", "amzn", "meta", "amd",
@@ -284,12 +257,11 @@ KNOWN_CRYPTO_CASHTAGS = frozenset({
     "WIF", "NEAR", "APT", "ARB", "OP", "CRO", "TON", "SUI", "SEI", "HBAR",
     "FLOKI", "MOG", "BRETT", "XLM", "ATOM", "BNB",
 })
-_TICKER_TOKEN_RE = re.compile(r"\b[A-Z]{3,5}\b")
 _TICKER_FILLER = frozenset(
-    "AND ARE CAN CHART CHARTS FOR GET GIVE HOW LAST LATEST MARKET ME MONTH "
-    "MUSIC NEWS NOT PLEASE PLAY PLOT PRICE SHOW SPORTS STOCK THE TODAY TOP "
-    "WEATHER WEEK WHAT YEAR YOU WHY VS YTD ETF IPO GDP CPU RAM API CEO USA "
-    "GBP USD EUR JPY".split())
+    "and are can chart charts for get give how last latest market me month "
+    "music news not please play plot price show sports stock the today top "
+    "weather week what year you why vs ytd etf ipo gdp cpu ram api ceo usa "
+    "gbp usd eur jpy".split())
 
 
 def cashtag_symbols(text: str) -> List[str]:
@@ -349,15 +321,8 @@ def has_crypto_signal(text: str) -> bool:
 
 
 def has_ticker_token(text: str) -> bool:
-    value = text or ""
-    if not value:
-        return False
-    low = value.lower()
-    if any(word in KNOWN_EQUITY_TICKERS for word in re.findall(r"[a-z]+", low)):
-        return True
-    if value.isupper():
-        return False
-    return any(tok not in _TICKER_FILLER for tok in _TICKER_TOKEN_RE.findall(value))
+    return _shared_has_ticker_token(
+        text or "", known_words=KNOWN_EQUITY_TICKERS, filler=_TICKER_FILLER)
 
 
 def chart_asset_kind(text: str) -> Optional[str]:

@@ -151,11 +151,15 @@ def test_classify_chart_requested_range():
     assert skill["skill"] == "chart"
     assert skill["spec_type"] == "stock"
     assert skill["range"] == "1y"
-    # 5d is not a crypto_card range, so defer instead of silently ignoring it.
-    assert js.classify("show me a chart of bitcoin over the last week") is None
+    # Last week maps to the 7d crypto_card tab via the shared alias table.
+    assert js.classify("show me a chart of bitcoin over the last week")["range"] == "7d"
     # Stock months map onto supported crypto_card tabs.
     assert js.classify("chart of bitcoin over the last month")["range"] == "30d"
     assert js.classify("chart of bitcoin over the last 3 months")["range"] == "90d"
+    assert js.classify("chart NVDA 3mo")["range"] == "3mo"
+    assert js.classify("chart NVDA 6mo")["range"] == "6mo"
+    # 6mo has no crypto_card tab, so explicit unsupported ranges still defer.
+    assert js.classify("chart of bitcoin 6mo") is None
     # Explicit windows we do not recognize must defer, not fetch a wrong default.
     assert js.classify("show me a chart of NVDA over the last five years") is None
     assert js.classify("show me a chart of bitcoin over the last 5 years") is None

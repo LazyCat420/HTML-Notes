@@ -1,7 +1,7 @@
 """Regression tests for news and routing acceptance script debug frames."""
 import pytest
 
-import app.main  # noqa: F401  (preserve existing app import order)
+import app.main  # noqa: F401 — preserve existing app import order
 from scripts.news_check import _is_news_debug
 from scripts.routing_eval import route_from_debug, score
 

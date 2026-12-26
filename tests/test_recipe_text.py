@@ -49,3 +49,22 @@ def test_serving_info_is_not_counted_as_an_ingredient():
         "## Ingredients\n- 1 lb chicken\n- 2 cans white beans\n\n"
         "## Steps\n1. Brown the chicken.\n2. Simmer until tender."
     ) is True
+
+
+def test_numbered_steps_mentioning_ingredients_do_not_reset_section():
+    recipe = (
+        "## Ingredients\n- 2 cups flour\n- 1 cup water\n\n"
+        "## Steps\n"
+        "1. Mix ingredients thoroughly.\n"
+        "2. Bake until golden.\n"
+        "3. Serve warm."
+    )
+    assert _recipe_answer_is_substantive(recipe) is True
+    recipe2 = (
+        "## Ingredients\n- 2 cups flour\n- 1 cup water\n\n"
+        "## Steps\n"
+        "1. Combine ingredients in a large bowl until smooth.\n"
+        "2. Knead the dough for ten minutes.\n"
+        "3. Bake until golden."
+    )
+    assert _recipe_answer_is_substantive(recipe2) is True

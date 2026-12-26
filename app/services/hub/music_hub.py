@@ -15,16 +15,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 
-logger = logging.getLogger("html_notes.hub.music")
+from app.intent_lexicon import VALID_SMART_MIXES
 
-VALID_SMART_MIXES = (
-    "morning-mix",
-    "late-night",
-    "flow-state",
-    "rediscovery",
-    "discovery-weekly",
-    "youtube-likes",
-)
+logger = logging.getLogger("html_notes.hub.music")
 
 _CATALOG_TTL_S = 60.0
 
