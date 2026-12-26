@@ -44,6 +44,7 @@ _TOOL_MARKUP_PATTERNS = (
     r"\(commentary\)\s+code:",
     r"#\s*Valid\s+channels\s*:\s*analysis\b",
     r"^\s*#\s*Juice\s*:\s*\d+\s*$",
+    r"#\s*Tools\b[\s\S]{0,600}\bnamespace\s+functions\b",
     r"\"parameters\"\s*:\s*\{\s*\"properties\"\s*:\s*\{",
     r"\{\s*\"name\"\s*:\s*\"[a-z][a-z0-9_.-]{1,64}\"\s*,\s*\"description\"\s*:\s*\"[^\"\n]{8,}\"\s*,\s*\"parameters\"\s*:\s*\{",
 )
@@ -434,9 +435,23 @@ def _is_search_query_fragment(clean_reply: str, r_words: List[str], u_words: Lis
     return True
 
 
+def _strip_protected_code_spans(text: str) -> str:
+    spans = _protected_code_spans(text)
+    if not spans:
+        return text
+    out: List[str] = []
+    pos = 0
+    for start, end in spans:
+        out.append(text[pos:start])
+        pos = end
+    out.append(text[pos:])
+    return "".join(out)
+
+
 def has_repetitive_line_loop(text: str) -> bool:
-    """Detect degenerate generation loops where one non-divider line repeats >= 6 times and >= 40% of lines."""
-    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    """Detect degenerate prose loops where one non-divider line repeats >= 6 times and >= 40% of lines."""
+    prose = _strip_protected_code_spans(text or "")
+    lines = [ln.strip() for ln in prose.splitlines() if ln.strip()]
     if len(lines) < 6:
         return False
     counts = Counter(ln for ln in lines if len(ln) >= 3 and not _DIVIDER_LINE_RE.match(ln))

@@ -139,8 +139,11 @@ _DURATION_ONLY_RE = re.compile(
 _COMPONENT_HEADING_RE = re.compile(
     r"(?i)^\s*(?:>\s*)?(?:#{1,6}\s*)?[*_]*"
     r"(?:for\s+the\s+[a-z][a-z\s/&'-]{1,30}"
-    r"|(?:dough|sauce|toppings?|crust|filling|marinade|batter|glaze|"
-    r"dressing|garnish|base|frosting)(?:\s+[a-z/&'-]+){0,2})"
+    r"|(?:[a-z/&'-]+\s+){0,2}(?:dough|sauce|toppings?|crust|filling|marinade|"
+    r"batter|glaze|dressing|garnish|base|frosting|spices?|seasoning|broth|"
+    r"stock|syrup|cream|mix|rub|paste|salsa|slaw|salad|noodles?|rice|pasta|"
+    r"meat|chicken|beef|pork|tofu|fish|eggs?|veggies?|vegetables?)"
+    r"(?:\s+[a-z/&'-]+){0,2})"
     r"[*_]*\s*(?:\([^)]*\))?[*_]*\s*:?\s*$"
 )
 _STEP_PREFIX_LINE_RE = re.compile(
@@ -226,7 +229,8 @@ def _recipe_inline_entries(match: re.Match, state: str) -> list:
     if not inline:
         return []
     if state == "ingredients":
-        return [part.strip() for part in re.split(r"[,;]", inline) if part.strip()]
+        sep = r"•" if "•" in inline else r"[,;]"
+        return [part.strip() for part in re.split(sep, inline) if part.strip()]
     return [inline]
 
 
@@ -297,6 +301,15 @@ def _consume_ingredient_line(raw: str, state: str, ingredients: list,
         steps.append(raw.strip())
         return "steps", numbered_ingredients
     numbered_ingredients = numbered_ingredients or bool(numbered)
+    if "•" in raw:
+        parts = [part.strip() for part in raw.split("•") if part.strip()]
+        if len(parts) >= 2:
+            if _COMPONENT_HEADING_RE.match(parts[0]) and not _QUANTITY_RE.search(parts[0]):
+                parts = parts[1:]
+            for part in parts:
+                if not _is_ingredient_metadata(_clean_recipe_entry(part)):
+                    ingredients.append(f"• {part}")
+            return state, numbered_ingredients
     if not _is_ingredient_metadata(_clean_recipe_entry(raw)):
         ingredients.append(raw.strip())
     return state, numbered_ingredients
@@ -331,8 +344,12 @@ def _inline_bullet_ingredients(raw: str) -> list[str]:
     if "•" not in raw:
         return []
     parts = [part.strip() for part in raw.split("•") if part.strip()]
+    min_items = 2
+    if len(parts) >= 2 and _COMPONENT_HEADING_RE.match(parts[0]) and not _QUANTITY_RE.search(parts[0]):
+        parts = parts[1:]
+        min_items = 1
     items = [f"• {part}" for part in parts if _is_fallback_ingredient_bullet(f"• {part}")]
-    return items if len(items) >= 2 else []
+    return items if len(items) >= min_items else []
 
 
 def _structural_recipe_fallback(
