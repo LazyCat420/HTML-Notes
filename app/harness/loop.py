@@ -16,6 +16,7 @@ from typing import Any, AsyncGenerator, Dict, List, Optional, Tuple
 
 from app.harness.hooks import HarnessTurnContext, HookPipeline, _needs_fallback_synthesis, _serialize_tool_payload
 from app.harness.json_repair import (
+    clean_spoken_reply,
     extract_inline_tool_calls,
     looks_like_tool_markup,
     offered_tool_names,
@@ -32,7 +33,7 @@ logger = logging.getLogger("html_notes.harness.loop")
 _CANVAS_BLOCK_RE = re.compile(r"<!--CANVAS_HTML_START-->.*?<!--CANVAS_HTML_END-->", re.DOTALL)
 _CANVAS_TAG_RE = re.compile(r"\[Canvas updated[^\]]*\]", re.IGNORECASE)
 _LIVE_FLUSH_THRESHOLD_WITH_TOOLS = 180
-_LIVE_FLUSH_THRESHOLD_FINAL = 40
+_LIVE_FLUSH_THRESHOLD_FINAL = 160
 
 _TOOL_STATUS_RULES: Tuple[Tuple[Tuple[str, ...], str], ...] = (
     (("market_", "stock_", "trading_", "smart_money"), "pulling stored trading & market data…"),
@@ -125,6 +126,55 @@ class _IterationState:
     buffer_flushed: bool = False
     streamed_live: bool = False
     tool_calls: List[Dict[str, Any]] = field(default_factory=list)
+    model: str = ""
+    endpoint: str = ""
+    hedged: bool = False
+    failover_reason: str = ""
+
+
+def _llm_debug_frame(state: _IterationState) -> Optional[str]:
+    if not (state.model or state.endpoint):
+        return None
+    return _sse({
+        "type": "debug",
+        "path": "agent",
+        "harness": "html-notes-in-repo",
+        "llm": {
+            "model": state.model,
+            "endpoint": state.endpoint,
+            "hedged": state.hedged,
+            "failover_reason": state.failover_reason or None,
+        },
+    })
+
+
+def _fast_finish_spoken(
+    ctx: HarnessTurnContext,
+    tool_calls: List[Dict[str, Any]],
+    prev_widgets: int,
+) -> str:
+    """Return cleaned spoken_summary when a clean canvas_upsert_widget batch completes the turn."""
+    batch_records = ctx.tool_history[-len(tool_calls):]
+    if not all(r.tool == "canvas_upsert_widget" for r in batch_records):
+        return ""
+    if any(r.is_error or r.result.get("confirmation_required") for r in batch_records):
+        return ""
+    touched_ids = {
+        str(r.result.get("widget_id") or "")
+        for r in batch_records
+        if isinstance(r.result, dict) and r.result.get("widget_id")
+    }
+    candidates = [
+        w for w in ctx.committed_widgets
+        if (w.widget_id in touched_ids)
+    ] or ctx.committed_widgets[prev_widgets:]
+    spoken = next(
+        (w.spoken_summary for w in reversed(candidates) if w.turn_complete and w.spoken_summary),
+        "",
+    )
+    if spoken and not _needs_fallback_synthesis(spoken, ctx):
+        return clean_spoken_reply(spoken)
+    return ""
 
 
 class AgentHarness:
@@ -193,16 +243,17 @@ class AgentHarness:
         ):
             if ev.kind == "text_delta" and ev.text:
                 state.text_parts.append(ev.text)
+                # While tools are offered, hold prose until the pass ends without tool calls so
+                # mid-turn monologue ("Let me try the screener again...") never leaks to chat.
+                if iter_tools is not None:
+                    state.buffer.append(ev.text)
+                    continue
                 if state.buffer_flushed:
-                    if iter_tools is not None and looks_like_tool_markup("".join(state.text_parts)):
-                        continue
                     state.streamed_live = True
                     yield SSEFormatter.chunk_frame(ev.text)
                     continue
                 state.buffer.append(ev.text)
                 joined_buf = "".join(state.buffer)
-                if iter_tools is not None and looks_like_tool_markup(joined_buf):
-                    continue
                 if len(joined_buf) > threshold:
                     state.buffer_flushed = True
                     state.streamed_live = True
@@ -210,6 +261,11 @@ class AgentHarness:
                     yield SSEFormatter.chunk_frame(joined_buf)
             elif ev.kind == "tool_call" and ev.tool_calls:
                 state.tool_calls = ev.tool_calls
+            elif ev.kind == "finish":
+                state.model = ev.model or state.model
+                state.endpoint = ev.endpoint or state.endpoint
+                state.hedged = bool(ev.hedged)
+                state.failover_reason = ev.failover_reason or state.failover_reason
 
     async def _run_tool_batch(
         self,
@@ -344,35 +400,29 @@ class AgentHarness:
                             iter_text = cleaned_text
                             state.tool_calls = inline_calls
                 if not state.tool_calls:
-                    sanitized = strip_dangling_tool_markup(iter_text).strip()
+                    sanitized = clean_spoken_reply(strip_dangling_tool_markup(iter_text))
                     final_text = "" if looks_like_tool_markup(sanitized) else sanitized
                     buffered_frame, final_streamed_live = self._finalize_buffered_text(state, final_text, ctx)
                     if buffered_frame:
                         yield buffered_frame
+                    dbg = _llm_debug_frame(state)
+                    if dbg:
+                        yield dbg
                     break
 
                 prev_widgets = len(ctx.committed_widgets)
                 async for line in self._handle_tool_calls_step(ctx, messages, iter_text, state.tool_calls):
                     yield line
 
-                # Single-pass fast finish ONLY when the entire batch was canvas_upsert_widget,
-                # had zero errors/confirmations, and explicitly marked turn_complete=True.
-                batch_records = ctx.tool_history[-len(state.tool_calls):]
-                all_widget_calls = all(r.tool == "canvas_upsert_widget" for r in batch_records)
-                batch_clean = not any(
-                    r.is_error or r.result.get("confirmation_required") for r in batch_records
-                )
-                new_widgets = ctx.committed_widgets[prev_widgets:]
-                if all_widget_calls and batch_clean and new_widgets:
-                    spoken = next(
-                        (w.spoken_summary for w in reversed(new_widgets) if w.turn_complete and w.spoken_summary),
-                        "",
-                    )
-                    if spoken and not _needs_fallback_synthesis(spoken, ctx):
-                        final_text = spoken
-                        final_streamed_live = True
-                        yield SSEFormatter.chunk_frame(final_text)
-                        break
+                fast_spoken = _fast_finish_spoken(ctx, state.tool_calls, prev_widgets)
+                if fast_spoken:
+                    final_text = fast_spoken
+                    final_streamed_live = True
+                    yield SSEFormatter.chunk_frame(final_text)
+                    dbg = _llm_debug_frame(state)
+                    if dbg:
+                        yield dbg
+                    break
 
             final_text, synthesized = await self.hooks.post_turn(ctx, final_text, llm_gateway=self.gateway)
             for sse_line in ctx.drain_sse():

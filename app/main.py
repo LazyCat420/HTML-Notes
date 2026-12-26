@@ -1523,10 +1523,8 @@ STOCK_WORD_RE = re.compile(r'\b(stock|stocks|ticker|shares|share price|crypto|na
 
 # ── Crypto fast-lane detection ──────────────────────────────────────────────
 # Deliberately CONSERVATIVE: the deterministic fast lane fires only on strong,
-# unambiguous crypto signals; everything softer ("price of X") falls through to
-# the LLM router, which now knows the crypto/wallet widget types. A cashtag
-# ($PEPE) or a 0x contract is unambiguous; bare "coin"/"token" are NOT included
-# alone because they'd steal non-crypto asks.
+# unambiguous crypto signals; shared canonical pattern lives in app.lib.crypto_patterns.
+from app.lib.crypto_patterns import CRYPTO_WORD_RE
 # Soft signal: "<name> token/coin/memecoin" is how people name a microcap
 # ("jimothy token", "the doge coin"). "coin"/"token" are generic, so this only
 # counts on a SHORT query (a lookup, not a sentence like "explain oauth tokens")

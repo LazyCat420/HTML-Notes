@@ -157,7 +157,11 @@ async def _get_images(args: GetImagesArgs, ctx: HarnessTurnContext) -> Dict[str,
     built = await main.build_image_config(args.query)
     if not built or not built.get("images"):
         return {"query": args.query, "images": [], "count": 0}
-    return {"query": args.query, "title": built.get("title", args.query), "images": built["images"], "count": len(built["images"])}
+    imgs = built["images"]
+    res: Dict[str, Any] = {"query": args.query, "title": built.get("title", args.query), "images": imgs, "count": len(imgs)}
+    if len(imgs) >= 3:
+        res["note"] = "Returned image candidates are ready; mount the image widget now unless you need a different subject."
+    return res
 
 
 _RESEARCH_SPECS = (
