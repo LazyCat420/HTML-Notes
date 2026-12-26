@@ -91,7 +91,7 @@ def _ordered_fast_llm_urls(prefer: Optional[str] = None) -> list[str]:
     env_url = str(os.getenv("VLLM_URL") or "").strip()
     custom = _has_explicit_primary_url()
     shim = _las_shim_url()
-    qwen = "http://10.0.0.30:8000"
+    qwen = _QWEN_DIRECT_URL
     ordered: list[str] = []
     if not custom:
         qwen_configured = qwen in urls
@@ -123,6 +123,9 @@ def _ordered_fast_llm_urls(prefer: Optional[str] = None) -> list[str]:
     return ordered
 
 
+_QWEN_DIRECT_URL = "http://10.0.0.30:8000"
+
+
 def _has_explicit_primary_url() -> bool:
     """True when the operator set VLLM_URL (env or configured) off the default."""
     from app import config as _cfg
@@ -137,7 +140,7 @@ def _has_explicit_primary_url() -> bool:
 def _select_race_candidates(healthy: list[str]) -> list[str]:
     """Pick up to two healthy endpoints, skipping the shim/direct Qwen duplicate."""
     shim = _las_shim_url()
-    qwen = "http://10.0.0.30:8000"
+    qwen = _QWEN_DIRECT_URL
     selected: list[str] = []
     for url in healthy:
         if len(selected) >= 2:
