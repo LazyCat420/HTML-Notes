@@ -719,11 +719,12 @@ async def test_mixed_ticker_comparison_defers_and_lowercase_ticker_resolves(monk
 
     monkeypatch.setattr(main, "build_router_widget", fake_router)
     monkeypatch.setattr(js, "_fallback_to_harness", _fake_harness)
-    resp = await js.try_handle_jarvis_skill(_req("chart NVDA vs Apple"), req_seq=15)
-    assert resp is not None
-    frames = _frames(await _read_response(resp))
-    assert seen == []
-    assert any(f.get("content") == "agent fallback" for f in frames)
+    for mixed in ("chart NVDA vs Apple", "chart nvda and Apple", "chart nvda, Apple"):
+        resp = await js.try_handle_jarvis_skill(_req(mixed), req_seq=15)
+        assert resp is not None
+        frames = _frames(await _read_response(resp))
+        assert seen == [], mixed
+        assert any(f.get("content") == "agent fallback" for f in frames), mixed
 
     async def fake_commit(session_id, widget_type, config, *, req_seq=0, user_message=""):
         return ("s-1", 'data: {"type": "component", "widget_id": "s-1"}\n\n', widget_type, config)

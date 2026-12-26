@@ -135,6 +135,8 @@ def test_real_news_deal_verb_not_treated_as_shopping():
         {"title": "Top court deals setback to merger bid"}) is False
     assert nbh.is_shopping_deals_story(
         {"title": "Top senators deal with looming shutdown"}) is False
+    assert nbh.is_shopping_deals_story(
+        {"title": "EU leaders reach deals on migration and defence"}) is False
 
     for title in (
         "The best deals on laptops this week",
@@ -151,6 +153,8 @@ def test_editor_summary_with_incoherent_subject_not_discarded():
 
     summary = "The candidate's incoherent answer drew criticism from allies."
     assert nbh.is_diagnostic_summary(summary) is False
+    assert nbh.is_diagnostic_summary(
+        "A source described the proposal as incoherent and unworkable.") is False
 
     for bad in (
         "The source text is incoherent.",

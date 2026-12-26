@@ -48,6 +48,11 @@ def test_r1_f15_explicit_music_subjects_preserved():
     ("play the song called Song 2 by Blur", "song 2 by blur"),
     ("play a track named My Way by Frank Sinatra", "my way by frank sinatra"),
     ("play the song named Song 2 by Blur", "song 2 by blur"),
+    ("play the song called Dont Stop Me Now", "dont stop me now"),
+    ("play music by A Tribe Called Quest", "a tribe called quest"),
+    ("play A Tribe Called Quest", "a tribe called quest"),
+    ("play Crazy Little Thing Called Love", "crazy little thing called love"),
+    ("play A Boy Named Sue", "a boy named sue"),
 ])
 def test_r2_f2_explicit_title_boundary_preserves_title_words(prompt, query):
     assert ji.parse_music_intent(prompt) == {"mode": "auto", "query": query}

@@ -449,9 +449,9 @@ def _ordered_instruction_items(prose: str) -> List[str]:
         if _INGREDIENT_HEADING_RE.match(line): in_other = False
         match = _NUMBERED_STEP_LINE_RE.match(line)
         if match and not in_other:
-            item = match.group(1).strip()
-            if _STEP_VERB_RE.match(item):
-                items.append(item)
+            items.append(match.group(1).strip())
+    if not any(_STEP_VERB_RE.match(item) for item in items):
+        return []
     return items
 
 def _recipe_material(parsed: Dict[str, Any],

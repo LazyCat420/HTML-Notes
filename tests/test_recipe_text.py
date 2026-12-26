@@ -237,6 +237,13 @@ def test_bake_completeness_handles_split_oven_steps_prep_only_and_baking_powder(
     )
     assert _recipe_answer_is_substantive(prep_only_time) is False
 
+    cooling_only_time = (
+        "## Ingredients\n- 2 cups flour\n- 1 cup water\n"
+        "## Steps\n1. Preheat oven to 400°F.\n2. Mix flour and water.\n"
+        "3. Bake until golden brown.\n4. Remove from oven and cool for 20 minutes."
+    )
+    assert _recipe_answer_is_substantive(cooling_only_time) is False
+
     pancakes = (
         "## Ingredients\n- 1 cup flour\n- 2 tsp baking powder\n- 1 cup milk\n"
         "## Steps\n1. Whisk flour and baking powder in a bowl.\n"
@@ -259,3 +266,14 @@ def test_score_quality_rejects_numbered_ingredients_without_cooking_steps():
     result = score_quality("pizza recipe", ingredients_only)
     assert result["passed"] is False
     assert result["metrics"]["recipe"]["steps"] == 0
+
+    mixed_verbs = (
+        "<div class=data-card><div class=answer-prose>"
+        "<ul><li>2 cups flour</li><li>1 cup water</li></ul>"
+        "<ol><li>Mix flour and water.</li><li>Let the dough rest.</li>"
+        "<li>Roll out the dough.</li><li>Cook in a hot pan.</li></ol>"
+        "</div><a href=https://a.com>A</a><a href=https://b.com>B</a></div>"
+    )
+    ok = score_quality("pizza recipe", mixed_verbs)
+    assert ok["passed"] is True
+    assert ok["metrics"]["recipe"] == {"ingredients": 2, "steps": 4}

@@ -180,7 +180,13 @@ async def _prepare_canvas_skill(
             from app.jarvis_intent import COMPARE_RE, _equity_symbols
             from app.services.finance import _extract_compare_tickers
             tickers = _extract_compare_tickers(req.message)
-            is_compare = bool(COMPARE_RE.search(req.message))
+            parts = [
+                re.sub(r"\b(?:please|thanks?|thank\s+you|now)\b", "", p, flags=re.I).strip(" .!?")
+                for p in main._COMPARE_SPLIT_RE.split(req.message)
+            ]
+            is_compare = bool(
+                COMPARE_RE.search(req.message) or len([p for p in parts if p]) > 1
+            )
             if is_compare:
                 if len(tickers) < 2:
                     logger.info("jarvis-skill mixed stock comparison deferred")

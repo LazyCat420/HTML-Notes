@@ -264,3 +264,20 @@ def test_score_news_ignores_unrelated_bedtime_stories_card_beside_empty_news():
     assert not _check(result, "summary_120")["passed"]
     assert not _check(result, "links_3")["passed"]
     assert result["metrics"]["publisher_link_count"] == 0
+
+
+def test_score_news_keeps_top_stories_beside_daily_news_and_underscore_ids():
+    from bench.jarvis.news_links import news_story_links, news_widget_indices
+
+    links = news_story_links(
+        [{"type": "data_card", "title": "Daily News"},
+         {"type": "data_card", "title": "Top Stories"}],
+        [[], ["https://a.com", "https://b.com", "https://c.com"]],
+    )
+    assert links == ["https://a.com", "https://b.com", "https://c.com"]
+
+    for w in (
+        {"type": "data_card", "id": "news_card_1", "title": ""},
+        {"type": "data_card", "id": "top_stories_card", "title": ""},
+    ):
+        assert news_widget_indices([w, {"type": "data_card", "title": "Recipe"}]) == [0]
