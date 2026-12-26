@@ -223,6 +223,7 @@ class _ComponentParser(HTMLParser):
         super().__init__(convert_charrefs=True)
         self._stack: List[Tuple[str, bool, bool, bool, bool, str]] = []
         self._widget_types: List[str] = []
+        self._widget_keys: List[str] = []
         self._skip_depth = 0
         self._prose_depth = self._widget_depth = 0
         self._chart_depth = 0
@@ -237,10 +238,11 @@ class _ComponentParser(HTMLParser):
         self._widget_order: List[str] = []
         self.links: List[str] = []
         self.story_links: List[str] = []
+        self.widget_story_links: Dict[str, List[str]] = {}
         self.text_parts: List[str] = []
         self.prose_parts: List[str] = []
 
-    def _maybe_widget(self, attrs_d: Dict[str, str], classes: set) -> str:
+    def _maybe_widget(self, attrs_d: Dict[str, str], classes: set) -> Tuple[str, str]:
         wid = (attrs_d.get("id") or "").strip()
         wt_attr = (attrs_d.get("data-widget-type") or "").strip()
         classified = classify_canvas_widget(
@@ -249,7 +251,7 @@ class _ComponentParser(HTMLParser):
         is_widget = (bool(wt_attr) or bool(classes & _WIDGET_CLASSES)
                      or wid.startswith("widget-") or classified != "custom")
         if not is_widget:
-            return ""
+            return "", ""
         wtype = classified if classified != "custom" else "widget"
         title = (attrs_d.get("data-widget-title") or attrs_d.get("data-title") or "").strip()
         key = wid or f"__anon_{len(self._widget_order)}"
@@ -261,7 +263,7 @@ class _ComponentParser(HTMLParser):
         else:
             self.widgets[key] = {"id": wid, "type": wtype, "title": title}
             self._widget_order.append(key)
-        return wtype
+        return key, wtype
 
     def _record_link(self, attrs_d: Dict[str, str], hidden: bool) -> None:
         href = (attrs_d.get("href") or "").strip()
@@ -269,12 +271,14 @@ class _ComponentParser(HTMLParser):
             return
         self.links.append(href)
         current_widget = self._widget_types[-1] if self._widget_types else ""
+        current_key = self._widget_keys[-1] if self._widget_keys else ""
         is_news_widget = (current_widget in ("data_card", "data_feed", "news", "news_card")
                           or "news" in current_widget)
-        if (is_news_widget and self._li_depth and not (
+        if (is_news_widget and current_key and self._li_depth and not (
                 self._prose_depth or self._skip_depth or hidden
                 or self._li_entries[-1][2])):
             self.story_links.append(href)
+            self.widget_story_links.setdefault(current_key, []).append(href)
 
     def _open_list_item(self, tag: str, skip_added: bool) -> Tuple[bool, str]:
         if tag in ("ul", "ol"):
@@ -297,7 +301,7 @@ class _ComponentParser(HTMLParser):
         classes = set(normalize_canvas_classes(attrs_d.get("class") or ""))
         style_hidden = "display:none" in (attrs_d.get("style") or "").replace(" ", "").lower()
         hidden = style_hidden or "hidden" in attrs_d
-        widget_type = self._maybe_widget(attrs_d, classes)
+        widget_key, widget_type = self._maybe_widget(attrs_d, classes)
         if tag == "a":
             self._record_link(attrs_d, hidden)
         if tag == "br":
@@ -311,6 +315,7 @@ class _ComponentParser(HTMLParser):
         if widget_type:
             self._widget_depth += 1
             self._widget_types.append(widget_type)
+            self._widget_keys.append(widget_key)
         skip_added = tag in _SKIP_TAGS or hidden
         prose_added = "answer-prose" in classes
         if prose_added:
@@ -355,6 +360,7 @@ class _ComponentParser(HTMLParser):
                 self._widget_depth -= 1
                 if self._widget_types:
                     self._widget_types.pop()
+                    self._widget_keys.pop()
             if li_added:
                 self._li_depth = max(0, self._li_depth - 1)
                 if self._li_entries:
@@ -396,11 +402,16 @@ def parse_component_html(html: str) -> Dict[str, Any]:
         parser.close()
     except Exception:  # noqa: BLE001 — malformed component HTML yields partial parse
         pass
-    widgets = [parser.widgets[k] for k in parser._widget_order if k in parser.widgets]
+    widget_keys = [k for k in parser._widget_order if k in parser.widgets]
+    widgets = [parser.widgets[k] for k in widget_keys]
+    widget_story_links = [
+        list(dict.fromkeys(parser.widget_story_links.get(k, []))) for k in widget_keys
+    ]
     return {
         "widgets": widgets,
         "links": list(dict.fromkeys(parser.links)),
         "story_links": list(dict.fromkeys(parser.story_links)),
+        "widget_story_links": widget_story_links,
         "text": _squash_text("".join(parser.text_parts)),
         "answer_prose": _squash_text("".join(parser.prose_parts)),
         "chart_configs": parser.chart_configs,
@@ -445,6 +456,21 @@ def _recipe_material(parsed: Dict[str, Any]) -> Tuple[List[str], List[str]]:
         ingredients = unordered
     return ingredients, steps
 
+_NEWS_WIDGET_TYPES = ("data_card", "data_feed", "news", "news_card")
+
+def _news_story_links(widgets: List[Dict[str, Any]],
+                      widget_story_links: List[List[str]]) -> List[str]:
+    """Story links from selected news widget(s), never pooled across unrelated cards."""
+    types = [str(w.get("type") or "").lower() for w in widgets]
+    eligible = [i for i, t in enumerate(types) if t in _NEWS_WIDGET_TYPES or "news" in t]
+    selected = [i for i in eligible if types[i] in ("data_feed", "news", "news_card")
+                or "news" in types[i]
+                or "news" in f"{widgets[i].get('id') or ''} {widgets[i].get('title') or ''}".lower()]
+    if not selected and len(eligible) == 1:
+        selected = eligible
+    return list(dict.fromkeys(
+        u for i in selected if i < len(widget_story_links) for u in widget_story_links[i]))
+
 def score_quality(prompt: str, component_html: str = "", chat_text: str = "") -> Dict[str, Any]:
     """Pure quality verdict for one prompt from component HTML + chat text."""
     kind = classify_prompt(prompt)
@@ -471,7 +497,7 @@ def score_quality(prompt: str, component_html: str = "", chat_text: str = "") ->
         add("steps", len(stp) >= 3, f"{len(stp)} substantive step entries")
         add("reference_links", len(links) >= 2, f"{len(links)} distinct reference links")
     elif kind == "news":
-        story_links = parsed["story_links"]
+        story_links = _news_story_links(widgets, parsed["widget_story_links"])
         publisher_links = [u for u in story_links if not _is_google_news_stub(u)]
         stub_links = [u for u in story_links if _is_google_news_stub(u)]
         summary = parsed["answer_prose"].strip()

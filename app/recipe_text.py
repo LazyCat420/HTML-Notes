@@ -61,8 +61,10 @@ _SERVING_INFO_RE = re.compile(
     r"^\s*\(?\s*(?:\d+|one|two|three|four|six|eight|twelve)\s+"
     r"(?:pizzas?|servings?|portions?|cookies?|cakes?|people)\b")
 _STEP_HEADING_RE = re.compile(
-    r"(?i)^\s*(?:>\s*)?(?:#{1,6}\s*)?[*_]*(?:steps?|method|instructions?|"
-    r"directions?|preparation)[*_]*\s*:?\s*(.*)$")
+    r"(?i)^\s*(?:>\s*)?(?:#{1,6}\s+(?:\d+[.)]\s+)?"
+    r"|\b\d+[.)]\s+(?=[*_]*(?:steps?|method|instructions?|directions?|"
+    r"preparation)[*_]*\s*(?::|$)))?[*_]*(?:steps?|method|"
+    r"instructions?|directions?|preparation)[*_]*\s*:?\s*(.*)$")
 _OTHER_SECTION_RE = re.compile(
     r"(?i)^\s*(?:>\s*)?(?:#{1,6}\s*)?[*_]*(?:notes?|tips?|nutrition|serves?|"
     r"servings?|yield|source|sources|links?|video|more|equipment)\b")
@@ -158,6 +160,12 @@ def _recipe_sections(text: str) -> tuple[list, list]:
             if _STEP_VERB_RE.match(stripped):
                 ing = None
         stp = _STEP_HEADING_RE.match(raw)
+        # Bare numbered lines inside steps are instructions (e.g.
+        # "1. Gather Ingredients"), never a heading rollback. Explicit
+        # headings (#, bold/italic, quote) do not match this pattern.
+        if state == "steps" and _NUMBERED_STEP_LINE_RE.match(raw):
+            ing = None
+            stp = None
         md = _MARKDOWN_HEADING_RE.match(raw)
         md_level = len(md.group(1)) if md else 0
         if ing or stp:

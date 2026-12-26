@@ -96,12 +96,13 @@ QUANTIFIED_WINDOW_RE = re.compile(
 COMPACT_WINDOW_RE = re.compile(r"\b(\d+)\s*(mo|[hdwmy])\b", re.I)
 DAY_PHRASE_RE = re.compile(r"\b(?:today|24\s*h)\b", re.I)
 TIME_WINDOW_PHRASE_RE = re.compile(
-    rf"(?:\b(?:over|for|in|during)\s+)?(?:\b(?:the\s+)?(?:last|past|previous)\s+)?"
+    rf"(?:\b(?:over|for|in|during)\s+)?(?:\bthe\s+)?"
+    rf"(?:\b(?:last|past|previous)\s+)?"
     rf"(?:\b{_RANGE_QTY}\s*[- ]?\s*{_RANGE_UNIT}\b"
     rf"|\b\d+\s*(?:mo|[hdwmy])\b"
     rf"|\b(?:today|24\s*h)\b"
     rf"|\b(?:ytd|year[- ]to[- ]date|half\s+(?:a\s+)?year|"
-    rf"weeks?|months?|quarters?|years?|decades?)\b)", re.I)
+    rf"hours?|days?|weeks?|months?|quarters?|years?|decades?)\b)", re.I)
 
 # ── Tickers ──────────────────────────────────────────────────────────────────
 _TICKER_TOKEN_RE = re.compile(r"\b[A-Z]{3,5}\b")

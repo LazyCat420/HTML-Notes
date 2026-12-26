@@ -106,7 +106,10 @@ def _requested_range(text: str) -> Optional[str]:
                     return None
                 found.add(value)
             return found.pop() if len(found) == 1 else None
-    if _DAY_PHRASE_RE.search(low):
+    if re.search(r"\bhours?\b", low):
+        return None
+    if _DAY_PHRASE_RE.search(low) or re.search(
+            r"\b(?:last|past|previous)\s+day\b", low):
         return "1d"
     if re.search(r"\bweek\b", low):
         return "5d"
@@ -118,7 +121,7 @@ def _requested_range(text: str) -> Optional[str]:
         return "1mo"
     if re.search(r"\b(?:all[- ]time|max(?:imum)?|since\s+inception|decades?)\b", low):
         return None
-    if re.search(r"\b(?:hours|days|weeks|months|quarters|years)\b", low):
+    if re.search(r"\b(?:days|weeks|months|quarters|years)\b", low):
         return None
     return ""
 def _chart_range(text: str, spec_type: str) -> Optional[str]:

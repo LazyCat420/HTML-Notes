@@ -204,3 +204,52 @@ def test_clean_crypto_query_strips_hyphenated_and_spaced_windows():
         "chart of bitcoin 24 h",
     ):
         assert _clean_crypto_query(phrase) == "bitcoin", phrase
+
+
+def test_clean_crypto_query_strips_articles_and_unquantified_windows():
+    from app.crypto import _clean_crypto_query
+    from app.harness import jarvis_skills as js
+    for phrase in (
+        "chart bitcoin over the last day",
+        "chart bitcoin for the past hour",
+        "chart of bitcoin over the year",
+        "chart of bitcoin over the week",
+        "chart of bitcoin during the quarter",
+    ):
+        assert _clean_crypto_query(phrase) == "bitcoin", phrase
+    assert js._requested_range("chart bitcoin over the last day") == "1d"
+    assert js._requested_range("chart bitcoin for the past hour") is None
+    day_spec = js.classify("chart bitcoin over the last day")
+    assert day_spec is not None and day_spec["range"] == "1d"
+    assert js.classify("chart bitcoin for the past hour") is None
+
+
+@pytest.mark.asyncio
+async def test_real_router_canonical_bitcoin_last_day_fast_path(monkeypatch):
+    calls = {}
+
+    async def cg_coin(coin_id):
+        calls["coin_id"] = coin_id
+        return {"id": "bitcoin", "name": "Bitcoin", "symbol": "btc", "market_cap_rank": 1}
+
+    async def cg_search(query):
+        calls["search"] = query
+        return []
+
+    async def snapshot(ref, range_="30d"):
+        calls["snapshot"] = (ref, range_)
+        return {"coin_id": ref, "range": range_, "labels": ["Jan"], "values": [1.0]}
+
+    monkeypatch.setattr(cb.cryptolib, "cg_coin", cg_coin)
+    monkeypatch.setattr(cb.cryptolib, "cg_search", cg_search)
+    monkeypatch.setattr(cb, "_crypto_snapshot", snapshot)
+    from app.harness import jarvis_skills as js
+    phrase = "chart bitcoin over the last day"
+    spec = js.classify(phrase)
+    assert spec is not None and spec["range"] == "1d"
+    router_spec = {"type": spec["spec_type"], "query": phrase, "range": spec["range"]}
+    built = await cb.build_router_widget(router_spec, "sess", phrase)
+    assert built is not None and built[0] == "crypto_card"
+    assert calls.get("coin_id") == "bitcoin", calls
+    assert "search" not in calls, calls
+    assert calls["snapshot"] == ("bitcoin", "1d"), calls

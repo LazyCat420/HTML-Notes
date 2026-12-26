@@ -79,3 +79,34 @@ def test_numbered_markdown_ingredient_heading_still_valid():
         "3. Serve warm."
     )
     assert _recipe_answer_is_substantive(recipe) is True
+
+
+def test_numbered_step_starting_with_ingredient_word_stays_a_step():
+    recipe = (
+        "## Ingredients\n- 2 cups flour\n- 1 cup water\n\n"
+        "## Steps\n"
+        "1. Gather Ingredients\n"
+        "2. Mix flour and water until smooth.\n"
+        "3. Bake until golden."
+    )
+    assert _recipe_answer_is_substantive(recipe) is True
+
+
+def test_numbered_ingredients_and_steps_headings_both_parse():
+    recipe = (
+        "## 1. Ingredients\n- 2 cups flour\n- 1 cup water\n\n"
+        "## 2. Steps\n"
+        "1. Mix the flour and water.\n"
+        "2. Bake until golden."
+    )
+    assert _recipe_answer_is_substantive(recipe) is True
+
+
+def test_explicit_numbered_ingredient_heading_inside_steps_still_switches():
+    recipe = (
+        "## Steps\n"
+        "1. Mix the flour and water.\n"
+        "2. Knead the dough.\n\n"
+        "## 1. Ingredients\n- 2 cups flour\n- 1 cup water"
+    )
+    assert _recipe_answer_is_substantive(recipe) is True
