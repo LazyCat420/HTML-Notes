@@ -7,11 +7,13 @@ deterministically avoids wasted retry loops and blank canvas cards.
 """
 from __future__ import annotations
 
+from collections import Counter
 import json
 import re
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
+_FENCED_BLOCK_RE = re.compile(r"```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)")
 _CODE_SPAN_RE = re.compile(r"```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]+`")
 _TOOL_CALL_TAG_RE = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.IGNORECASE | re.DOTALL)
 _UNCLOSED_TOOL_TAG_RE = re.compile(r"<tool_call\b[\s\S]*$", re.IGNORECASE)
@@ -41,7 +43,13 @@ _TOOL_MARKUP_PATTERNS = (
     r"</?[\s]*[|｜]DSML[|｜]",
     r"\bto=(?:functions|tool)\.[a-zA-Z0-9_.-]+\b",
     r"\(commentary\)\s+code:",
+    r"#\s*Valid\s+channels\s*:\s*analysis\b",
+    r"^\s*#\s*Juice\s*:\s*\d+\s*$",
+    r"#\s*Tools\b[\s\S]{0,600}\bnamespace\s+functions\b",
+    r"\"parameters\"\s*:\s*\{\s*\"properties\"\s*:\s*\{",
+    r"\{\s*\"name\"\s*:\s*\"[a-z][a-z0-9_.-]{1,64}\"\s*,\s*\"description\"\s*:\s*\"[^\"\n]{8,}\"\s*,\s*\"parameters\"\s*:\s*\{",
 )
+_DIVIDER_LINE_RE = re.compile(r"^[-=_*|:\s]+$")
 _DANGLING_FRAGMENT_START_RE = re.compile(r"^(?:'s\b|-[a-z]|[,;:\)\]\}])", re.IGNORECASE)
 _BARE_HTML_TAG_RE = re.compile(r"^(?:</?[a-z][a-z0-9]*(?:\s*/?)>\s*)+$", re.IGNORECASE)
 _META_CONTINUATION_TOKENS = frozenset({
@@ -320,14 +328,18 @@ def _looks_like_tool_json_payload(text: str) -> bool:
     return has_wtype and has_cfg
 
 
+def _match_overlaps_any_span(start: int, end: int, spans: List[Tuple[int, int]]) -> bool:
+    return any(start < s_end and end > s_start for s_start, s_end in spans)
+
+
 def looks_like_tool_markup(text: str) -> bool:
     """True if `text` starts with or contains unprotected tool-call, Harmony, or DeepSeek DSML markup."""
     if not text:
         return False
     spans = _protected_code_spans(text)
     for pattern in _TOOL_MARKUP_PATTERNS:
-        for m in re.finditer(pattern, text, re.IGNORECASE):
-            if not _inside_any_span(m.start(), spans):
+        for m in re.finditer(pattern, text, re.IGNORECASE | re.MULTILINE):
+            if not _match_overlaps_any_span(m.start(), m.end(), spans):
                 return True
     if _looks_like_tool_json_payload(text):
         return not _inside_any_span(0, spans) or text.lstrip().startswith("```")
@@ -341,14 +353,14 @@ def strip_dangling_tool_markup(text: str) -> str:
     spans = _protected_code_spans(text)
     cut_at: Optional[int] = None
     for pattern in _TOOL_MARKUP_PATTERNS:
-        for m in re.finditer(pattern, text, re.IGNORECASE):
-            if not _inside_any_span(m.start(), spans):
+        for m in re.finditer(pattern, text, re.IGNORECASE | re.MULTILINE):
+            if not _match_overlaps_any_span(m.start(), m.end(), spans):
                 cut_at = m.start() if cut_at is None else min(cut_at, m.start())
                 break
     if cut_at is not None:
         return text[:cut_at].rstrip()
     tail_m = _TRAILING_TOOL_PREFIX_RE.search(text)
-    if tail_m and not _inside_any_span(tail_m.start(), spans):
+    if tail_m and not _match_overlaps_any_span(tail_m.start(), tail_m.end(), spans):
         return text[: tail_m.start()].rstrip()
     return text
 
@@ -428,11 +440,25 @@ def _is_search_query_fragment(clean_reply: str, r_words: List[str], u_words: Lis
     return True
 
 
+def has_repetitive_line_loop(text: str) -> bool:
+    """Detect degenerate prose loops where one non-divider line repeats >= 6 times and >= 40% of lines."""
+    prose = _FENCED_BLOCK_RE.sub("", text or "")
+    lines = [ln.strip() for ln in prose.splitlines() if ln.strip()]
+    if len(lines) < 6:
+        return False
+    counts = Counter(ln for ln in lines if len(ln) >= 3 and not _DIVIDER_LINE_RE.match(ln))
+    if not counts:
+        return False
+    _, top_count = counts.most_common(1)[0]
+    return top_count >= 6 and (top_count / len(lines)) >= 0.4
+
+
 def is_degenerate_prompt_echo(reply: str, user_message: str) -> bool:
-    """Detect corrupted short tool-less replies that merely echo/continue the user prompt."""
-    clean_reply = " ".join((reply or "").split()).strip()
+    """Detect corrupted tool-less replies that echo prompts, leak markup/schemas, or loop degenerately."""
+    raw_reply = reply or ""
+    clean_reply = " ".join(raw_reply.split()).strip()
     clean_user = " ".join((user_message or "").split()).strip()
-    if not clean_reply or looks_like_tool_markup(clean_reply):
+    if not clean_reply or looks_like_tool_markup(raw_reply) or has_repetitive_line_loop(raw_reply):
         return True
     if _BARE_HTML_TAG_RE.match(clean_reply):
         return True

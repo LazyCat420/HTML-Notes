@@ -139,8 +139,11 @@ _DURATION_ONLY_RE = re.compile(
 _COMPONENT_HEADING_RE = re.compile(
     r"(?i)^\s*(?:>\s*)?(?:#{1,6}\s*)?[*_]*"
     r"(?:for\s+the\s+[a-z][a-z\s/&'-]{1,30}"
-    r"|(?:dough|sauce|toppings?|crust|filling|marinade|batter|glaze|"
-    r"dressing|garnish|base|frosting)(?:\s+[a-z/&'-]+){0,2})"
+    r"|(?:[a-z/&'-]+\s+){0,2}(?:dough|sauce|toppings?|crust|filling|marinade|"
+    r"batter|glaze|dressing|garnish|base|frosting|spices?|seasoning|broth|"
+    r"stock|syrup|cream|mix|rub|paste|salsa|slaw|salad|noodles?|rice|pasta|"
+    r"meat|chicken|beef|pork|tofu|fish|eggs?|veggies?|vegetables?)"
+    r"(?:\s+[a-z/&'-]+){0,2})"
     r"[*_]*\s*(?:\([^)]*\))?[*_]*\s*:?\s*$"
 )
 _STEP_PREFIX_LINE_RE = re.compile(
@@ -226,7 +229,9 @@ def _recipe_inline_entries(match: re.Match, state: str) -> list:
     if not inline:
         return []
     if state == "ingredients":
-        return [part.strip() for part in re.split(r"[,;]", inline) if part.strip()]
+        cleaned = re.sub(r"^\s*[-*•]\s*", "", inline)
+        sep = r"•" if "•" in cleaned else r"[,;]"
+        return [part.strip() for part in re.split(sep, cleaned) if part.strip()]
     return [inline]
 
 
@@ -297,6 +302,16 @@ def _consume_ingredient_line(raw: str, state: str, ingredients: list,
         steps.append(raw.strip())
         return "steps", numbered_ingredients
     numbered_ingredients = numbered_ingredients or bool(numbered)
+    if "•" in raw:
+        has_leading_label = not raw.lstrip().startswith("•")
+        parts = [part.strip() for part in raw.split("•") if part.strip()]
+        if len(parts) >= 2:
+            if has_leading_label and _COMPONENT_HEADING_RE.match(parts[0]) and not _QUANTITY_RE.search(parts[0]):
+                parts = parts[1:]
+            for part in parts:
+                if not _is_ingredient_metadata(_clean_recipe_entry(part)):
+                    ingredients.append(f"• {part}")
+            return state, numbered_ingredients
     if not _is_ingredient_metadata(_clean_recipe_entry(raw)):
         ingredients.append(raw.strip())
     return state, numbered_ingredients
@@ -326,6 +341,20 @@ def _is_fallback_ingredient_bullet(raw: str) -> bool:
     )
 
 
+def _inline_bullet_ingredients(raw: str) -> list[str]:
+    """Extract inline `•`-delimited measured ingredients from a single component line."""
+    if "•" not in raw:
+        return []
+    has_leading_label = not raw.lstrip().startswith("•")
+    parts = [part.strip() for part in raw.split("•") if part.strip()]
+    min_items = 2
+    if has_leading_label and len(parts) >= 2 and _COMPONENT_HEADING_RE.match(parts[0]) and not _QUANTITY_RE.search(parts[0]):
+        parts = parts[1:]
+        min_items = 1
+    items = [f"• {part}" for part in parts if _is_fallback_ingredient_bullet(f"• {part}")]
+    return items if len(items) >= min_items else []
+
+
 def _structural_recipe_fallback(
     lines: list, need_ingredients: bool, need_steps: bool
 ) -> tuple[list, list]:
@@ -353,8 +382,12 @@ def _structural_recipe_fallback(
             continue
         if in_other or not raw.strip():
             continue
-        if need_ingredients and not in_steps and _BULLET_LINE_RE.match(raw):
-            if _is_fallback_ingredient_bullet(raw):
+        if need_ingredients and not in_steps:
+            inline_items = _inline_bullet_ingredients(raw)
+            if inline_items:
+                fb_ingredients.extend(inline_items)
+                continue
+            if _BULLET_LINE_RE.match(raw) and _is_fallback_ingredient_bullet(raw):
                 fb_ingredients.append(raw.strip())
                 continue
         if need_steps:

@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
-from app.harness.json_repair import looks_like_tool_markup
+from app.harness.json_repair import has_repetitive_line_loop, looks_like_tool_markup
 from app.recipe_text import _QUANTITY_RE, _recipe_bake_is_complete, _substantive_ingredients, _substantive_steps
 
 _PLANNING_LEAK_RE = re.compile(
@@ -57,6 +57,16 @@ def substantive_prose_chars(parsed: Dict[str, Any], chat_text: str, wtypes: List
     return best
 
 
+def _is_degenerate_reply(parsed: Dict[str, Any], chat_text: str, chat_clean: str, prose_clean: str) -> bool:
+    if not chat_clean and not parsed["text"].strip() and not parsed["widgets"]:
+        return True
+    if (chat_clean and _DEGENERATE_REPLY_RE.match(chat_clean)) or (prose_clean and _DEGENERATE_REPLY_RE.match(prose_clean)):
+        return True
+    if has_repetitive_line_loop(chat_text or "") or has_repetitive_line_loop(parsed.get("answer_prose") or ""):
+        return True
+    return bool(chat_clean and not parsed["widgets"] and _SEARCH_FRAGMENT_RE.match(chat_clean))
+
+
 def check_universal_gates(parsed: Dict[str, Any], chat_text: str, add: Callable[[str, bool, str], None]) -> None:
     combined = "\n".join(x for x in (chat_text or "", parsed["text"] or "") if x)
     has_markup_leak = looks_like_tool_markup(chat_text or "") or looks_like_tool_markup(parsed["text"] or "")
@@ -68,12 +78,7 @@ def check_universal_gates(parsed: Dict[str, Any], chat_text: str, add: Callable[
 
     chat_clean = _clean_inline(chat_text)
     prose_clean = _clean_inline(parsed.get("answer_prose") or "")
-    bad_reply = (
-        (not chat_clean and not parsed["text"].strip() and not parsed["widgets"])
-        or bool(chat_clean and _DEGENERATE_REPLY_RE.match(chat_clean))
-        or bool(prose_clean and _DEGENERATE_REPLY_RE.match(prose_clean))
-        or bool(chat_clean and not parsed["widgets"] and _SEARCH_FRAGMENT_RE.match(chat_clean))
-    )
+    bad_reply = _is_degenerate_reply(parsed, chat_text, chat_clean, prose_clean)
     bad_sample = chat_clean[:60] if chat_clean else prose_clean[:60]
     add("no_degenerate_reply", not bad_reply, f"degenerate reply: {bad_sample!r}" if bad_reply else "ok")
 

@@ -19,6 +19,7 @@ from app.harness.json_repair import (
     clean_spoken_reply,
     could_be_incomplete_tool_json,
     extract_inline_tool_calls,
+    has_repetitive_line_loop,
     looks_like_tool_markup,
     offered_tool_names,
     parse_llm_json_object,
@@ -242,6 +243,7 @@ class AgentHarness:
             temperature=0.2,
             max_tokens=max_tokens,
             thinking=thinking,
+            validate_full=(iter_tools is None),
         ):
             if ev.kind == "text_delta" and ev.text:
                 state.text_parts.append(ev.text)
@@ -259,6 +261,7 @@ class AgentHarness:
                 if (
                     len(joined_buf) > threshold
                     and not looks_like_tool_markup(joined_buf)
+                    and not has_repetitive_line_loop(joined_buf)
                     and not could_be_incomplete_tool_json(joined_buf)
                 ):
                     state.buffer_flushed = True
@@ -340,7 +343,7 @@ class AgentHarness:
         yield _sse({"type": "status", "message": "composing answer…", "phase": "composing"})
 
     def _finalize_buffered_text(self, state: _IterationState, final_text: str, ctx: HarnessTurnContext) -> Tuple[Optional[str], bool]:
-        if not final_text or looks_like_tool_markup(final_text):
+        if not final_text or looks_like_tool_markup(final_text) or has_repetitive_line_loop(final_text):
             return None, state.streamed_live
         if state.buffer and not state.streamed_live and not _needs_fallback_synthesis(final_text, ctx):
             return SSEFormatter.chunk_frame(final_text), True
@@ -417,7 +420,7 @@ class AgentHarness:
                             state.tool_calls = inline_calls
                 if not state.tool_calls:
                     sanitized = clean_spoken_reply(strip_dangling_tool_markup(iter_text))
-                    final_text = "" if looks_like_tool_markup(sanitized) else sanitized
+                    final_text = "" if (looks_like_tool_markup(sanitized) or has_repetitive_line_loop(sanitized)) else sanitized
                     buffered_frame, final_streamed_live = self._finalize_buffered_text(state, final_text, ctx)
                     if buffered_frame:
                         yield buffered_frame

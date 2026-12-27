@@ -1,12 +1,7 @@
 """Stateless local LLM gateway for html-notes's in-repo harness.
 
-Routes all chat completions through `lazy-agent-service`'s pooled OpenAI-compatible
-`/vllm-shim/<provider>` endpoint first (which handles multi-box health checks,
-sticky failover across goldspark/dellbox1/dellbox2/jetson, and telemetry), with
-direct local `VLLM_ENDPOINTS` failover if `lazy-agent-service` is unreachable.
-
-Zero cloud models. Zero hardcoded model IDs — every endpoint discovers its active
-model dynamically from `GET /v1/models` (cached with short TTL).
+Routes chat completions through `lazy-agent-service`'s pooled `/vllm-shim/<provider>`
+endpoint first, with direct local `VLLM_ENDPOINTS` failover and dynamic `/v1/models` discovery.
 """
 from __future__ import annotations
 
@@ -23,12 +18,9 @@ import httpx
 
 from app.harness.hedging import NO_ENDPOINT_ERROR, run_hedged_attempts
 from app.harness.json_repair import (
-    extract_inline_tool_calls,
-    is_degenerate_prompt_echo,
-    is_position_in_code_span,
-    is_position_in_open_code_span,
-    offered_tool_names,
-    strip_dangling_tool_markup,
+    extract_inline_tool_calls, has_repetitive_line_loop, is_degenerate_prompt_echo,
+    is_position_in_code_span, is_position_in_open_code_span, looks_like_tool_markup,
+    offered_tool_names, strip_dangling_tool_markup,
 )
 from app.presentation.sse.parse import parse_sse_data_line
 
@@ -646,10 +638,13 @@ class LLMGateway:
                     has_tools = True
         except LLMGatewayError as e:
             raise _RetryableEndpointError(str(e)) from e
-        if not has_tools and payload.get("tools"):
+        if not has_tools:
             joined = "".join(text_parts).strip()
-            if is_degenerate_prompt_echo(joined, user_message):
-                raise _RetryableEndpointError(f"{base} ({resolved_model}) returned degenerate prompt-echo/markup without tool calls: {joined[:80]!r}")
+            if payload.get("tools"):
+                if is_degenerate_prompt_echo(joined, user_message):
+                    raise _RetryableEndpointError(f"{base} ({resolved_model}) returned degenerate prompt-echo/markup without tool calls")
+            elif looks_like_tool_markup(joined) or has_repetitive_line_loop(joined):
+                raise _RetryableEndpointError(f"{base} ({resolved_model}) leaked markup or repetition loop on final pass")
         return events
 
     async def stream_chat(
@@ -662,6 +657,7 @@ class LLMGateway:
         temperature: float = 0.25,
         max_tokens: int = 2048,
         thinking: bool = False,
+        validate_full: bool = False,
     ) -> AsyncIterator[LLMStreamEvent]:
         """Stream an OpenAI-compatible chat completion with hedged dual-box failover on tool passes."""
         explicit_model = model.strip() if isinstance(model, str) and is_chat_capable_model(model) else None
@@ -698,8 +694,12 @@ class LLMGateway:
                     temperature=temperature, max_tokens=max_tokens, thinking=thinking,
                 )
                 try:
-                    async for ev in self._stream_single_base(client, base, resolved_model, payload):
-                        yield ev
+                    if validate_full:
+                        for ev in await self._collect_validated_attempt(client, base, resolved_model, payload, user_msg):
+                            yield ev
+                    else:
+                        async for ev in self._stream_single_base(client, base, resolved_model, payload):
+                            yield ev
                     return
                 except _RetryableEndpointError as e:
                     last_error = str(e)
@@ -721,7 +721,7 @@ class LLMGateway:
         parts: List[str] = []
         async for ev in self.stream_chat(
             messages, tools=None, model=model, provider=provider,
-            temperature=temperature, max_tokens=max_tokens, thinking=False,
+            temperature=temperature, max_tokens=max_tokens, thinking=False, validate_full=True,
         ):
             if ev.kind == "text_delta" and ev.text:
                 parts.append(ev.text)
