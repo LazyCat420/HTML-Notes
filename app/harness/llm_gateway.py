@@ -642,9 +642,9 @@ class LLMGateway:
             joined = "".join(text_parts).strip()
             if payload.get("tools"):
                 if is_degenerate_prompt_echo(joined, user_message):
-                    raise _RetryableEndpointError(f"{base} ({resolved_model}) returned degenerate prompt-echo/markup without tool calls: {joined[:80]!r}")
+                    raise _RetryableEndpointError(f"{base} ({resolved_model}) returned degenerate prompt-echo/markup without tool calls")
             elif looks_like_tool_markup(joined) or has_repetitive_line_loop(joined):
-                raise _RetryableEndpointError(f"{base} ({resolved_model}) leaked markup or repetition loop on final pass: {joined[:80]!r}")
+                raise _RetryableEndpointError(f"{base} ({resolved_model}) leaked markup or repetition loop on final pass")
         return events
 
     async def stream_chat(

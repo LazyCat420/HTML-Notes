@@ -229,8 +229,9 @@ def _recipe_inline_entries(match: re.Match, state: str) -> list:
     if not inline:
         return []
     if state == "ingredients":
-        sep = r"•" if "•" in inline else r"[,;]"
-        return [part.strip() for part in re.split(sep, inline) if part.strip()]
+        cleaned = re.sub(r"^\s*[-*•]\s*", "", inline)
+        sep = r"•" if "•" in cleaned else r"[,;]"
+        return [part.strip() for part in re.split(sep, cleaned) if part.strip()]
     return [inline]
 
 
@@ -302,9 +303,10 @@ def _consume_ingredient_line(raw: str, state: str, ingredients: list,
         return "steps", numbered_ingredients
     numbered_ingredients = numbered_ingredients or bool(numbered)
     if "•" in raw:
+        has_leading_label = not raw.lstrip().startswith("•")
         parts = [part.strip() for part in raw.split("•") if part.strip()]
         if len(parts) >= 2:
-            if _COMPONENT_HEADING_RE.match(parts[0]) and not _QUANTITY_RE.search(parts[0]):
+            if has_leading_label and _COMPONENT_HEADING_RE.match(parts[0]) and not _QUANTITY_RE.search(parts[0]):
                 parts = parts[1:]
             for part in parts:
                 if not _is_ingredient_metadata(_clean_recipe_entry(part)):
@@ -343,9 +345,10 @@ def _inline_bullet_ingredients(raw: str) -> list[str]:
     """Extract inline `•`-delimited measured ingredients from a single component line."""
     if "•" not in raw:
         return []
+    has_leading_label = not raw.lstrip().startswith("•")
     parts = [part.strip() for part in raw.split("•") if part.strip()]
     min_items = 2
-    if len(parts) >= 2 and _COMPONENT_HEADING_RE.match(parts[0]) and not _QUANTITY_RE.search(parts[0]):
+    if has_leading_label and len(parts) >= 2 and _COMPONENT_HEADING_RE.match(parts[0]) and not _QUANTITY_RE.search(parts[0]):
         parts = parts[1:]
         min_items = 1
     items = [f"• {part}" for part in parts if _is_fallback_ingredient_bullet(f"• {part}")]

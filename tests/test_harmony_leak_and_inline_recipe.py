@@ -230,3 +230,78 @@ def test_fenced_repeated_grid_not_flagged_as_loop() -> None:
     parsed = {"text": "", "answer_prose": "", "widgets": []}
     check_universal_gates(parsed, grid_reply, lambda name, ok, detail: checks.__setitem__(name, (ok, detail)))
     assert checks["no_degenerate_reply"][0] is True
+
+
+@pytest.mark.asyncio
+async def test_exhausted_endpoints_never_leak_rejected_text_in_sse_error(monkeypatch) -> None:
+    from app import database
+    from app.harness.hooks import HarnessTurnContext
+    from app.harness.loop import AgentHarness
+    from app.harness.registry import ToolRegistry
+
+    gw_mod.reset_caches()
+    secret_opening = "# Valid channels: analysis, commentary, final. SECRET_HARMONY_HEADER"
+    leaked_reply = f"{secret_opening}\n\n" + "\n".join(["# Juice: 128"] * 8)
+
+    class _FakeResp:
+        status_code = 200
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        async def aiter_lines(self):
+            yield f"data: {json.dumps({'choices': [{'delta': {'content': leaked_reply}, 'finish_reason': 'stop'}]})}"
+            yield "data: [DONE]"
+
+    class _FakeClient:
+        def __init__(self, *a, **kw) -> None: pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        async def get(self, url, **kw):
+            return type("_R", (), {"status_code": 200, "json": lambda self: {"data": [{"id": "DeepSeek-Only"}]}})()
+        def stream(self, method, url, **kw):
+            return _FakeResp()
+
+    monkeypatch.setattr(gw_mod.httpx, "AsyncClient", _FakeClient)
+    sid = "sess-exhausted-leak-redaction"
+    database.create_chat_session(sid, "Leak Redaction Test")
+    gw = gw_mod.LLMGateway(las_url="http://only.local:5591", fallback_endpoints=[])
+    loop = AgentHarness(registry=ToolRegistry(), gateway=gw)
+    ctx = HarnessTurnContext(session_id=sid, user_message="summarize the recipe", max_iterations=1)
+    frames = [line async for line in loop.run_turn(ctx)]
+    joined_frames = "\n".join(frames)
+    assert '"type": "error"' in joined_frames
+    assert "SECRET_HARMONY_HEADER" not in joined_frames
+    assert "# Valid channels:" not in joined_frames
+    assert "# Juice: 128" not in joined_frames
+
+
+def test_tools_heading_before_fenced_namespace_not_flagged_or_stripped() -> None:
+    doc = "# Tools\n\n```ts\nnamespace functions { }\n```"
+    assert looks_like_tool_markup(doc) is False
+    assert strip_dangling_tool_markup(doc) == doc
+
+
+def test_leading_bullet_ingredient_not_dropped_as_component_heading() -> None:
+    recipe = "Ingredients:\n• Rice • Water\nMethod\n1. Mix everything in a bowl.\n2. Cook in a skillet until golden."
+    ing, steps = _recipe_sections(recipe)
+    cleaned = _substantive_ingredients(ing)
+    assert cleaned == ["Rice", "Water"]
+    assert len(_substantive_steps(steps)) == 2
+    assert _recipe_answer_is_substantive(recipe) is True
+
+
+def test_single_leading_bullet_preserves_comma_ingredient_splitting() -> None:
+    recipe = "Ingredients: • 2 eggs, 1 cup flour, 1 cup milk\nMethod\n1. Mix everything in a bowl.\n2. Cook in a skillet until golden."
+    ing, steps = _recipe_sections(recipe)
+    cleaned = _substantive_ingredients(ing)
+    assert cleaned == ["2 eggs", "1 cup flour", "1 cup milk"]
+    assert len(_substantive_steps(steps)) == 2
+    assert _recipe_answer_is_substantive(recipe) is True
+
+
+def test_distinct_inline_code_commands_not_flagged_as_loop() -> None:
+    cmds = "\n".join(f"- Use `git {x}`" for x in "add status log push diff pull".split())
+    assert has_repetitive_line_loop(cmds) is False
+    checks: dict[str, tuple[bool, str]] = {}
+    parsed = {"text": "", "answer_prose": "", "widgets": []}
+    check_universal_gates(parsed, cmds, lambda name, ok, detail: checks.__setitem__(name, (ok, detail)))
+    assert checks["no_degenerate_reply"][0] is True

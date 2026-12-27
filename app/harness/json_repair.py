@@ -13,6 +13,7 @@ import re
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
+_FENCED_BLOCK_RE = re.compile(r"```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)")
 _CODE_SPAN_RE = re.compile(r"```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]+`")
 _TOOL_CALL_TAG_RE = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.IGNORECASE | re.DOTALL)
 _UNCLOSED_TOOL_TAG_RE = re.compile(r"<tool_call\b[\s\S]*$", re.IGNORECASE)
@@ -327,6 +328,10 @@ def _looks_like_tool_json_payload(text: str) -> bool:
     return has_wtype and has_cfg
 
 
+def _match_overlaps_any_span(start: int, end: int, spans: List[Tuple[int, int]]) -> bool:
+    return any(start < s_end and end > s_start for s_start, s_end in spans)
+
+
 def looks_like_tool_markup(text: str) -> bool:
     """True if `text` starts with or contains unprotected tool-call, Harmony, or DeepSeek DSML markup."""
     if not text:
@@ -334,7 +339,7 @@ def looks_like_tool_markup(text: str) -> bool:
     spans = _protected_code_spans(text)
     for pattern in _TOOL_MARKUP_PATTERNS:
         for m in re.finditer(pattern, text, re.IGNORECASE | re.MULTILINE):
-            if not _inside_any_span(m.start(), spans):
+            if not _match_overlaps_any_span(m.start(), m.end(), spans):
                 return True
     if _looks_like_tool_json_payload(text):
         return not _inside_any_span(0, spans) or text.lstrip().startswith("```")
@@ -349,13 +354,13 @@ def strip_dangling_tool_markup(text: str) -> str:
     cut_at: Optional[int] = None
     for pattern in _TOOL_MARKUP_PATTERNS:
         for m in re.finditer(pattern, text, re.IGNORECASE | re.MULTILINE):
-            if not _inside_any_span(m.start(), spans):
+            if not _match_overlaps_any_span(m.start(), m.end(), spans):
                 cut_at = m.start() if cut_at is None else min(cut_at, m.start())
                 break
     if cut_at is not None:
         return text[:cut_at].rstrip()
     tail_m = _TRAILING_TOOL_PREFIX_RE.search(text)
-    if tail_m and not _inside_any_span(tail_m.start(), spans):
+    if tail_m and not _match_overlaps_any_span(tail_m.start(), tail_m.end(), spans):
         return text[: tail_m.start()].rstrip()
     return text
 
@@ -435,22 +440,9 @@ def _is_search_query_fragment(clean_reply: str, r_words: List[str], u_words: Lis
     return True
 
 
-def _strip_protected_code_spans(text: str) -> str:
-    spans = _protected_code_spans(text)
-    if not spans:
-        return text
-    out: List[str] = []
-    pos = 0
-    for start, end in spans:
-        out.append(text[pos:start])
-        pos = end
-    out.append(text[pos:])
-    return "".join(out)
-
-
 def has_repetitive_line_loop(text: str) -> bool:
     """Detect degenerate prose loops where one non-divider line repeats >= 6 times and >= 40% of lines."""
-    prose = _strip_protected_code_spans(text or "")
+    prose = _FENCED_BLOCK_RE.sub("", text or "")
     lines = [ln.strip() for ln in prose.splitlines() if ln.strip()]
     if len(lines) < 6:
         return False
