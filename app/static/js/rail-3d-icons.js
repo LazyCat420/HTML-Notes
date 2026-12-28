@@ -22,6 +22,7 @@ export const REPO_SHAPES = Object.freeze({
     'pinball-knight': 'knight',
     'treesearch-client': 'tree',
     'sync-hub': 'git',
+    'saddle': 'horse',
 });
 
 export function resolveRepoShape(appId) {
@@ -179,6 +180,24 @@ function buildGitGroup(toonMaterial, edgeMaterial) {
     return iconGroup;
 }
 
+function buildHorseGroup(toonMaterial, edgeMaterial) {
+    const iconGroup = new THREE.Group();
+    // Low-poly 3D horse matching the rail's 3-tone toon ink primitive style.
+    addPart(iconGroup, new THREE.BoxGeometry(0.92, 0.40, 0.36), toonMaterial, edgeMaterial, [-0.10, -0.02, 0]);
+    addPart(iconGroup, new THREE.BoxGeometry(0.28, 0.56, 0.24), toonMaterial, edgeMaterial, [0.30, 0.30, 0], [0, 0, -0.35]);
+    addPart(iconGroup, new THREE.BoxGeometry(0.46, 0.20, 0.22), toonMaterial, edgeMaterial, [0.54, 0.48, 0], [0, 0, -0.42]);
+    const ear = new THREE.ConeGeometry(0.06, 0.18, 4);
+    addPart(iconGroup, ear, toonMaterial, edgeMaterial, [0.38, 0.68, 0.06], [0, 0, -0.15]);
+    addPart(iconGroup, ear.clone(), toonMaterial, edgeMaterial, [0.38, 0.68, -0.06], [0, 0, -0.15]);
+    addPart(iconGroup, new THREE.BoxGeometry(0.14, 0.46, 0.14), toonMaterial, edgeMaterial, [-0.64, 0.02, 0], [0, 0, 0.48]);
+    const leg = new THREE.BoxGeometry(0.14, 0.50, 0.11);
+    addPart(iconGroup, leg, toonMaterial, edgeMaterial, [-0.44, -0.40, 0.12]);
+    addPart(iconGroup, leg.clone(), toonMaterial, edgeMaterial, [-0.44, -0.40, -0.12]);
+    addPart(iconGroup, leg.clone(), toonMaterial, edgeMaterial, [0.22, -0.40, 0.12]);
+    addPart(iconGroup, leg.clone(), toonMaterial, edgeMaterial, [0.22, -0.40, -0.12]);
+    return iconGroup;
+}
+
 function buildRepoGroup(shape, toonMaterial, edgeMaterial) {
     switch (shape) {
         case 'notes': return buildNotesGroup(toonMaterial, edgeMaterial);
@@ -202,6 +221,7 @@ function buildRepoGroup(shape, toonMaterial, edgeMaterial) {
         case 'knight': return buildKnightGroup(toonMaterial, edgeMaterial);
         case 'tree': return buildTreeGroup(toonMaterial, edgeMaterial);
         case 'git': return buildGitGroup(toonMaterial, edgeMaterial);
+        case 'horse': return buildHorseGroup(toonMaterial, edgeMaterial);
         default: {
             const iconGroup = new THREE.Group();
             addPart(iconGroup, new THREE.OctahedronGeometry(0.76, 0), toonMaterial, edgeMaterial);
