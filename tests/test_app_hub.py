@@ -728,7 +728,7 @@ async def test_offline_portal_returns_all_curated_apps(monkeypatch):
     expected_curated = [
         "trading-client", "music-player", "html-notes", "braindeadbot-client",
         "youtube-wallgarden", "portal-client",
-        "prism-client", "spark-console", "doc-client", "sync-hub"
+        "prism-client", "spark-console", "doc-client", "sync-hub", "saddle"
     ]
     for exp in expected_curated:
         assert exp in app_ids, f"Expected {exp} in offline apps list"
@@ -796,13 +796,14 @@ def test_icons_static_mount():
     """Verify /icons/ route serves static icon PNGs and SVGs correctly."""
     from starlette.testclient import TestClient
     client = TestClient(m.app)
-    resp = client.get("/icons/spark-console.png")
-    assert resp.status_code == 200
-    assert resp.headers["content-type"] in ("image/png", "application/octet-stream")
-    assert len(resp.content) > 0
-    svg_resp = client.get("/icons/spark-console.svg")
-    assert svg_resp.status_code == 200
-    assert "<svg" in svg_resp.text
+    for slug in ("spark-console", "saddle"):
+        resp = client.get(f"/icons/{slug}.png")
+        assert resp.status_code == 200
+        assert resp.headers["content-type"] in ("image/png", "application/octet-stream")
+        assert len(resp.content) > 0
+        svg_resp = client.get(f"/icons/{slug}.svg")
+        assert svg_resp.status_code == 200
+        assert "<svg" in svg_resp.text
 
 
 @pytest.mark.asyncio

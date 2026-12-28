@@ -24,9 +24,11 @@ test('every live and workspace repo maps to a distinct 3D monochrome silhouette'
         'pinball-knight',
         'treesearch-client',
         'sync-hub',
+        'saddle',
     ];
     const resolved = liveRepos.map((id) => resolveRepoShape(id));
-    assert.equal(new Set(resolved).size, liveRepos.length, `expected 13 unique shapes, got ${resolved}`);
+    assert.equal(new Set(resolved).size, liveRepos.length, `expected 14 unique shapes, got ${resolved}`);
+    assert.equal(resolveRepoShape('saddle'), 'horse');
     assert.ok(!resolved.includes('octa'), 'known repos must not fall back to generic octahedron');
     assert.equal(resolveRepoShape('unknown-custom-service'), 'octa');
     assert.equal(resolveRepoShape('HTML-NOTES'), REPO_SHAPES['html-notes']);

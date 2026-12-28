@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="bg-saddle" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1c140d"/>
+      <stop offset="100%" stop-color="#362417"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="64" height="64" rx="12" fill="url(#bg-saddle)"/>
+  <!-- horse head profile -->
+  <path d="M16 53 L21 37 C17 31 16 24 20 18 L24 10 L28 16 L32 10 L35 17 L48 28 C50 30 49 34 46 35 L42 35 L33 30 L31 37 C36 41 40 46 41 53 Z"
+        fill="#f5e6d3" stroke="#d4a373" stroke-width="2" stroke-linejoin="round"/>
+  <circle cx="33" cy="23" r="2.1" fill="#1c140d"/>
+  <circle cx="45.5" cy="31.5" r="1.2" fill="#1c140d"/>
+</svg>
