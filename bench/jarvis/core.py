@@ -495,11 +495,12 @@ def _recipe_material(parsed: Dict[str, Any],
     """Recipe sections/substance from the selected recipe widget's prose."""
     if index is None: index = _recipe_widget_index(parsed)
     prose = parsed["widget_prose"][index] if index is not None else parsed["answer_prose"]
+    prose = re.sub(r"(?im)^([ \t]*ingredients)[ \t]*\([^)\n]{1,30}\)(?=[ \t:]*[·•])", r"\1", prose)
     # A rendered list can collapse into the heading line. Preserve its first
     # measured entry and keep time or yield metadata outside the list.
     prose = re.sub(
-        r"(?im)^[ \t]*ingredients\b(?=[^\n]*[0-9½¼¾⅓⅔])[ \t:]*([^\s·•][^\n·•]*[·•][^\n]*)$",
-        lambda m: "Ingredients\n• " + m[1].replace("·", "•"),
+        r"(?im)^[ \t]*ingredients\b(?=[^\n]*[0-9½¼¾⅓⅔])[ \t:]*([·•]?[^\n·•]+[·•][^\n]*)$",
+        lambda m: "Ingredients\n• " + m[1].lstrip(" ·•").replace("·", "•"),
         prose,
     )
     prose = re.sub(r"(?i)\bingredients(?: \(doubled\))?[^•\n]{0,20}(?=•)", "Ingredients\n", prose)

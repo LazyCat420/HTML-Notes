@@ -296,3 +296,12 @@ def test_paired_substitutions_with_multiple_words():
     _check_forbidden_terms("milk / heavy cream → oat milk", ["milk", "cream"],
                            lambda _, ok, detail: results.append(ok))
     assert results == [True]
+
+
+def test_doubled_heading_is_not_an_ingredient():
+    from bench.jarvis.core import _recipe_material
+
+    for sep in ("•", "·"):
+        line = f"Ingredients (doubled) {sep} 2 cups flour {sep} Salt {sep} Pepper {sep} 1 tsp oil"
+        items, _ = _recipe_material({"widget_prose": [line]}, 0)
+        assert len(items) == 4 and "doubled" not in str(items)
