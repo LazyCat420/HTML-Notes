@@ -239,6 +239,20 @@ class MusicHub(BaseHubClient):
             logger.debug("music-player GET %s failed: %s", path, e)
         return None
 
+    async def radio_empty(self, genre: str) -> bool:
+        """Only an explicit empty discovery result rules out the radio fallback."""
+        try:
+            headers = await self._auth_headers()
+            async with httpx.AsyncClient(timeout=4.0) as client:
+                response = await client.post(f"{self.base_url}/api/radio/genre",
+                                             params={"genre": genre}, headers=headers)
+                if response.status_code == 200:
+                    data = response.json()
+                    return isinstance(data, dict) and data.get("artists") == []
+        except (httpx.HTTPError, ValueError):
+            pass
+        return False
+
     async def get_local_tracks(self, *, force: bool = False) -> List[Dict[str, Any]]:
         now = time.time()
         if not force and self._tracks_cache and (now - self._tracks_cache[0]) < _CATALOG_TTL_S:

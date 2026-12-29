@@ -190,3 +190,60 @@ def test_dinner_rolls_rejects_cinnamon_rolls_and_flavored_soy_yogurt_passes():
 
     smoothie = "## Ingredients\n- 2 cups diced mango\n- 1 cup soy vanilla yogurt\n- 1 cup orange juice\n## Steps\n1. Peel mango.\n2. Combine with soy vanilla yogurt.\n3. Blend until smooth."
     assert _candidate_matches_query("vegan mango smoothie recipe", "Vegan Mango Smoothie", smoothie)
+
+
+def test_source_items_reject_dictionary_links_for_dish_query():
+    from app.recipe_extract import _build_source_items
+
+    results = [
+        {"title": "Definition of give", "url": "https://www.merriam-webster.com/dictionary/give"},
+        {"title": "Classic pizza recipe", "url": "https://cook.example/pizza-recipe"},
+        {"title": "Homemade pizza dough", "url": "https://food.example/homemade-pizza-dough"},
+    ]
+    items = _build_source_items(results, lambda url: url.split('/')[2], query="give me a pizza recipe")
+    assert len(items) == 2
+    assert all("pizza" in item["title"].lower() for item in items)
+
+
+def test_source_items_keep_multiword_dish_evidence():
+    from app.recipe_extract import _build_source_items
+
+    results = [
+        {"title": "Chicken tikka masala recipe", "url": "https://food.example/chicken-tikka-masala"},
+        {"title": "Chicken curry", "url": "https://food.example/chicken-curry"},
+        {"title": "Chicken tikka masala", "url": "https://other.example/tikka-masala-chicken"},
+    ]
+    items = _build_source_items(
+        results, lambda url: url.split('/')[2], query="give me a chicken tikka masala recipe"
+    )
+    assert len(items) == 2
+    assert all("tikka" in item["title"].lower() or "tikka" in item["url"].lower() for item in items)
+
+
+def test_recipe_timing_normalizer_removes_zero_and_short_contradictory_metadata():
+    from app.recipe_extract import _normalise_recipe_answer
+
+    answer = (
+        "## Ingredients\n- 1 c. (32-oz.) jar marinara\n- 2 cups cheese\n\n"
+        "*Cook Time: PT0S*\n*Total Time: 30 minutes*\n\n## Steps\n"
+        "1. Assemble the dish.\n2. Refrigerate for at least 6 hours.\n"
+        "3. Serve cold."
+    )
+    normalized = _normalise_recipe_answer(answer)
+    assert "PT0S" not in normalized
+    assert "Total Time: 30 minutes" not in normalized
+    assert "1 (32-oz.) jar marinara" in normalized
+
+
+def test_recipe_timing_normalizer_keeps_sufficient_total_time():
+    from app.recipe_extract import _normalise_recipe_answer
+
+    answer = "*Total Time: 8 hours*\n## Steps\n1. Refrigerate for 6 hours.\n2. Serve."
+    assert "Total Time: 8 hours" in _normalise_recipe_answer(answer)
+
+
+def test_recipe_inline_metadata_keeps_prep_and_omits_invalid_times():
+    from app.recipe_extract import _normalise_recipe_answer
+
+    text = "*Yield: 8 · Prep: 20 min · Cook: PT0S · Total: 30 min*\n1. Refrigerate for at least 6 hours."
+    assert _normalise_recipe_answer(text).splitlines()[0] == "*Yield: 8 · Prep: 20 min*"

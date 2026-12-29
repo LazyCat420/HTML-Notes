@@ -495,6 +495,8 @@ def _recipe_material(parsed: Dict[str, Any],
     """Recipe sections/substance from the selected recipe widget's prose."""
     if index is None: index = _recipe_widget_index(parsed)
     prose = parsed["widget_prose"][index] if index is not None else parsed["answer_prose"]
+    prose = re.sub(r"(?i)\bingredients(?: \(doubled\))?[^•\n]{0,20}(?=•)", "Ingredients\n", prose)
+    prose = re.sub(r"(?<!\n)•", "\n•", prose)
     ingredients, steps = _recipe_sections(prose)
     has_step_heading = any(_STEP_HEADING_RE.match(line) for line in prose.splitlines())
     if not has_step_heading and not _substantive_steps(steps):
@@ -523,6 +525,7 @@ def _check_recipe_gates(parsed: Dict[str, Any], add) -> Dict[str, int]:
     add("bake_complete", bake_ok, "complete" if bake_ok else "missing oven temp/time or measurements")
     ref_links = (parsed["widget_links"][recipe_index]
                  if recipe_index is not None else parsed["visible_links"])
+    ref_links = [url for url in ref_links if not re.search(r"/(?:dictionary|thesaurus)/", url, re.I)]
     add("reference_links", len(ref_links) >= 2, f"{len(ref_links)} distinct reference links")
     return {"ingredients": len(ing), "steps": len(stp)}
 
@@ -598,6 +601,18 @@ def _check_general_gates(
     return body_chars
 
 
+def _check_accuracy(kind, widgets, expected_entities, component_html, chat_text, add):
+    if kind == "video":
+        titles = [str(w.get("title") or "") for w in widgets if w["type"] == "youtube_player"]
+        topic = any(term.lower() in title.lower() for title in titles for term in expected_entities or ())
+        video_id = re.search(r"""youtubePlayerWidget\(\s*["']([A-Za-z0-9_-]{11})["']""", html.unescape(component_html))
+        add("video_match", topic and video_id is not None, f"video titles: {titles}")
+    elif kind == "short_answer":
+        expected = list(expected_entities or ())
+        correct = any(re.search(r"(?<!\w)" + re.escape(x) + r"(?!\w)", chat_text, re.I) for x in expected)
+        add("answer_value", correct, f"expected {expected}")
+
+
 def score_quality(
     prompt: str,
     component_html: str = "",
@@ -655,9 +670,18 @@ def score_quality(
             prompt, parsed, wtypes, expected_entities or (), add,
             chart_config_has_data_fn=_chart_config_has_data, json_object_fn=_json_object,
         )
+        if expected_range:
+            text = parsed["text"]
+            add("comparison_period", expected_range in text and len(re.findall(r"[+-]?\d+(?:\.\d+)?%", text)) >= 2,
+                f"expected two price changes over {expected_range}")
+    elif kind in ("video", "short_answer"):
+        _check_accuracy(kind, widgets, expected_entities, component_html, chat_text, add)
+        if re.search(r"(?i)don['’]t give me a recipe", prompt):
+            ingredients, steps = _recipe_material(parsed)
+            add("no_recipe", not any((ingredients, steps, *_recipe_sections(chat_text))), "checked for recipe sections")
     elif kind in ("general", "negation", "research", "multi_intent"):
         summary_chars = _check_general_gates(kind, prompt, wtypes, prose_chars, add)
-    if kind not in ("comparison", "chart") and expected_entities:
+    if kind not in ("comparison", "chart", "short_answer", "video") and expected_entities:
         _check_expected_entities(parsed, widgets, chat_text, expected_entities, add)
     prev_parsed = parse_component_html(prev_component_html) if prev_component_html else None
     check_followup_gates(

@@ -6,6 +6,7 @@ News stub resolution, then runs the shared grounded news editor pipeline.
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any, Dict, List, Optional
 
 from app.fast_prompts import is_valid_publisher_url, news_instruction, news_link_resolution_turn
@@ -35,6 +36,56 @@ def _fallback_overview(ticker: str, items: List[Dict[str, Any]], host_of) -> str
     return f"Latest {ticker} headlines: " + "; ".join(parts) + "."
 
 
+def _brand(name):
+    company = re.split(r"[, ]+(?:Inc|Corporation|Corp|Ltd|Holdings|plc|Group)\b", name, flags=re.I)[0]
+    return re.sub(r"(?:\s+&\s+Co|\s+Co|\.com)\.?$", "", company, flags=re.I).strip(" .,")
+
+
+async def _ticker_sources(main, sym, rows, company_name=""):
+    """Supplement loosely tagged feeds with company-specific publisher headlines."""
+    def relevant(items, terms):
+        names = re.compile(r"\b(?:" + "|".join(map(re.escape, terms)) + r")\b", re.I)
+        by_title = {}
+        seen = set()
+        for item in items:
+            if not isinstance(item, dict) or not is_valid_publisher_url(item.get("url")):
+                continue
+            title = (item.get("title") or "").strip()
+            if not names.search(title) or is_shopping_deals_story(item) or item["url"] in seen:
+                continue
+            seen.add(item["url"])
+            by_title.setdefault(title.casefold(), item)
+        return list(by_title.values())
+
+    terms = [sym]
+    brand = _brand(company_name)
+    if brand:
+        terms.append(brand)
+    selected = relevant(rows, terms)
+    if len(selected) >= 3:
+        return selected
+    try:
+        live = await main.stock_news(sym, limit=15) or {}
+    except Exception as exc:
+        logger.warning("Ticker headline lookup unavailable for %s: %s", sym, exc)
+        live = {}
+    for quote in live.get("matches") or []:
+        if quote.get("symbol") == sym and quote.get("name"):
+            company = _brand(quote["name"])
+            if company:
+                terms.append(company)
+    pool = [*(live.get("news") or []), *rows]
+    selected = relevant(pool, terms)
+    if len(selected) < 3:
+        try:
+            extra = await main.news_search(f"{terms[-1]} stock", limit=10, category="business", country="us")
+        except Exception as exc:
+            logger.warning("News search unavailable for %s: %s", sym, exc)
+            return selected
+        selected = relevant([*pool, *(extra or [])], terms)
+    return selected
+
+
 @news_link_resolution_turn
 async def build_ticker_news_card(ticker: str, query: str = "") -> Optional[Dict[str, Any]]:
     """Build a resolved, grounded single-ticker stock news `data_card`."""
@@ -47,6 +98,7 @@ async def build_ticker_news_card(ticker: str, query: str = "") -> Optional[Dict[
     if not sym:
         return None
     raw_items = await trading_hub.get_ticker_news_items(sym, limit=10)
+    raw_items = await _ticker_sources(main, sym, raw_items or [])
     host_of = main._host_of
     clean_items = [
         main._normalise_news_item({**it, "snippet": it.get("snippet") or it.get("summary") or ""})
@@ -92,7 +144,9 @@ async def build_ticker_news_card(ticker: str, query: str = "") -> Optional[Dict[
     )
     valid_out = [it for it in out_items if is_valid_publisher_url(it.get("url"))]
     if len(valid_out) < 3:
-        return None
+        # The editor can discard good sources. Preserve their original titles and URLs.
+        valid_out = selected
+        overview = ""
     if len(overview) < 120:
         overview = _fallback_overview(sym, valid_out, host_of)
     if len(overview) < 120:

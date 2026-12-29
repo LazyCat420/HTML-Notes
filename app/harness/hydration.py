@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import uuid
 from typing import Any, Dict, Optional, Tuple
 
@@ -251,7 +252,8 @@ async def _hydrate_youtube_player(cfg: Dict[str, Any], main: Any) -> Dict[str, A
         from app.services.hub.wallgarden_hub import wallgarden_hub
 
         hits = await main.search_youtube_videos(str(cfg["query"]), limit=6)
-        hits = await wallgarden_hub.filter_videos(hits or [])
+        from app.services.youtube_helpers import prefer_footage
+        hits = prefer_footage(await wallgarden_hub.filter_videos(hits or []), str(cfg["query"]))
         if hits:
             top_id = hits[0].get("video_id") or hits[0].get("id") or ""
             cfg["video_id"] = top_id
@@ -321,7 +323,8 @@ async def _synthesize_recipe_card(cfg: Dict[str, Any], query_hint: str,
         if built.get(key) and not merged.get(key):
             merged[key] = built[key]
     logger.info("[QUALITY] synthesized a substantive recipe answer for %r", q)
-    return merged
+    from app.recipe_extract import clean_recipe_card
+    return clean_recipe_card(merged, answer)
 
 
 async def _hydrate_data_card(
@@ -348,7 +351,8 @@ async def _hydrate_data_card(
             return synthesized
         # Normalize prose carried in summary/overview so the quality floor and
         # bare-link backstop treat it as the committed recipe answer.
-        cfg["answer"] = answer
+        from app.recipe_extract import clean_recipe_card
+        cfg = clean_recipe_card(cfg, answer)
     try:
         if main._data_card_quality_gap(cfg):
             return await main._ensure_data_card_quality(cfg, query_hint=hint)
@@ -384,10 +388,19 @@ async def hydrate_widget_config(
     }
     if wtype in async_hydrators:
         cfg = await async_hydrators[wtype](cfg, main)
+    elif wtype == "scoreboard" and not cfg.get("events"):
+        league = main.resolve_league(query_hint) or main.resolve_league(cfg.get("league") or "")
+        cfg = await main.sports_scores(league) if league else {}
+        if not cfg.get("events"):
+            raise ValueError("No verified fixtures available. Report unavailable scores without a scoreboard.")
     elif wtype == "checklist":
         cfg = _hydrate_checklist(cfg)
     elif wtype == "versus_card":
         cfg = _hydrate_versus_card(cfg)
+        if re.search(r"\b(?:backend|framework|throughput|latency|streaming|benchmark)\b", query_hint, re.I):
+            rows = str(cfg.get("rows") or [])
+            if re.search(r"\d[\d.,]*\s*(?:ms|req/s|rps|connections|streams|%)", rows, re.I) and "https://" not in rows:
+                raise ValueError("Use qualitative tradeoffs or cite the benchmark URL and setup in the comparison rows.")
     elif wtype == "mini_music_player":
         cfg.setdefault("autoplay", True)
     elif wtype == "data_card":

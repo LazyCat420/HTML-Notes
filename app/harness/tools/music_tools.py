@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from app.harness.hooks import CommittedWidget, HarnessTurnContext
 from app.harness.hydration import claim_and_commit_widget, commit_widget_to_canvas
 from app.harness.registry import ToolRegistry, ToolSpec, tool_registry
+from app.services.hub.genre_queue import genre_queue, shuffled_library
 from app.services.hub.music_hub import VALID_SMART_MIXES, music_hub
 
 logger = logging.getLogger("html_notes.harness.tools.music")
@@ -99,7 +100,7 @@ async def _resolve_favorites() -> Tuple[List[Dict[str, Any]], str, str, Optional
             "is_error": True,
             "error": "No favorite tracks were found in music-player.",
         }
-    return favs, "Your Favorites", "favorites", None
+    return sorted(favs, key=lambda t: bool(t.get("isYoutube"))), "Your Favorites", "favorites", None
 
 
 async def _resolve_playlist(q: str) -> Tuple[List[Dict[str, Any]], str, str, Optional[Dict[str, Any]]]:
@@ -129,6 +130,21 @@ async def _resolve_music_queue(
         return await _resolve_favorites()
     if mode == "playlist":
         return await _resolve_playlist(q)
+    if mode == "local" and not q:
+        tracks = shuffled_library(await music_hub.get_local_tracks())
+        if not tracks:
+            return [], "", mode, {"is_error": True, "error": "No local tracks were available."}
+        return tracks, "Local library shuffle", mode, None
+    if mode in ("auto", "local", "radio") and args.kind == "genre" and q:
+        matches = genre_queue(await music_hub.get_local_tracks(), q)
+        if matches:
+            return matches, f"{q} (Local Library)", mode, None
+        if mode == "local":
+            return [], "", mode, {"is_error": True, "error": f"No local genre matched {q}."}
+        if await music_hub.radio_empty(q):
+            return [], "", mode, {"is_error": True, "no_match": True,
+                                  "error": f"I couldn't find {q} tracks in the library or radio catalog."}
+        return [], "", "radio", None
     if mode in ("auto", "local") and q:
         return await _resolve_auto_or_local_queue(mode, q)
     return [], "", "radio", None
@@ -147,7 +163,7 @@ async def _build_walkman_config(
             "autoplay": True,
             "tracks": tracks[:40],
             "queueLabel": queue_label,
-            "endless": False,
+            "endless": args.mode == "radio",
             "stream_ticket": ticket_info.get("ticket", ""),
             "auth_enabled": bool(ticket_info.get("auth_enabled")),
         }, False
@@ -205,7 +221,7 @@ async def _music_play(args: MusicPlayArgs, ctx: HarnessTurnContext) -> Dict[str,
         "widget_id": rid,
         "mode": resolved_mode,
         "label": final_cfg.get("queueLabel") or final_cfg.get("genre") or "",
-        "queued_tracks": len(tracks),
+        "queued_tracks": len(tracks[:40]),
         "first_track": first,
     }
 

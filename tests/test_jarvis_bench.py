@@ -423,7 +423,7 @@ def test_score_chart_finance_snapshot_and_legacy_configs():
 
 
 def test_score_music_requires_mini_music_player_and_payload():
-    jazz_cfg = html_escape(json.dumps({"genre": "jazz", "autoplay": True}))
+    jazz_cfg = html_escape(json.dumps({"genre": "jazz", "autoplay": True, "tracks": [{"path": "/music/jazz.mp3", "isYoutube": False}]}))
     player = (
         f'<div id="music-1" class="widget-container" data-widget-type="mini_music_player"'
         f' data-widget-title="Jazz" data-hn-config="{jazz_cfg}"></div>'

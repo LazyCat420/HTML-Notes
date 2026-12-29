@@ -318,7 +318,12 @@ class TradingHub(BaseHubClient):
 
         dash, stored_news, reddit_raw, yt_raw, dossier, verdicts = await self._fetch_stored_ticker_views(sym)
         sources_used = ["trading_bot_db"] if any((dash, stored_news, dossier, verdicts)) else []
+        import app.main as main
+        from app.services.ticker_news import _ticker_sources
         clean_news = await self._supplement_ticker_news(sym, stored_news, sources_used)
+        metadata = dash.get("metadata") or {}
+        company = metadata.get("company_name") or metadata.get("name") or dash.get("name") or ""
+        clean_news = normalize_ticker_news(await _ticker_sources(main, sym, clean_news, company), limit=10)
         snapshot = (
             await self._fetch_ticker_snapshot(sym, range_, bool(dash.get("price")), sources_used)
             if (include_chart or not dash.get("price"))

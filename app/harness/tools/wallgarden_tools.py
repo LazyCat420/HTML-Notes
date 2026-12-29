@@ -149,6 +149,8 @@ async def _youtube_search(args: YouTubeSearchArgs, ctx: HarnessTurnContext) -> D
         ) or []
 
     filtered = await wallgarden_hub.filter_videos(raw, exclude_watched=False)
+    from app.services.youtube_helpers import prefer_footage
+    filtered = prefer_footage(filtered, ctx.user_message or args.query)
     videos = filtered[: args.limit]
     out: Dict[str, Any] = {
         "query": args.query,

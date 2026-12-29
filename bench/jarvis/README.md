@@ -60,9 +60,17 @@ Domain gates:
 - `recipe`: >=2 substantive ingredients with measurements, >=3 substantive steps, `_recipe_bake_is_complete` when baking, and >=2 distinct visible reference links;
 - `news`: >=120-char summary, >=3 resolved publisher links, zero Google News stub links, no `is_diagnostic_summary` refusals, no `is_shopping_deals_story` listicles, and a news/data card;
 - `chart`: a chart/finance widget with numeric observations in every dataset;
-- `music`: a `mini_music_player` widget with non-empty playback payload (`tracks` or `genre`/`title`/`query`);
+- `music`: a `mini_music_player` widget with at least one playable track resource in `tracks`. A genre, title or search query alone fails;
 - `comparison`: a comparison widget containing both entity names and substantive comparison prose/rows (never verdict-only fallback);
 - `general` / `negation` / `research` / `multi_intent`: substantive answer prose (`>=120` chars or multi-widget output), expected entities, and no forbidden/bare hijacked widget.
 
 A run fails on HTTP errors, SSE error frames, missing `done`, or any failed
 quality check.
+
+### Replaying all 100 questions
+
+Run `python3 bench/jarvis/run.py --suite accuracy --json-out /tmp/html-notes-accuracy.json` against the live app. Keep the output private because it includes note contents and player configuration. The first 21 turns are the full suite. The next 79 cover video retrieval, music, recipes, known answers, negative instructions and three short conversations. Each conversation keeps its canvas and session.
+
+The automated gates check the response stream, including expected answer values, returned video identifiers and track resources. A payload alone cannot prove playback. Review the first track against the requested genre, watch the browser audio clock advance twice with autoplay allowed, and check that the video title and recording type match the request. Check recipe references, timing and constraints against the displayed steps. Count a useful answer with a missing constraint as partial, and an absent or wrong primary result as a failure. Live availability and library coverage affect these results.
+
+The first manual run had 82 passes, 11 partial answers and 7 failures. The failures were missing stock headlines and period returns, empty scores, a wrong genre, two empty music queues and a stalled radio stream.

@@ -477,7 +477,7 @@ def _print_summary_table(summary: List[Dict[str, Any]]) -> None:
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="JARVIS latency + quality sweet test")
     parser.add_argument("--base-url", default=DEFAULT_BASE_URL)
-    parser.add_argument("--suite", choices=("sweet", "full"), default="sweet",
+    parser.add_argument("--suite", choices=("sweet", "full", "accuracy"), default="sweet",
                         help="benchmark suite to run (default: sweet)")
     parser.add_argument("--prompts", nargs="+", default=None,
                         help="explicit prompts to run (overrides --suite)")
