@@ -248,6 +248,11 @@ def normalize_versus_card_config(config: dict) -> dict:
             rows.append({"label": label, "values": [_versus_cell_text(v) for v in matched]})
     rows.extend(_versus_rows_from_lists(cfg, entities))
 
+    # Some tool responses put the whole comparison in the entity captions.
+    if not rows and not cfg.get("items") and all(e.get("caption") for e in entities):
+        rows.append({"label": "Overview", "values": [e["caption"] for e in entities]})
+        entities = [{k: v for k, v in e.items() if k != "caption"} for e in entities]
+
     top_winner = _versus_resolve_winner(cfg.get("winner"), entities)
     if top_winner is not None and rows and not _has_overall_winner_row(rows):
         rows.append({

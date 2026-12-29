@@ -211,3 +211,17 @@ def test_rendered_recipe_counts_first_inline_measurement(separator):
     ingredients, steps = _recipe_material({"widget_prose": [text]}, 0)
     assert len(ingredients) == 2 and len(steps) == 3
     assert "2 tomatoes" in ingredients[0] and "1 tsp salt" in ingredients[1]
+
+
+def test_comparison_with_only_captions_keeps_both_descriptions():
+    from app.widgets.versus_normalize import normalize_versus_card_config
+
+    cfg = {"entities": [{"name": "Alpha", "caption": "Minimal core"},
+                        {"name": "Beta", "caption": "Built-in tools"}]}
+    result = normalize_versus_card_config(cfg)
+    assert result["rows"] == [{"label": "Overview", "values": ["Minimal core", "Built-in tools"]}]
+    assert normalize_versus_card_config(result) == result
+    assert "caption" not in result["entities"][0]
+    assert cfg["entities"][0]["caption"] == "Minimal core"
+    cfg["entities"][0].pop("caption")
+    assert not normalize_versus_card_config(cfg)["rows"]
