@@ -200,3 +200,14 @@ def test_shared_polite_prefix_whitespace():
 
     assert parse_music_intent("  Can you please shuffle my music?")["mode"] == "local"
     assert parse_music_intent("Could you please play jazz?")["query"] == "jazz"
+
+
+@pytest.mark.parametrize("separator", ["·", "•"])
+def test_rendered_recipe_counts_first_inline_measurement(separator):
+    from bench.jarvis.core import _recipe_material
+
+    text = (f"Prep: 2 min · Cook: 8 min\nINGREDIENTS Sauce: 2 tomatoes {separator} 1 tsp salt"
+            "\nMETHOD\n1. Chop the tomatoes.\n2. Add the salt.\n3. Mix together.")
+    ingredients, steps = _recipe_material({"widget_prose": [text]}, 0)
+    assert len(ingredients) == 2 and len(steps) == 3
+    assert "2 tomatoes" in ingredients[0] and "1 tsp salt" in ingredients[1]
