@@ -141,6 +141,9 @@ async def _resolve_music_queue(
             return matches, f"{q} (Local Library)", mode, None
         if mode == "local":
             return [], "", mode, {"is_error": True, "error": f"No local genre matched {q}."}
+        if await music_hub.radio_empty(q):
+            return [], "", mode, {"is_error": True, "no_match": True,
+                                  "error": f"I couldn't find {q} tracks in the library or radio catalog."}
         return [], "", "radio", None
     if mode in ("auto", "local") and q:
         return await _resolve_auto_or_local_queue(mode, q)

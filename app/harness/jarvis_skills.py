@@ -383,6 +383,10 @@ async def _stream_music(skill: Dict[str, Any], req: Any, req_seq: int):
         yield line
     if not isinstance(result, dict) or result.get("is_error"):
         msg = (result or {}).get("error") if isinstance(result, dict) else ""
+        if isinstance(result, dict) and result.get("no_match"):
+            yield _chunk_frame(msg)
+            yield _done_frame()
+            return
         if ctx.canvas_mutated or ctx.committed_widgets:
             yield _error_frame(str(msg or "Music playback failed."))
             yield _done_frame()

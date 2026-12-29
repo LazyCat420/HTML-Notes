@@ -30,7 +30,9 @@ def genre_queue(tracks, query, limit=30):
         genre = _words(track.get("genre"))
         artist = _words(track.get("artist"))
         title = _words(track.get("title"))
-        if artist in styles.get(term, ()):
+        if term == "blues" and genre in ("jazz", "soul") and match.search(title):
+            rank = 0
+        elif artist in styles.get(term, ()):
             rank = 0
         elif term == "instrumental piano" and re.search(r"\bpiano (?:music|solo|instrumental|interlude)\b", title):
             rank = 1

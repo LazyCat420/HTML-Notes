@@ -170,3 +170,33 @@ def test_polite_shuffle_and_ascii_science_answer():
     turn = next(c.turns[0] for c in get_suite("accuracy") if c.id == "accuracy_87")
     assert score_quality(turn.prompt, chat_text="CO2", expected_kind=turn.expected_kind,
                          expected_entities=turn.expected_entities)["passed"]
+
+
+@pytest.mark.asyncio
+async def test_empty_genre_discovery_returns_no_match(monkeypatch):
+    monkeypatch.setattr(music_hub, "get_local_tracks", AsyncMock(return_value=[]))
+    monkeypatch.setattr(music_hub, "radio_empty", AsyncMock(return_value=True))
+    result = await _resolve_music_queue(MusicPlayArgs(query="ambient", kind="genre"))
+    assert not result[0] and result[3]["no_match"]
+
+
+@pytest.mark.asyncio
+async def test_stored_company_headline_survives_outage():
+    provider = SimpleNamespace(stock_news=AsyncMock(side_effect=TimeoutError),
+                               news_search=AsyncMock(side_effect=TimeoutError))
+    rows = [{"title": "Apple earnings beat estimates", "url": "https://example.org/a"}]
+    assert await _ticker_sources(provider, "AAPL", rows, "Apple Inc.") == rows
+
+
+def test_no_recipe_also_checks_chat():
+    result = score_quality("Don't give me a recipe. Why do onions make you cry?",
+                           chat_text="Sulfur compounds.\n## Ingredients\n- 1 onion\n- 2 cups water\n## Steps\n1. Slice onion.",
+                           expected_kind="short_answer", expected_entities=("sulfur",))
+    assert not next(c for c in result["checks"] if c["name"] == "no_recipe")["passed"]
+
+
+def test_shared_polite_prefix_whitespace():
+    from app.jarvis_intent import parse_music_intent
+
+    assert parse_music_intent("  Can you please shuffle my music?")["mode"] == "local"
+    assert parse_music_intent("Could you please play jazz?")["query"] == "jazz"

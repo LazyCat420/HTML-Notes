@@ -1,3 +1,4 @@
+import re
 import sys
 import app.main as main
 sys.modules[__name__].__dict__.update(main.__dict__)

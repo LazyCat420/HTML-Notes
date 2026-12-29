@@ -36,7 +36,12 @@ def _fallback_overview(ticker: str, items: List[Dict[str, Any]], host_of) -> str
     return f"Latest {ticker} headlines: " + "; ".join(parts) + "."
 
 
-async def _ticker_sources(main, sym, rows):
+def _brand(name):
+    company = re.split(r"[, ]+(?:Inc|Corporation|Corp|Ltd|Holdings|plc|Group)\b", name, flags=re.I)[0]
+    return re.sub(r"(?:\s+&\s+Co|\s+Co|\.com)\.?$", "", company, flags=re.I).strip(" .,")
+
+
+async def _ticker_sources(main, sym, rows, company_name=""):
     """Supplement loosely tagged feeds with company-specific publisher headlines."""
     def relevant(items, terms):
         names = re.compile(r"\b(?:" + "|".join(map(re.escape, terms)) + r")\b", re.I)
@@ -53,20 +58,30 @@ async def _ticker_sources(main, sym, rows):
         return list(by_title.values())
 
     terms = [sym]
+    brand = _brand(company_name)
+    if brand:
+        terms.append(brand)
     selected = relevant(rows, terms)
     if len(selected) >= 3:
         return selected
-    live = await main.stock_news(sym, limit=15)
+    try:
+        live = await main.stock_news(sym, limit=15) or {}
+    except Exception as exc:
+        logger.warning("Ticker headline lookup unavailable for %s: %s", sym, exc)
+        live = {}
     for quote in live.get("matches") or []:
         if quote.get("symbol") == sym and quote.get("name"):
-            company = re.split(r"[, ]+(?:Inc|Corporation|Corp|Ltd|Holdings|plc|Group)\b", quote["name"], flags=re.I)[0]
-            company = re.sub(r"(?:\s+&\s+Co|\s+Co|\.com)\.?$", "", company, flags=re.I).strip(" .,")
+            company = _brand(quote["name"])
             if company:
                 terms.append(company)
     pool = [*(live.get("news") or []), *rows]
     selected = relevant(pool, terms)
     if len(selected) < 3:
-        extra = await main.news_search(f"{terms[-1]} stock", limit=10, category="business", country="us")
+        try:
+            extra = await main.news_search(f"{terms[-1]} stock", limit=10, category="business", country="us")
+        except Exception as exc:
+            logger.warning("News search unavailable for %s: %s", sym, exc)
+            return selected
         selected = relevant([*pool, *(extra or [])], terms)
     return selected
 

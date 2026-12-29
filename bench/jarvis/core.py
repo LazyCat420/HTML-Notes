@@ -678,7 +678,7 @@ def score_quality(
         _check_accuracy(kind, widgets, expected_entities, component_html, chat_text, add)
         if re.search(r"(?i)don['’]t give me a recipe", prompt):
             ingredients, steps = _recipe_material(parsed)
-            add("no_recipe", not (ingredients or steps), "checked for recipe sections")
+            add("no_recipe", not any((ingredients, steps, *_recipe_sections(chat_text))), "checked for recipe sections")
     elif kind in ("general", "negation", "research", "multi_intent"):
         summary_chars = _check_general_gates(kind, prompt, wtypes, prose_chars, add)
     if kind not in ("comparison", "chart", "short_answer", "video") and expected_entities:
