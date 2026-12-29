@@ -259,3 +259,40 @@ def test_tutorial_prefers_explicit_topic_over_generic_series():
     hits = [{"title": "Beginner pottery tutorial"}, {"title": "Pottery bowl tutorial part 1"}]
     assert prefer_footage(hits, "Find a beginner pottery bowl tutorial")[0] == hits[1]
     assert prefer_footage(hits, "Find a beginner pottery tutorial") == hits
+
+
+@pytest.mark.parametrize("cfg", [
+    {"headers": ["Model", "Price"], "rows": [("Z", "$150")]},
+    {"columns": [{"key": "usd", "label": "Price"}], "rows": [{"usd": 150}]},
+    {"columns": ["model", "price"], "rows": [{"model": "Z", "price": "$99–$150"}]},
+])
+def test_named_and_legacy_table_budgets(cfg):
+    from app.harness.hydration import _check_table_budget
+
+    with pytest.raises(ValueError, match="outside"):
+        _check_table_budget(cfg, "models under $100")
+
+
+@pytest.mark.parametrize("line", ["½ cup milk · ¼ cup sugar · ⅓ cup flour", "Salt · 2 cups flour · 1 cup milk"])
+def test_fraction_and_unmeasured_first_ingredient(line):
+    from bench.jarvis.core import _recipe_material
+
+    items, _ = _recipe_material({"widget_prose": ["INGREDIENTS: " + line]}, 0)
+    assert len(items) == 3 and line.split(" · ")[0] in items[0]
+
+
+def test_polite_tutorial_ranking():
+    from app.services.youtube_helpers import prefer_footage
+
+    hits = [{"title": "Pottery tutorial"}, {"title": "Pottery bowl tutorial"}]
+    for phrase in ("Pull up", "Could you play", "Show me a video of"):
+        assert prefer_footage(hits, phrase + " a pottery bowl tutorial")[0] == hits[1]
+
+
+def test_paired_substitutions_with_multiple_words():
+    from bench.jarvis.gates import _check_forbidden_terms
+
+    results = []
+    _check_forbidden_terms("milk / heavy cream → oat milk", ["milk", "cream"],
+                           lambda _, ok, detail: results.append(ok))
+    assert results == [True]

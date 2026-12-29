@@ -498,7 +498,7 @@ def _recipe_material(parsed: Dict[str, Any],
     # A rendered list can collapse into the heading line. Preserve its first
     # measured entry and keep time or yield metadata outside the list.
     prose = re.sub(
-        r"(?im)^[ \t]*ingredients\b(?=[^\n·•]*\d)[ \t:]*([^\s·•][^\n·•]*[·•][^\n]*)$",
+        r"(?im)^[ \t]*ingredients\b(?=[^\n]*[0-9½¼¾⅓⅔])[ \t:]*([^\s·•][^\n·•]*[·•][^\n]*)$",
         lambda m: "Ingredients\n• " + m[1].replace("·", "•"),
         prose,
     )

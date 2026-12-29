@@ -6,7 +6,8 @@ sys.modules[__name__].__dict__.update(main.__dict__)
 def prefer_footage(hits, request):
     """Prefer recordings of real events, preserving explicit simulation requests."""
     if re.search(r"\btutorials?\b", request, re.I):
-        generic = {"find", "show", "please", "beginner", "video", "youtube", "tutorial", "tutorials", "watch", "with", "from", "about", "want"}
+        from app.main import VIDEO_FILLER
+        generic = VIDEO_FILLER | {"beginner", "beginners", "tutorial", "tutorials", "with", "about", "basic", "making"}
         topics = set(re.findall(r"\w{4,}", request.lower())) - generic
         if topics:
             def covers_topic(hit):

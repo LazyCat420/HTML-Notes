@@ -488,7 +488,7 @@ def _check_forbidden_terms(
     violated = []
     for term in forb:
         for m in re.finditer(rf"\b{re.escape(term)}\b", low):
-            if re.match(r"(?:\s*/\s*\w+)?\s*(?:\([^)]{1,30}\)\s*)?(?:→|->|replaced by|replaced with)", low[m.end():]):
+            if re.match(r"(?:\s*/\s*\w+(?:[ \t]+\w+){0,2})?\s*(?:\([^)]{1,30}\)\s*)?(?:→|->|replaced by|replaced with)", low[m.end():]):
                 continue
             prefix = low[max(0, m.start() - 45) : m.start()]
             if not _DAIRY_FREE_PREFIX_RE.search(prefix) and not _SUBSTITUTION_CONTEXT_RE.search(prefix):

@@ -369,13 +369,13 @@ def _check_table_budget(cfg: dict, query: str) -> None:
         return
     ceiling = float(limit[2].replace(",", ""))
     strict = limit[1].lower() not in ("up to", "at most")
-    for index, column in enumerate(cfg.get("columns") or []):
-        if not re.search(r"\b(price|cost)\b", str(column), re.I):
+    from app.widgets.table_data import table_data
+    columns, rows = table_data(cfg)
+    for column in columns:
+        if not re.search(r"\b(price|cost)\b", f"{column['label']} {column['key']}", re.I):
             continue
-        for row in cfg.get("rows") or []:
-            if not isinstance(row, list) or len(row) <= index:
-                continue
-            price = str(row[index]).strip()
+        for row in rows:
+            price = str(row.get(column["key"], "")).strip()
             match = re.match(r"(?:USD\s*)?[~$ ]*" + amount + r"(?:\s*(?:[-–—]|to)\s*\$?\s*" + amount + r")?", price, re.I)
             if not match:
                 continue
