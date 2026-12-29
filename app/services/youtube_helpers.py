@@ -5,6 +5,14 @@ sys.modules[__name__].__dict__.update(main.__dict__)
 
 def prefer_footage(hits, request):
     """Prefer recordings of real events, preserving explicit simulation requests."""
+    if re.search(r"\btutorials?\b", request, re.I):
+        generic = {"find", "show", "please", "beginner", "video", "youtube", "tutorial", "tutorials", "watch", "with", "from", "about", "want"}
+        topics = set(re.findall(r"\w{4,}", request.lower())) - generic
+        if topics:
+            def covers_topic(hit):
+                words = set(re.findall(r"\w+", (hit.get("title") or "").lower()))
+                return "tutorial" in words and topics <= words
+            hits = sorted(hits, key=covers_topic, reverse=True)
     simulated = re.compile(r"\b(?:animations?|animated|simulations?|recreations?|reenactments?|cgi)\b", re.I)
     if simulated.search(request) or not re.search(r"\b(?:footage|landing|launch|eclipse|recording)\b", request, re.I):
         return hits

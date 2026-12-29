@@ -251,3 +251,11 @@ def test_scoreboard_league_name_and_recipe_title_yield():
                       expected_kind="scoreboard", expected_entities=["NBA"])
     assert any(c["name"] == "expected_entities" and c["passed"] for c in q["checks"])
     assert not q["passed"]
+
+
+def test_tutorial_prefers_explicit_topic_over_generic_series():
+    from app.services.youtube_helpers import prefer_footage
+
+    hits = [{"title": "Beginner pottery tutorial"}, {"title": "Pottery bowl tutorial part 1"}]
+    assert prefer_footage(hits, "Find a beginner pottery bowl tutorial")[0] == hits[1]
+    assert prefer_footage(hits, "Find a beginner pottery tutorial") == hits
