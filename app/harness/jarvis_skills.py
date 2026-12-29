@@ -304,7 +304,7 @@ def _music_reply(result: Dict[str, Any]) -> str:
     if label and title:
         return f"Queued {label}, starting with {title}{by}."
     if label:
-        return f"No library match for {label}. Checking radio availability."
+        return f"No tracks queued yet. Checking {label} radio availability."
     if title:
         return f"Queued {title}{by}."
     return "Looking for music. No tracks queued yet."
