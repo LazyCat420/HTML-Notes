@@ -225,3 +225,29 @@ def test_comparison_with_only_captions_keeps_both_descriptions():
     assert cfg["entities"][0]["caption"] == "Minimal core"
     cfg["entities"][0].pop("caption")
     assert not normalize_versus_card_config(cfg)["rows"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cost", ["$94-102", "$94 – $102", "$100", "USD 105"])
+async def test_table_rejects_over_budget_range(cost):
+    from app.harness.hydration import hydrate_widget_config
+
+    cfg = {"columns": ["Model", "Price"], "rows": [["X1000", cost]]}
+    with pytest.raises(ValueError, match="outside"):
+        await hydrate_widget_config("table", cfg, query_hint="wireless ones under $100")
+    cfg["rows"][0][1] = "$90 to $100"
+    await hydrate_widget_config("table", cfg, query_hint="wireless ones up to $100")
+
+
+def test_scoreboard_league_name_and_recipe_title_yield():
+    from bench.jarvis.gates import _extract_yield_signals, _check_forbidden_terms
+
+    assert _extract_yield_signals({"answer_prose": "Mix well", "text": "Curry (8 servings)"})[0] == 8
+    for text, expected in [("butter/ghee → oil", True), ("butter/ghee", False)]:
+        results = []
+        _check_forbidden_terms(text, ["butter", "ghee"], lambda _, ok, detail: results.append(ok))
+        assert results == [expected]
+    q = score_quality("NBA scores", chat_text="National Basketball Association",
+                      expected_kind="scoreboard", expected_entities=["NBA"])
+    assert any(c["name"] == "expected_entities" and c["passed"] for c in q["checks"])
+    assert not q["passed"]

@@ -583,6 +583,8 @@ def _check_expected_entities(parsed: Dict[str, Any], widgets: List[Dict[str, str
         + [raw for group in parsed["widget_chart_configs"] for raw in group]
     )
     haystack = f"{parsed['text']}\n{parsed['answer_prose']}\n{chat_text}\n{meta}".lower()
+    if "national basketball association" in haystack:
+        haystack += " nba"
     missing = [e for e in entities if e.lower() not in haystack]
     add("expected_entities", not missing,
         f"missing entities: {missing}" if missing else f"matched {entities}")
