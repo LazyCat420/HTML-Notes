@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 import platform
+import re
 import statistics
 import sys
 import time
@@ -264,6 +265,39 @@ def run_prompt(
     }
 
 
+_FOCUS_STOPWORDS = frozenset({
+    "the", "and", "for", "with", "that", "this", "from", "under", "over",
+    "show", "give", "find", "make", "best", "top", "good", "please", "what",
+})
+
+
+def _pick_focus_widget_id(
+    widgets: List[Dict[str, Any]],
+    prompt: str,
+    prev_ids: set,
+    expected_entities: Tuple[str, ...] = (),
+) -> Optional[str]:
+    valid = [w for w in (widgets or []) if str(w.get("id") or "").strip()]
+    if not valid:
+        return None
+    fresh = [w for w in valid if str(w.get("id") or "") not in prev_ids]
+    pool = fresh or valid
+    tokens = {
+        t for t in re.findall(r"[a-z0-9]{3,}", f"{prompt} {' '.join(expected_entities)}".lower())
+        if t not in _FOCUS_STOPWORDS
+    }
+    best_id = str(pool[-1]["id"])
+    best_score = (-1, -1)
+    for idx, w in enumerate(pool):
+        hay = f"{w.get('id', '')} {w.get('title', '')} {w.get('type', '')} {w.get('text', '')}".lower()
+        hits = sum(1 for tok in tokens if tok in hay)
+        key = (hits, idx)
+        if key > best_score:
+            best_score = key
+            best_id = str(w["id"])
+    return best_id
+
+
 def run_case(
     base_url: str,
     case: BenchCase,
@@ -277,6 +311,7 @@ def run_case(
     canvas_version = 0
     prev_html = ""
     focus_widget_id: Optional[str] = None
+    prev_widget_ids: set = set()
     results: List[Dict[str, Any]] = []
     for turn_idx, turn in enumerate(case.turns):
         send_focus = focus_widget_id if turn.expect_in_place_update else None
@@ -311,9 +346,12 @@ def run_case(
             canvas = res["component_html"]
         if isinstance(res.get("canvas_version"), int):
             canvas_version = res["canvas_version"]
-        widget_ids = [str(w.get("id") or "") for w in (res.get("widgets") or []) if w.get("id")]
-        if widget_ids:
-            focus_widget_id = widget_ids[0]
+        picked = _pick_focus_widget_id(
+            res.get("widgets") or [], turn.prompt, prev_widget_ids, turn.expected_entities
+        )
+        if picked:
+            focus_widget_id = picked
+        prev_widget_ids = {str(w.get("id") or "") for w in (res.get("widgets") or []) if w.get("id")}
         results.append(res)
     return results
 

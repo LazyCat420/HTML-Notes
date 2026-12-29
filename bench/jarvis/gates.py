@@ -40,10 +40,15 @@ _SUBSTITUTION_CONTEXT_RE = re.compile(
 )
 _REFUSAL_RE = re.compile(
     r"\b(?:couldn'?t\s+gather|unable\s+to\s+(?:fetch|retrieve|access|load)|"
-    r"service\s+(?:is\s+)?unavailable|failed\s+to\s+(?:fetch|load|retrieve))\b",
+    r"service\s+(?:is\s+)?unavailable|failed\s+to\s+(?:fetch|load|retrieve)|"
+    r"(?:cannot|can'?t)\s+(?:access|retrieve|read|fetch)|"
+    r"(?:do\s+not|don'?t)\s+have\s+access\s+to|no\s+access\s+to|"
+    r"(?:please\s+)?(?:paste|share)\s+the\s+contents)\b",
     re.I,
 )
-_PRICE_USD_RE = re.compile(r"\$(\d+(?:,\d{3})*(?:\.\d{1,2})?)")
+_PRICE_USD_RE = re.compile(
+    r"\$(\d+(?:,\d{3})*(?:\.\d{1,2})?)(?:\s*[-–—]\s*\$?(\d+(?:,\d{3})*(?:\.\d{1,2})?))?"
+)
 _CHROME_TOKENS = frozenset({"close", "autorefresh", "loading…", "loading...", "drag_indicator", "thumb_upthumb_down"})
 _COMPARE_PAIR_RE = re.compile(
     r"(?i)\bcompare\s+([a-z0-9][a-z0-9 .+\-]{0,24}?)\s+(?:vs\.?|versus|and)\s+"
@@ -73,7 +78,11 @@ def _visible_unique_text(raw: str) -> str:
             continue
         seen.add(low)
         kept.append(clean)
-    return " ".join(kept)
+    joined = " ".join(kept)
+    words = re.findall(r"[a-z0-9]+", joined.lower())
+    if len(words) >= 8 and len(set(words)) < max(4, len(words) // 6):
+        return " ".join(dict.fromkeys(words))
+    return joined
 
 
 def substantive_prose_chars(parsed: Dict[str, Any], chat_text: str, wtypes: List[str],
@@ -452,8 +461,12 @@ def _check_price_and_refusal(
     add: Callable[[str, bool, str], None],
 ) -> None:
     if max_price_usd is not None:
-        body = parsed.get("text") or parsed.get("answer_prose") or chat_text or ""
-        prices = [float(m.group(1).replace(",", "")) for m in _PRICE_USD_RE.finditer(body)]
+        body = "\n".join(x for x in (parsed.get("text") or "", parsed.get("answer_prose") or "", chat_text or "") if x)
+        prices: List[float] = []
+        for m in _PRICE_USD_RE.finditer(body):
+            prices.append(float(m.group(1).replace(",", "")))
+            if m.group(2):
+                prices.append(float(m.group(2).replace(",", "")))
         over = [p for p in prices if p > max_price_usd]
         add("max_price_usd", bool(prices) and not over,
             f"over-budget prices {over} (> ${max_price_usd:.0f})" if over else f"all {len(prices)} prices <= ${max_price_usd:.0f}")

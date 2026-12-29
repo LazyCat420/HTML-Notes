@@ -184,3 +184,28 @@ async def test_fast_llm_json_does_not_record_success_when_validator_rejects(monk
     assert res is None
     assert "http://10.0.0.30:8000" not in endpoint_health._EWMA_MS
     assert endpoint_health.is_cooling("http://10.0.0.30:8000")
+
+
+@pytest.mark.asyncio
+async def test_ordered_attempts_does_not_promote_cooling_model_into_hedge_slot(monkeypatch):
+    from app.harness.llm_gateway import LLMGateway
+
+    gw = LLMGateway(
+        las_url="http://las",
+        fallback_endpoints=["http://a", "http://b", "http://down"],
+    )
+    models = {
+        "http://a": ["Qwen4-35B-A3B-NVFP4"],
+        "http://b": ["Qwen4-35B-A3B-NVFP4"],
+        "http://down": ["DeepSeek-V4.1-Flash-1214"],
+    }
+
+    async def fake_discover(base, client=None):
+        return models.get(base, [])
+
+    monkeypatch.setattr(gw, "discover_models", fake_discover)
+    endpoint_health.record_failure("http://down", hard=True)
+
+    attempts = await gw._ordered_attempts(["http://a", "http://b", "http://down"], None, None)
+    assert [base for base, _ in attempts[:2]] == ["http://a", "http://b"]
+    assert attempts[-1][0] == "http://down"

@@ -607,7 +607,7 @@ class LLMGateway:
             primary_model = attempts[0][1]
             if attempts[1][1] == primary_model:
                 for idx in range(2, len(attempts)):
-                    if attempts[idx][1] != primary_model:
+                    if attempts[idx][1] != primary_model and not endpoint_health.is_cooling(attempts[idx][0]):
                         attempts.insert(1, attempts.pop(idx))
                         break
         return attempts

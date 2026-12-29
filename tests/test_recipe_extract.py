@@ -1,6 +1,8 @@
 """Unit tests for JSON-LD recipe extraction, broiler bake validation, and hydration retry guard."""
 from __future__ import annotations
 
+import json
+
 import pytest
 
 import app.main  # noqa: F401 — preload app.main before order-sensitive wildcard imports
@@ -129,3 +131,38 @@ def test_candidate_matches_query_rejects_mismatched_dietary_constraint():
     assert _candidate_matches_query("give me a chicken tikka masala recipe", "Chicken Tikka Masala", dairy_tikka)
     assert not _candidate_matches_query("dairy-free chicken tikka masala recipe", "Chicken Tikka Masala", dairy_tikka)
     assert not _candidate_matches_query("give me a pizza recipe", "Chicken Tikka Masala", dairy_tikka)
+
+
+def test_dairy_free_rejects_conflicting_heavy_cream_even_with_coconut():
+    from app.recipe_extract import _candidate_matches_query
+
+    mixed = "## Ingredients\n- 1 cup coconut milk\n- 1 cup heavy cream\n- 1 lb chicken\n## Steps\n1. Simmer.\n2. Stir.\n3. Serve."
+    clean = "## Ingredients\n- 1 cup coconut milk\n- 2 tbsp olive oil (instead of butter)\n- 1 lb chicken\n## Steps\n1. Simmer.\n2. Stir.\n3. Serve."
+    assert not _candidate_matches_query("dairy-free chicken tikka masala recipe", "Chicken Tikka Masala", mixed)
+    assert _candidate_matches_query("dairy-free chicken tikka masala recipe", "Dairy-Free Chicken Tikka Masala", clean)
+
+
+def test_recipe_matcher_rejects_unrelated_dish_and_filters_multi_node_jsonld():
+    from app.recipe_extract import _candidate_matches_query, extract_recipe_jsonld_from_html
+
+    assert not _candidate_matches_query("chicken curry recipe", "Chicken noodle soup", "Simmer chicken with noodles.")
+    soup_node = {
+        "@type": "Recipe",
+        "name": "Classic Chicken Noodle Soup",
+        "recipeIngredient": [f"{i} cup soup item {i}" for i in range(1, 9)],
+        "recipeInstructions": [f"Soup step {i} simmer well." for i in range(1, 7)],
+    }
+    curry_node = {
+        "@type": "Recipe",
+        "name": "Weeknight Chicken Curry",
+        "recipeIngredient": ["1 lb chicken thighs", "2 tbsp curry powder", "1 cup coconut milk"],
+        "recipeInstructions": [
+            "Brown chicken thighs in a hot skillet for 5 minutes.",
+            "Stir in curry powder and cook 1 minute until fragrant.",
+            "Pour in coconut milk and simmer 15 minutes until thickened.",
+        ],
+    }
+    html = f'<script type="application/ld+json">{json.dumps({"@graph": [soup_node, curry_node]})}</script>'
+    picked = extract_recipe_jsonld_from_html(html, source_url="https://cook.example/multi", query="chicken curry recipe")
+    assert picked is not None
+    assert "Curry" in picked["title"]

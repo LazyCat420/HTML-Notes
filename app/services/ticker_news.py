@@ -23,18 +23,6 @@ _SUMMARY_TIMEOUT_S = 12.0
 _BACKFILL_BUDGET_S = 5.0
 
 
-def _adapt_ticker_row(it: Dict[str, Any], host_of) -> Dict[str, Any]:
-    url = str(it.get("url") or "").strip()
-    return {
-        "title": str(it.get("title") or "").strip(),
-        "snippet": str(it.get("summary") or "").strip(),
-        "url": url,
-        "meta": str(it.get("publisher") or host_of(url) or "").strip(),
-        "date": str(it.get("published") or "").strip(),
-        "image": str(it.get("image") or "").strip(),
-    }
-
-
 def _fallback_overview(ticker: str, items: List[Dict[str, Any]], host_of) -> str:
     parts = []
     for it in items[:3]:
@@ -61,7 +49,8 @@ async def build_ticker_news_card(ticker: str, query: str = "") -> Optional[Dict[
     raw_items = await trading_hub.get_ticker_news_items(sym, limit=10)
     host_of = main._host_of
     clean_items = [
-        _adapt_ticker_row(it, host_of) for it in (raw_items or [])
+        main._normalise_news_item({**it, "snippet": it.get("snippet") or it.get("summary") or ""})
+        for it in (raw_items or [])
         if isinstance(it, dict)
         and is_valid_publisher_url(it.get("url"))
         and not is_shopping_deals_story(it)

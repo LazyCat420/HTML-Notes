@@ -240,3 +240,121 @@ async def test_supplement_ticker_news_ranks_resolved_fallback_ahead_of_blank_lin
     assert out[0]["url"] == "https://reuters.com/nvda-live-1"
     assert out[0]["summary"] == "Detailed live summary 1"
     assert out[0]["publisher"] == "Reuters"
+
+
+@pytest.mark.asyncio
+async def test_ticker_news_enforces_backfill_deadline_and_uses_shared_normalizer(monkeypatch):
+    import asyncio
+    import app.llm as llm_mod
+    from app.services import ticker_news
+    from app.services.hub.trading_hub import trading_hub
+
+    async def fake_items(sym, limit=10):
+        return [
+            {
+                "title": f"{sym} story {i}",
+                "summary": f"Provider snippet {i} detailing {sym} revenue and datacenter demand.",
+                "url": f"https://reuters.com/{sym.lower()}-{i}",
+                "publisher": "Reuters",
+                "published": "2026-12-28",
+                "related_tickers": [sym],
+                "badge": "Watchlist",
+            }
+            for i in range(1, 5)
+        ]
+
+    seen_deadlines = []
+
+    async def fake_summarize(missing, display, deadline=None):
+        seen_deadlines.append(deadline)
+        return ["" for _ in missing]
+
+    async def fake_fast_json(instruction, **kwargs):
+        return None  # simulate editor failure
+
+    monkeypatch.setattr(trading_hub, "get_ticker_news_items", fake_items)
+    monkeypatch.setattr(llm_mod, "fast_llm_json", fake_fast_json)
+    monkeypatch.setattr(ticker_news, "summarize_sources_individually", fake_summarize)
+
+    t0 = asyncio.get_running_loop().time()
+    card = await ticker_news.build_ticker_news_card("NVDA", "latest NVDA stock news")
+    assert card is not None
+    assert seen_deadlines and seen_deadlines[0] is not None
+    assert seen_deadlines[0] <= t0 + 6.0
+    assert len(card["items"]) >= 3
+    assert "Provider snippet 1" in card["items"][0]["description"]
+    assert card["items"][0].get("badge") == "Watchlist"
+
+
+def test_gates_catch_price_ranges_chat_overbudget_refusals_and_token_filler():
+    from bench.jarvis.core import score_quality
+
+    # Price range crossing $100 cap fails
+    r_range = score_quality(
+        "only wireless under $100",
+        component_html='<div id="w-kb" class="widget-container" data-widget-type="table"><table><tr><td>Keychron $89–129 wireless</td></tr></table></div>',
+        chat_text="Wireless picks updated.",
+        expected_kind="research",
+        max_price_usd=100,
+    )
+    assert any(c["name"] == "max_price_usd" and not c["passed"] for c in r_range["checks"])
+
+    # Over-budget price in chat channel fails even when widget is under budget
+    r_chat = score_quality(
+        "only wireless under $100",
+        component_html='<div id="w-kb" class="widget-container" data-widget-type="table"><table><tr><td>Keychron $89 wireless</td></tr></table></div>',
+        chat_text="I also recommend the $149 wireless model.",
+        expected_kind="research",
+        max_price_usd=100,
+    )
+    assert any(c["name"] == "max_price_usd" and not c["passed"] for c in r_chat["checks"])
+
+    # Retrieval refusal fails no_service_refusal
+    r_ref = score_quality(
+        "summarize my newest note",
+        component_html="",
+        chat_text="I cannot access your saved notes or retrieve your newest note right now. Please paste the contents of your latest journal entry here so I can summarize it for you.",
+        expected_kind="general",
+        forbid_refusal=True,
+    )
+    assert any(c["name"] == "no_service_refusal" and not c["passed"] for c in r_ref["checks"])
+
+    # Repeated single-word filler fails substantive_answer
+    r_fill = score_quality(
+        "explain photosynthesis",
+        component_html="",
+        chat_text="the " * 120,
+        expected_kind="general",
+    )
+    assert any(c["name"] == "substantive_answer" and not c["passed"] for c in r_fill["checks"])
+
+
+def test_run_case_focuses_matching_widget_not_first_unrelated_widget(monkeypatch):
+    from bench.jarvis import run as bench_run
+    from bench.jarvis.suites import BenchCase, BenchTurn
+
+    seen_focus = []
+
+    def fake_run_prompt(base_url, prompt, **kwargs):
+        seen_focus.append(kwargs.get("focus_widget_id"))
+        return {
+            "prompt": prompt,
+            "component_html": '<div id="w-unrel"></div><div id="w-kb"></div>',
+            "canvas_version": len(seen_focus),
+            "widgets": [
+                {"id": "w-unrel", "type": "data_card", "title": "Weather", "text": "Sunny 72F"},
+                {"id": "w-kb", "type": "table", "title": "Mechanical Keyboards", "text": "Keychron K2 $89"},
+            ],
+            "quality": {"passed": True, "checks": []},
+        }
+
+    monkeypatch.setattr(bench_run, "run_prompt", fake_run_prompt)
+    case = BenchCase(
+        id="focus_test",
+        turns=(
+            BenchTurn(prompt="best mechanical keyboards under $150", expected_kind="research"),
+            BenchTurn(prompt="only wireless under $100", expected_kind="research", expect_in_place_update=True),
+        ),
+    )
+    bench_run.run_case("http://127.0.0.1:9", case)
+    assert seen_focus == [None, "w-kb"]

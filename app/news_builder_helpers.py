@@ -268,7 +268,7 @@ async def _backfill_news_summaries(items: list, backup_pool: list, summaries: di
     if not missing:
         return
     deadline = (asyncio.get_running_loop().time() + backfill_budget_s
-                if general else None)
+                if backfill_budget_s and backfill_budget_s > 0 else None)
     filled = await summarize_fn(
         [items[i] for i in missing], display, deadline=deadline)
     for i, text in zip(missing, filled):
