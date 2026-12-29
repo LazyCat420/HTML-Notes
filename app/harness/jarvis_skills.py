@@ -13,10 +13,7 @@ from typing import Any, Dict, Optional, Tuple
 from fastapi.responses import StreamingResponse
 from app.fast_prompts import is_valid_publisher_url
 from app.harness.hooks import HarnessTurnContext
-from app.harness.hydration import (
-    _recipe_answer_is_substantive,
-    commit_widget_to_canvas,
-)
+from app.harness.hydration import commit_widget_to_canvas
 from app.harness.tools.music_tools import MusicPlayArgs, _music_play
 from app.harness.ui_controls import _persist_ui_reply, _wrap_stream
 from app.jarvis_intent import (
