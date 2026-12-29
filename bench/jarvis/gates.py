@@ -186,8 +186,6 @@ def music_widget_has_payload(parsed: Dict[str, Any], json_object_fn: Callable[[s
             tracks = cfg.get("tracks")
             if isinstance(tracks, list) and any(_track_has_resource(t) for t in tracks):
                 return True
-            if any(isinstance(cfg.get(k), str) and cfg[k].strip() for k in ("genre", "query")):
-                return True
     return False
 
 
@@ -490,6 +488,8 @@ def _check_forbidden_terms(
     violated = []
     for term in forb:
         for m in re.finditer(rf"\b{re.escape(term)}\b", low):
+            if re.match(r"\s*(?:\([^)]{1,30}\)\s*)?(?:→|->|replaced by|replaced with)", low[m.end():]):
+                continue
             prefix = low[max(0, m.start() - 45) : m.start()]
             if not _DAIRY_FREE_PREFIX_RE.search(prefix) and not _SUBSTITUTION_CONTEXT_RE.search(prefix):
                 violated.append(term)

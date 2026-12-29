@@ -26,7 +26,10 @@ from app import main as m
 
 
 @pytest.fixture(autouse=True)
-def _reset_endpoint_health():
+def _reset_endpoint_health(patch_server):
+    # A model discovered against another catalog must not bypass this test's mock.
+    patch_server("_fast_model", {})
+    patch_server("_ENDPOINT_LAST_FAILURE", {})
     from app.harness import endpoint_health
 
     endpoint_health.reset()
@@ -150,8 +153,12 @@ def _fake_httpx(client_cls):
     """A stand-in httpx module exposing just what fast_llm_json touches."""
     import httpx as real
 
+    class Client(client_cls):
+        async def aclose(self):
+            pass
+
     class _M:
-        AsyncClient = client_cls
+        AsyncClient = Client
         Timeout = real.Timeout
         HTTPError = real.HTTPError
     return _M()

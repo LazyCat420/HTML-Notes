@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field
@@ -149,6 +150,11 @@ async def _youtube_search(args: YouTubeSearchArgs, ctx: HarnessTurnContext) -> D
         ) or []
 
     filtered = await wallgarden_hub.filter_videos(raw, exclude_watched=False)
+    # Prefer recorded footage when the request describes an actual event.
+    simulated = re.compile(r"\b(?:animations?|animated|simulations?|recreations?|reenactments?|cgi)\b", re.I)
+    request = ctx.user_message or args.query
+    if not simulated.search(request) and re.search(r"\b(?:footage|landing|launch|eclipse|recording)\b", request, re.I):
+        filtered = sorted(filtered, key=lambda v: bool(simulated.search(v.get("title") or "")))
     videos = filtered[: args.limit]
     out: Dict[str, Any] = {
         "query": args.query,

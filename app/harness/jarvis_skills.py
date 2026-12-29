@@ -14,6 +14,7 @@ from fastapi.responses import StreamingResponse
 from app.fast_prompts import is_valid_publisher_url
 from app.harness.hooks import HarnessTurnContext
 from app.harness.hydration import commit_widget_to_canvas
+from app.harness.live_results import live_request, performance_card, score_summary
 from app.harness.tools.music_tools import MusicPlayArgs, _music_play
 from app.harness.ui_controls import _persist_ui_reply, _wrap_stream
 from app.jarvis_intent import (
@@ -54,12 +55,17 @@ def record_turn(session_id, message, route, widgets, assistant_reply=""):
     from app.canvas_manager import record_turn as append_turn
     return append_turn(session_id, message, route, widgets, assistant_reply=assistant_reply)
 def _parse_music(text: str) -> Optional[Dict[str, Any]]:
+    if re.fullmatch(r"(?:please )?(?:shuffle (?:my |the )?(?:music|library)|play (?:some )?music from (?:my |the )?local library)[.!?]*", text, re.I):
+        return {"mode": "local", "query": "", "kind": ""}
+    text = re.sub(r"^(?:can you |could you |i(?:’|')d like to )(?=play |listen to )", "", text, flags=re.I)
     parsed = parse_music_intent(text)
     if parsed is None:
         return None
     import app.main as main
     query = parsed["query"]
     kind = main.resolve_music_kind(query) if parsed["mode"] in ("auto", "radio", "local") else ""
+    if query in ("electronic dance", "smooth jazz", "instrumental piano"):
+        kind = "genre"
     return {"mode": parsed["mode"], "query": query, "kind": kind}
 _is_music_ask = lambda text: _parse_music(text) is not None
 def _requested_range(text: str) -> Optional[str]:
@@ -146,6 +152,9 @@ def classify(message: str) -> Optional[Dict[str, Any]]:
     if not text or is_compound_request(text):
         return None
     import app.main as main
+    live = live_request(text)
+    if live:
+        return live
     news = _news_skill(text, main)
     if news is not None:
         return news
@@ -196,6 +205,12 @@ async def _prepare_canvas_skill(
     """Run and validate the deterministic builder before any canvas mutation."""
     import app.main as main
     name = skill["skill"]
+    if name == "scores":
+        board = await main.sports_scores(skill["query"])
+        return ("scoreboard", board) if board.get("events") and not board.get("is_error") else None
+    if name == "returns":
+        card = await performance_card(skill["symbols"], skill["range"])
+        return ("versus_card", card) if card else None
     if name == "news":
         ask = skill["ask"]
         cfg = await main.build_news_card(
@@ -287,12 +302,12 @@ def _music_reply(result: Dict[str, Any]) -> str:
     artist = str(first.get("artist") or "").strip()
     by = f" by {artist}" if artist else ""
     if label and title:
-        return f"Playing {label}, starting with {title}{by}."
+        return f"Queued {label}, starting with {title}{by}."
     if label:
-        return f"Playing {label}."
+        return f"No library match for {label}. Checking radio availability."
     if title:
-        return f"Playing {title}{by}."
-    return "Playing music."
+        return f"Queued {title}{by}."
+    return "Looking for music. No tracks queued yet."
 def _canvas_reply(
     skill: Dict[str, Any], widget_type: str, cfg: Dict[str, Any], question: str
 ) -> str:
@@ -308,6 +323,10 @@ def _canvas_reply(
             phrase = f"Here is {title}" if "recipe" in title.lower() else f"Here is the {title} recipe"
             return _sentence(trim_spoken_summary(phrase) or phrase)
         return "Here is your recipe."
+    if name == "scores":
+        return score_summary(cfg)
+    if name == "returns":
+        return cfg["verdict"]
     if name in ("news", "stock_news"):
         from app.utils import _data_card_prose
         answer = _first_sentences(_data_card_prose(cfg), count=2)
@@ -463,6 +482,12 @@ async def try_handle_jarvis_skill(req: Any, req_seq: int) -> Optional[StreamingR
                 except (asyncio.CancelledError, Exception):
                     pass
         if prepared is None:
+            if skill["skill"] in ("stock_news", "scores", "returns"):
+                label = {"stock_news": "linked headlines", "scores": "scores",
+                         "returns": "price history for that period"}[skill["skill"]]
+                yield _chunk_frame(f"I couldn't verify {label} right now.")
+                yield _done_frame()
+                return
             is_recipe = skill["skill"] == "recipe"
             async for line in _fallback_to_harness(
                 req, req_seq, recipe_synthesis_attempted=is_recipe

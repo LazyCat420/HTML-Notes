@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import uuid
 from typing import Any, Dict, Optional, Tuple
 
@@ -384,10 +385,19 @@ async def hydrate_widget_config(
     }
     if wtype in async_hydrators:
         cfg = await async_hydrators[wtype](cfg, main)
+    elif wtype == "scoreboard" and not cfg.get("events"):
+        league = main.resolve_league(query_hint) or main.resolve_league(cfg.get("league") or "")
+        cfg = await main.sports_scores(league) if league else {}
+        if not cfg.get("events"):
+            raise ValueError("No verified fixtures available. Report unavailable scores without a scoreboard.")
     elif wtype == "checklist":
         cfg = _hydrate_checklist(cfg)
     elif wtype == "versus_card":
         cfg = _hydrate_versus_card(cfg)
+        if re.search(r"\b(?:backend|framework|throughput|latency|streaming|benchmark)\b", query_hint, re.I):
+            rows = str(cfg.get("rows") or [])
+            if re.search(r"\d[\d.,]*\s*(?:ms|req/s|rps|connections|streams|%)", rows, re.I) and "https://" not in rows:
+                raise ValueError("Use qualitative tradeoffs or cite the benchmark URL and setup in the comparison rows.")
     elif wtype == "mini_music_player":
         cfg.setdefault("autoplay", True)
     elif wtype == "data_card":
