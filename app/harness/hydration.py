@@ -361,6 +361,29 @@ async def _hydrate_data_card(
     return cfg
 
 
+def _check_table_budget(cfg: dict, query: str) -> None:
+    """Give the agent a chance to correct price ranges before claiming a match."""
+    amount = r"([0-9][0-9,]*(?:\.\d+)?)"
+    limit = re.search(r"\b(under|below|less than|up to|at most)\s*\$\s*" + amount, query, re.I)
+    if not limit:
+        return
+    ceiling = float(limit[2].replace(",", ""))
+    strict = limit[1].lower() not in ("up to", "at most")
+    from app.widgets.table_data import table_data
+    columns, rows = table_data(cfg)
+    for column in columns:
+        if not re.search(r"\b(price|cost)\b", f"{column['label']} {column['key']}", re.I):
+            continue
+        for row in rows:
+            price = str(row.get(column["key"], "")).strip()
+            match = re.match(r"(?:USD\s*)?[~$ ]*" + amount + r"(?:\s*(?:[-–—]|to)\s*\$?\s*" + amount + r")?", price, re.I)
+            if not match:
+                continue
+            high = max(float(v.replace(",", "")) for v in match.groups() if v)
+            if high > ceiling or (strict and high == ceiling):
+                raise ValueError(f"Remove prices outside {limit[0]} including ranges, then retry the table.")
+
+
 async def hydrate_widget_config(
     widget_type: str,
     config: Dict[str, Any],
@@ -393,6 +416,8 @@ async def hydrate_widget_config(
         cfg = await main.sports_scores(league) if league else {}
         if not cfg.get("events"):
             raise ValueError("No verified fixtures available. Report unavailable scores without a scoreboard.")
+    elif wtype == "table":
+        _check_table_budget(cfg, query_hint)
     elif wtype == "checklist":
         cfg = _hydrate_checklist(cfg)
     elif wtype == "versus_card":

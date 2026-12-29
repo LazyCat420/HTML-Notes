@@ -397,7 +397,7 @@ def _parse_qty_token(tok: str) -> Optional[float]:
 
 def _extract_yield_signals(parsed: Dict[str, Any]) -> Tuple[Optional[float], float]:
     body = parsed.get("answer_prose") or parsed.get("text") or ""
-    m = _SERVINGS_RE.search(body)
+    m = _SERVINGS_RE.search(body) or _SERVINGS_RE.search(parsed.get("text") or "")
     servings = float(m.group(1) or m.group(2)) if m else None
     qty_sum = 0.0
     for item in parsed.get("unordered_items") or []:
@@ -488,7 +488,7 @@ def _check_forbidden_terms(
     violated = []
     for term in forb:
         for m in re.finditer(rf"\b{re.escape(term)}\b", low):
-            if re.match(r"\s*(?:\([^)]{1,30}\)\s*)?(?:→|->|replaced by|replaced with)", low[m.end():]):
+            if re.match(r"(?:\s*/\s*\w+(?:[ \t]+\w+){0,2})?\s*(?:\([^)]{1,30}\)\s*)?(?:→|->|replaced by|replaced with)", low[m.end():]):
                 continue
             prefix = low[max(0, m.start() - 45) : m.start()]
             if not _DAIRY_FREE_PREFIX_RE.search(prefix) and not _SUBSTITUTION_CONTEXT_RE.search(prefix):

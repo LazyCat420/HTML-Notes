@@ -200,3 +200,108 @@ def test_shared_polite_prefix_whitespace():
 
     assert parse_music_intent("  Can you please shuffle my music?")["mode"] == "local"
     assert parse_music_intent("Could you please play jazz?")["query"] == "jazz"
+
+
+@pytest.mark.parametrize("separator", ["·", "•"])
+def test_rendered_recipe_counts_first_inline_measurement(separator):
+    from bench.jarvis.core import _recipe_material
+
+    text = (f"Prep: 2 min · Cook: 8 min\nINGREDIENTS Sauce: 2 tomatoes {separator} 1 tsp salt"
+            "\nMETHOD\n1. Chop the tomatoes.\n2. Add the salt.\n3. Mix together.")
+    ingredients, steps = _recipe_material({"widget_prose": [text]}, 0)
+    assert len(ingredients) == 2 and len(steps) == 3
+    assert "2 tomatoes" in ingredients[0] and "1 tsp salt" in ingredients[1]
+
+
+def test_comparison_with_only_captions_keeps_both_descriptions():
+    from app.widgets.versus_normalize import normalize_versus_card_config
+
+    cfg = {"entities": [{"name": "Alpha", "caption": "Minimal core"},
+                        {"name": "Beta", "caption": "Built-in tools"}]}
+    result = normalize_versus_card_config(cfg)
+    assert result["rows"] == [{"label": "Overview", "values": ["Minimal core", "Built-in tools"]}]
+    assert normalize_versus_card_config(result) == result
+    assert "caption" not in result["entities"][0]
+    assert cfg["entities"][0]["caption"] == "Minimal core"
+    cfg["entities"][0].pop("caption")
+    assert not normalize_versus_card_config(cfg)["rows"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cost", ["$94-102", "$94 – $102", "$100", "USD 105"])
+async def test_table_rejects_over_budget_range(cost):
+    from app.harness.hydration import hydrate_widget_config
+
+    cfg = {"columns": ["Model", "Price"], "rows": [["X1000", cost]]}
+    with pytest.raises(ValueError, match="outside"):
+        await hydrate_widget_config("table", cfg, query_hint="wireless ones under $100")
+    cfg["rows"][0][1] = "$90 to $100"
+    await hydrate_widget_config("table", cfg, query_hint="wireless ones up to $100")
+
+
+def test_scoreboard_league_name_and_recipe_title_yield():
+    from bench.jarvis.gates import _extract_yield_signals, _check_forbidden_terms
+
+    assert _extract_yield_signals({"answer_prose": "Mix well", "text": "Curry (8 servings)"})[0] == 8
+    for text, expected in [("butter/ghee → oil", True), ("butter/ghee", False)]:
+        results = []
+        _check_forbidden_terms(text, ["butter", "ghee"], lambda _, ok, detail, out=results: out.append(ok))
+        assert results == [expected]
+    q = score_quality("NBA scores", chat_text="National Basketball Association",
+                      expected_kind="general", expected_entities=["NBA"])
+    assert any(c["name"] == "expected_entities" and c["passed"] for c in q["checks"])
+    assert not q["passed"]
+
+
+def test_tutorial_prefers_explicit_topic_over_generic_series():
+    from app.services.youtube_helpers import prefer_footage
+
+    hits = [{"title": "Beginner pottery tutorial"}, {"title": "Pottery bowl tutorial part 1"}]
+    assert prefer_footage(hits, "Find a beginner pottery bowl tutorial")[0] == hits[1]
+    assert prefer_footage(hits, "Find a beginner pottery tutorial") == hits
+
+
+@pytest.mark.parametrize("cfg", [
+    {"headers": ["Model", "Price"], "rows": [("Z", "$150")]},
+    {"columns": [{"key": "usd", "label": "Price"}], "rows": [{"usd": 150}]},
+    {"columns": ["model", "price"], "rows": [{"model": "Z", "price": "$99–$150"}]},
+])
+def test_named_and_legacy_table_budgets(cfg):
+    from app.harness.hydration import _check_table_budget
+
+    with pytest.raises(ValueError, match="outside"):
+        _check_table_budget(cfg, "models under $100")
+
+
+@pytest.mark.parametrize("line", ["½ cup milk · ¼ cup sugar · ⅓ cup flour", "Salt · 2 cups flour · 1 cup milk"])
+def test_fraction_and_unmeasured_first_ingredient(line):
+    from bench.jarvis.core import _recipe_material
+
+    items, _ = _recipe_material({"widget_prose": ["INGREDIENTS: " + line]}, 0)
+    assert len(items) == 3 and line.split(" · ")[0] in items[0]
+
+
+def test_polite_tutorial_ranking():
+    from app.services.youtube_helpers import prefer_footage
+
+    hits = [{"title": "Pottery tutorial"}, {"title": "Pottery bowl tutorial"}]
+    for phrase in ("Pull up", "Could you play", "Show me a video of"):
+        assert prefer_footage(hits, phrase + " a pottery bowl tutorial")[0] == hits[1]
+
+
+def test_paired_substitutions_with_multiple_words():
+    from bench.jarvis.gates import _check_forbidden_terms
+
+    results = []
+    _check_forbidden_terms("milk / heavy cream → oat milk", ["milk", "cream"],
+                           lambda _, ok, detail: results.append(ok))
+    assert results == [True]
+
+
+def test_doubled_heading_is_not_an_ingredient():
+    from bench.jarvis.core import _recipe_material
+
+    for sep in ("•", "·"):
+        line = f"Ingredients (doubled) {sep} 2 cups flour {sep} Salt {sep} Pepper {sep} 1 tsp oil"
+        items, _ = _recipe_material({"widget_prose": [line]}, 0)
+        assert len(items) == 4 and "doubled" not in str(items)

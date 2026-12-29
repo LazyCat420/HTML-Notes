@@ -495,6 +495,14 @@ def _recipe_material(parsed: Dict[str, Any],
     """Recipe sections/substance from the selected recipe widget's prose."""
     if index is None: index = _recipe_widget_index(parsed)
     prose = parsed["widget_prose"][index] if index is not None else parsed["answer_prose"]
+    prose = re.sub(r"(?im)^([ \t]*ingredients)[ \t]*\([^)\n]{1,30}\)(?=[ \t:]*[·•])", r"\1", prose)
+    # A rendered list can collapse into the heading line. Preserve its first
+    # measured entry and keep time or yield metadata outside the list.
+    prose = re.sub(
+        r"(?im)^[ \t]*ingredients\b(?=[^\n]*[0-9½¼¾⅓⅔])[ \t:]*([·•]?[^\n·•]+[·•][^\n]*)$",
+        lambda m: "Ingredients\n• " + m[1].lstrip(" ·•").replace("·", "•"),
+        prose,
+    )
     prose = re.sub(r"(?i)\bingredients(?: \(doubled\))?[^•\n]{0,20}(?=•)", "Ingredients\n", prose)
     prose = re.sub(r"(?<!\n)•", "\n•", prose)
     ingredients, steps = _recipe_sections(prose)
@@ -576,6 +584,8 @@ def _check_expected_entities(parsed: Dict[str, Any], widgets: List[Dict[str, str
         + [raw for group in parsed["widget_chart_configs"] for raw in group]
     )
     haystack = f"{parsed['text']}\n{parsed['answer_prose']}\n{chat_text}\n{meta}".lower()
+    if "national basketball association" in haystack:
+        haystack += " nba"
     missing = [e for e in entities if e.lower() not in haystack]
     add("expected_entities", not missing,
         f"missing entities: {missing}" if missing else f"matched {entities}")
