@@ -1318,9 +1318,7 @@ def resolve_music_kind(subject: str) -> str:
     # Whole phrase only. A "last word is a genre" rule was tried and dropped:
     # "instrumental" is a MusicBrainz genre, so "buckethead instrumental"
     # became a genre ask again. Unlisted blends ("jungle house") stay "".
-    if _genre_key(" ".join(words)) in MUSICBRAINZ_GENRE_KEYS:
-        return "genre"
-    return ""
+    return "genre" if _genre_key(" ".join(words)) in MUSICBRAINZ_GENRE_KEYS else ""
 
 # Media/data intent guards for the heuristic fast-path. When one of these
 # matches, the request goes to the agent instead of keyword-spawning a widget

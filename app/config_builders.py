@@ -2146,8 +2146,7 @@ async def build_router_widget(spec: dict, session_id: str, message: str,
             # returns promo/off-topic clips. The grounder can also recover a time
             # constraint the router's rewrite dropped.
             grounded = await ground_query(query or message)
-            if not fresh:
-                fresh = parse_freshness(str(grounded.get("freshness") or ""))
+            fresh = fresh or parse_freshness(str(grounded.get("freshness") or ""))
             resolved_video_query = clean_video_query(grounded.get("retrieval_query") or query or message)
             hits = filter_blocked_videos(await search_youtube_videos(
                 resolved_video_query, limit=10, rerank=True, freshness=fresh,
