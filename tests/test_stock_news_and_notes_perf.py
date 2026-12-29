@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-import app.main  # noqa: F401
+import app.main  # noqa: F401 — preload app.main before order-sensitive wildcard imports
 import app.harness.jarvis_skills as js
 from app.harness.hooks import HarnessTurnContext
 from app.harness.tools.notes_apps_tools import NotesGetArgs, _notes_get

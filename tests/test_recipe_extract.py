@@ -1,14 +1,13 @@
 """Unit tests for JSON-LD recipe extraction, broiler bake validation, and hydration retry guard."""
 from __future__ import annotations
 
-import json
 import pytest
 
-import app.main  # noqa: F401
+import app.main  # noqa: F401 — preload app.main before order-sensitive wildcard imports
 from app.harness.hooks import HarnessTurnContext
 from app.harness.tools.canvas_tools import CanvasUpsertWidgetArgs, _canvas_upsert_widget
 from app.recipe_extract import extract_recipe_anchor_excerpt, extract_recipe_jsonld_from_html
-from app.recipe_text import _recipe_answer_is_substantive, _recipe_bake_is_complete
+from app.recipe_text import _recipe_answer_is_substantive
 
 
 _SAMPLE_GRAPH_HTML = """<!doctype html><html><head>

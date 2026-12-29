@@ -93,7 +93,7 @@ def _read_vault_note_body(slug: str, fallback_excerpt: str = "") -> tuple[str, s
         try:
             fm = _main._parse_frontmatter(path.read_text(encoding="utf-8"))
             return str(fm.get("body") or fallback_excerpt), str(fm.get("created") or "")
-        except Exception:
+        except (OSError, ValueError):
             pass
     return fallback_excerpt, ""
 

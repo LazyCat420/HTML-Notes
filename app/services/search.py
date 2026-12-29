@@ -640,8 +640,8 @@ async def read_web_page(url: str, max_chars: int = 6000, offset: int = 0, timeou
             if rec and rec.get("answer"):
                 header = f"## Structured Recipe: {rec.get('title') or 'Recipe'}\n{rec['answer']}\n\n---\n\n"
                 content = header + (content or "")
-        except Exception:
-            pass
+        except (ValueError, TypeError, KeyError) as exc:
+            logger.debug("recipe json-ld extraction skipped for %s: %s", url, exc)
     if _looks_like_junk_page(content):
         return {"error": f"Could not fetch {url}", "is_error": True}
     start = max(0, int(offset or 0))

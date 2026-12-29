@@ -508,8 +508,6 @@ async def test_try_handle_degraded_news_falls_back_without_commit(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_try_handle_degraded_recipe_falls_back_without_commit(monkeypatch):
-    import app.main as main
-
     async def fake_answer(message, **kwargs):
         return {"title": "Pizza", "answer": "I couldn't find anything for pizza."}
 
@@ -528,8 +526,6 @@ async def test_try_handle_degraded_recipe_falls_back_without_commit(monkeypatch)
 
 @pytest.mark.asyncio
 async def test_try_handle_valid_recipe_commits(monkeypatch):
-    import app.main as main
-
     async def fake_answer(message, **kwargs):
         return {"title": "Pizza", "answer": _RECIPE_ANSWER, "items": _NEWS_ITEMS[:1]}
 

@@ -57,6 +57,40 @@ def _to_card_item(src: Dict[str, Any], title: str = "", summary: str = "") -> Di
     }
 
 
+def _merge_llm_news_items(
+    data: Any, source_items: List[Dict[str, Any]]
+) -> tuple[str, List[Dict[str, Any]]]:
+    overview = ""
+    card_items: List[Dict[str, Any]] = []
+    if isinstance(data, dict):
+        cand_overview = str(data.get("overview") or "").strip()
+        if cand_overview and not is_diagnostic_summary(cand_overview):
+            overview = cand_overview
+        used_indices: set[int] = set()
+        for entry in data.get("items") or []:
+            if not isinstance(entry, dict):
+                continue
+            idx = entry.get("index")
+            if isinstance(idx, int) and 0 <= idx < len(source_items) and idx not in used_indices:
+                used_indices.add(idx)
+                card_items.append(
+                    _to_card_item(
+                        source_items[idx],
+                        title=str(entry.get("title") or ""),
+                        summary=str(entry.get("summary") or ""),
+                    )
+                )
+
+    seen_urls = {it["url"] for it in card_items}
+    for src in source_items:
+        if len(card_items) >= 6:
+            break
+        if src["url"] not in seen_urls:
+            seen_urls.add(src["url"])
+            card_items.append(_to_card_item(src))
+    return overview, card_items
+
+
 @news_link_resolution_turn
 async def build_ticker_news_card(ticker: str, query: str = "") -> Optional[Dict[str, Any]]:
     """Build a resolved, grounded single-ticker stock news `data_card`."""
@@ -99,35 +133,7 @@ async def build_ticker_news_card(ticker: str, query: str = "") -> Optional[Dict[
         race=True,
     )
 
-    overview = ""
-    card_items: List[Dict[str, Any]] = []
-    if isinstance(data, dict):
-        cand_overview = str(data.get("overview") or "").strip()
-        if cand_overview and not is_diagnostic_summary(cand_overview):
-            overview = cand_overview
-        used_indices: set[int] = set()
-        for entry in data.get("items") or []:
-            if not isinstance(entry, dict):
-                continue
-            idx = entry.get("index")
-            if isinstance(idx, int) and 0 <= idx < len(source_items) and idx not in used_indices:
-                used_indices.add(idx)
-                card_items.append(
-                    _to_card_item(
-                        source_items[idx],
-                        title=str(entry.get("title") or ""),
-                        summary=str(entry.get("summary") or ""),
-                    )
-                )
-
-    seen_urls = {it["url"] for it in card_items}
-    for src in source_items:
-        if len(card_items) >= 6:
-            break
-        if src["url"] not in seen_urls:
-            seen_urls.add(src["url"])
-            card_items.append(_to_card_item(src))
-
+    overview, card_items = _merge_llm_news_items(data, source_items)
     if len(card_items) < 3:
         return None
     if len(overview) < 120:

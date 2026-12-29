@@ -207,7 +207,7 @@ def extract_recipe_jsonld_from_html(html: str, source_url: str = "") -> Optional
             continue
         try:
             parsed = json.loads(raw_json)
-        except Exception:
+        except (ValueError, TypeError):
             continue
         for node in _iter_recipe_nodes(parsed):
             answer, yield_str, meta_line = _format_recipe_markdown(node)
@@ -269,8 +269,8 @@ async def _fetch_raw_pages(results: List[Dict[str, Any]]) -> List[Tuple[Dict[str
             )
             if code is not None and code < 400 and body:
                 return item, ctype or "", body
-        except Exception:
-            pass
+        except (httpx.HTTPError, asyncio.TimeoutError, OSError, ValueError) as exc:
+            logger.debug("recipe page fetch skipped (%s): %s", url, exc)
         return item, "", ""
 
     try:
