@@ -199,18 +199,23 @@ def _valid_cfg(cfg: Any, skill: Any = None, widget_type: str = "") -> bool:
     if name == "chart":
         return _chart_has_data(cfg)
     return not (isinstance(cfg.get("items"), list) and not cfg["items"])
+async def _prepare_live_result(skill, main):
+    if skill["skill"] == "scores":
+        board = await main.sports_scores(skill["query"])
+        return ("scoreboard", board) if board.get("events") and not board.get("is_error") else None
+    if skill["skill"] == "returns":
+        card = await performance_card(skill["symbols"], skill["range"])
+        return ("versus_card", card) if card else None
+
+
 async def _prepare_canvas_skill(
     skill: Dict[str, Any], req: Any
 ) -> Optional[Tuple[str, Dict[str, Any]]]:
     """Run and validate the deterministic builder before any canvas mutation."""
     import app.main as main
     name = skill["skill"]
-    if name == "scores":
-        board = await main.sports_scores(skill["query"])
-        return ("scoreboard", board) if board.get("events") and not board.get("is_error") else None
-    if name == "returns":
-        card = await performance_card(skill["symbols"], skill["range"])
-        return ("versus_card", card) if card else None
+    if name in ("scores", "returns"):
+        return await _prepare_live_result(skill, main)
     if name == "news":
         ask = skill["ask"]
         cfg = await main.build_news_card(

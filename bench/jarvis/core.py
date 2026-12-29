@@ -601,6 +601,18 @@ def _check_general_gates(
     return body_chars
 
 
+def _check_accuracy(kind, widgets, expected_entities, component_html, chat_text, add):
+    if kind == "video":
+        titles = [str(w.get("title") or "") for w in widgets if w["type"] == "youtube_player"]
+        topic = any(term.lower() in title.lower() for title in titles for term in expected_entities or ())
+        video_id = re.search(r"""youtubePlayerWidget\(\s*["']([A-Za-z0-9_-]{11})["']""", html.unescape(component_html))
+        add("video_match", topic and video_id is not None, f"video titles: {titles}")
+    elif kind == "short_answer":
+        expected = list(expected_entities or ())
+        correct = any(re.search(r"(?<!\w)" + re.escape(x) + r"(?!\w)", chat_text, re.I) for x in expected)
+        add("answer_value", correct, f"expected {expected}")
+
+
 def score_quality(
     prompt: str,
     component_html: str = "",
@@ -662,15 +674,8 @@ def score_quality(
             text = parsed["text"]
             add("comparison_period", expected_range in text and len(re.findall(r"[+-]?\d+(?:\.\d+)?%", text)) >= 2,
                 f"expected two price changes over {expected_range}")
-    elif kind == "video":
-        titles = [str(w.get("title") or "") for w in widgets if w["type"] == "youtube_player"]
-        topic = any(term.lower() in title.lower() for title in titles for term in expected_entities or ())
-        video_id = re.search(r"""youtubePlayerWidget\(\s*["']([A-Za-z0-9_-]{11})["']""", html.unescape(component_html))
-        add("video_match", topic and video_id is not None, f"video titles: {titles}")
-    elif kind == "short_answer":
-        expected = list(expected_entities or ())
-        correct = any(re.search(r"(?<!\w)" + re.escape(x) + r"(?!\w)", chat_text, re.I) for x in expected)
-        add("answer_value", correct, f"expected {expected}")
+    elif kind in ("video", "short_answer"):
+        _check_accuracy(kind, widgets, expected_entities, component_html, chat_text, add)
     elif kind in ("general", "negation", "research", "multi_intent"):
         summary_chars = _check_general_gates(kind, prompt, wtypes, prose_chars, add)
     if kind not in ("comparison", "chart", "short_answer", "video") and expected_entities:
