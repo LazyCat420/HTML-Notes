@@ -291,14 +291,14 @@ def _is_recipe_request(query_hint: str, cfg: Dict[str, Any]) -> bool:
 async def _synthesize_recipe_card(cfg: Dict[str, Any], query_hint: str,
                                   main: Any) -> Optional[Dict[str, Any]]:
     q = (query_hint or cfg.get("title") or "").strip()
-    builder = getattr(main, "build_answer_config", None)
-    if not callable(builder):
-        from app import config_builders as _builders
-        builder = getattr(_builders, "build_answer_config", None)
-    if not q or not callable(builder):
+    if not q:
         return None
+    builder = getattr(main, "build_answer_config", None)
     try:
-        built = await builder(q)
+        from app.recipe_extract import build_recipe_card
+        built = await build_recipe_card(q)
+        if built is None and callable(builder):
+            built = await builder(q)
     except Exception as e:
         logger.warning("recipe answer synthesis failed for %r: %s", q, e)
         return None
@@ -324,7 +324,9 @@ async def _synthesize_recipe_card(cfg: Dict[str, Any], query_hint: str,
     return merged
 
 
-async def _hydrate_data_card(cfg: Dict[str, Any], query_hint: str, main: Any) -> Dict[str, Any]:
+async def _hydrate_data_card(
+    cfg: Dict[str, Any], query_hint: str, main: Any, *, allow_recipe_synthesis: bool = True
+) -> Dict[str, Any]:
     from app.utils import _data_card_prose
 
     cfg = _sanitize_data_card_items(cfg)
@@ -332,7 +334,11 @@ async def _hydrate_data_card(cfg: Dict[str, Any], query_hint: str, main: Any) ->
     if _is_recipe_request(hint, cfg):
         answer = _data_card_prose(cfg)
         if not _recipe_answer_is_substantive(answer):
-            synthesized = await _synthesize_recipe_card(cfg, hint, main)
+            synthesized = (
+                await _synthesize_recipe_card(cfg, hint, main)
+                if allow_recipe_synthesis
+                else None
+            )
             if synthesized is None:
                 raise ValueError(
                     "Recipe data_card requires '## Ingredients' (with measurements) and "
@@ -356,6 +362,7 @@ async def hydrate_widget_config(
     config: Dict[str, Any],
     *,
     query_hint: str = "",
+    allow_recipe_synthesis: bool = True,
 ) -> Tuple[str, Dict[str, Any]]:
     """Hydrate shorthand or partial widget configs and enforce the quality floor."""
     import app.main as main
@@ -384,7 +391,7 @@ async def hydrate_widget_config(
     elif wtype == "mini_music_player":
         cfg.setdefault("autoplay", True)
     elif wtype == "data_card":
-        cfg = await _hydrate_data_card(cfg, query_hint, main)
+        cfg = await _hydrate_data_card(cfg, query_hint, main, allow_recipe_synthesis=allow_recipe_synthesis)
 
     return wtype, cfg
 

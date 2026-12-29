@@ -15,9 +15,11 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, List, Optional, Tuple
 
+from app.harness import endpoint_health
+
 logger = logging.getLogger("html_notes.harness.hedging")
 
-DEFAULT_HEDGE_DELAY_S = 2.5
+DEFAULT_HEDGE_DELAY_S = 1.2
 NO_ENDPOINT_ERROR = "No local vLLM endpoint reachable"
 
 
@@ -72,13 +74,15 @@ async def _race_hedged_pair(
         if primary_task in done:
             try:
                 events = primary_task.result()
+                elapsed = int((time.monotonic() - t0) * 1000)
+                endpoint_health.record_success(primary_base, elapsed)
                 return (
                     HedgeOutcome(
                         events=events,
                         winning_base=primary_base,
                         winning_model=primary_model,
                         hedged=False,
-                        elapsed_ms=int((time.monotonic() - t0) * 1000),
+                        elapsed_ms=elapsed,
                     ),
                     last_error,
                     failover_reason,
@@ -86,6 +90,7 @@ async def _race_hedged_pair(
             except retryable_exc as e:
                 failover_reason = str(e)
                 last_error = failover_reason
+                endpoint_health.record_failure(primary_base, hard=False)
                 logger.warning("Hedge primary failed fast (%s); escalating to %s", primary_base, backup_base)
 
         backup_task = asyncio.create_task(runner(backup_base, backup_model))
@@ -104,11 +109,14 @@ async def _race_hedged_pair(
                 except retryable_exc as e:
                     err_msg = str(e)
                     last_error = err_msg
+                    endpoint_health.record_failure(t_base, hard=False)
                     if is_primary and not failover_reason:
                         failover_reason = err_msg
                     logger.warning("Hedged attempt failed (%s): %s", t_base, err_msg)
                     continue
                 await _cancel_tasks(list(pending))
+                elapsed = int((time.monotonic() - t0) * 1000)
+                endpoint_health.record_success(t_base, elapsed)
                 return (
                     HedgeOutcome(
                         events=events,
@@ -116,7 +124,7 @@ async def _race_hedged_pair(
                         winning_model=t_model,
                         hedged=True,
                         failover_reason=failover_reason,
-                        elapsed_ms=int((time.monotonic() - t0) * 1000),
+                        elapsed_ms=elapsed,
                     ),
                     last_error,
                     failover_reason,

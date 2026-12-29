@@ -1,5 +1,6 @@
 import sys
 from typing import Callable, Optional
+import httpx
 import app.main as main
 sys.modules[__name__].__dict__.update(main.__dict__)
 
@@ -119,6 +120,9 @@ def _ordered_fast_llm_urls(prefer: Optional[str] = None) -> list[str]:
             _append_unique(ordered, u)
     now = time.time()
     failures = _failure_cache()
+    if not custom and not prefer:
+        from app.harness import endpoint_health
+        return endpoint_health.rank_bases(ordered, failure_cache=failures)
     ordered.sort(key=lambda u: failures.get(u, 0.0) > now - 60)
     return ordered
 
@@ -228,23 +232,28 @@ async def _fast_llm_json_one(instruction: str, target_url: str,
                              token_budget: int,
                              endpoint_timeout: float) -> Optional[dict]:
     """Try one endpoint; return parsed JSON or None. Updates failure cache."""
+    from app.harness import endpoint_health
+
     failures = _failure_cache()
     fast_models = _fast_model
+    t_start = _time.monotonic()
     try:
         async with httpx.AsyncClient(
                 timeout=httpx.Timeout(endpoint_timeout,
-                                      connect=min(2.0, endpoint_timeout))) as client:
+                                      connect=min(1.5, endpoint_timeout))) as client:
             model = fast_models.get(target_url)
             if not model:
                 resp = await client.get(f"{target_url}/v1/models")
                 if resp.status_code != 200:
                     failures[target_url] = _time.time()
+                    endpoint_health.record_failure(target_url, hard=(resp.status_code >= 500))
                     return None
                 data = (resp.json() or {}).get("data", [])
                 model = next((e.get("id") for e in data
                               if _is_chat_capable_model(e.get("id"))), None)
                 if not model:
                     failures[target_url] = _time.time()
+                    endpoint_health.record_failure(target_url, hard=True)
                     logger.warning(f"fast_llm_json {target_url} advertises no chat model")
                     return None
                 fast_models[target_url] = model
@@ -258,6 +267,7 @@ async def _fast_llm_json_one(instruction: str, target_url: str,
             resp = await client.post(f"{target_url}/v1/chat/completions", json=payload)
             if resp.status_code != 200:
                 failures[target_url] = _time.time()
+                endpoint_health.record_failure(target_url, hard=(resp.status_code >= 500))
                 fast_models.pop(target_url, None)
                 logger.warning(f"fast_llm_json {target_url} returned HTTP {resp.status_code}")
                 return None
@@ -270,6 +280,8 @@ async def _fast_llm_json_one(instruction: str, target_url: str,
                 parsed = _extract_json_from_llm_text(reasoning)
             if parsed is None:
                 logger.warning(f"fast_llm_json {target_url} returned unparseable content ({len(content)} chars)")
+            else:
+                endpoint_health.record_success(target_url, (_time.monotonic() - t_start) * 1000.0)
             return parsed
     except Exception as e:
         if target_url in fast_models:
@@ -277,6 +289,9 @@ async def _fast_llm_json_one(instruction: str, target_url: str,
         if isinstance(e, (httpx.ReadTimeout, httpx.ConnectTimeout,
                           httpx.ConnectError, httpx.RemoteProtocolError)):
             failures[target_url] = _time.time()
+            endpoint_health.record_failure(
+                target_url, hard=isinstance(e, (httpx.ConnectTimeout, httpx.ConnectError))
+            )
         logger.warning(f"fast_llm_json failed on {target_url}: {type(e).__name__}: {e}")
         return None
 

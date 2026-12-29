@@ -16,6 +16,7 @@ from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 
 import httpx
 
+from app.harness import endpoint_health
 from app.harness.hedging import NO_ENDPOINT_ERROR, run_hedged_attempts
 from app.harness.json_repair import (
     extract_inline_tool_calls, has_repetitive_line_loop, is_degenerate_prompt_echo,
@@ -248,16 +249,8 @@ class LLMGateway:
         from app import config as _cfg
         return list(getattr(_cfg, "VLLM_ENDPOINTS", None) or [])
 
-    def _base_priority(self, base: str, now: float, explicit_model: Optional[str]) -> int:
-        if _ENDPOINT_LAST_FAILURE.get(base, 0.0) > now - _FAILURE_COOLDOWN_S:
-            return 2
-        cached = _MODEL_CACHE.get(base)
-        if explicit_model and cached and explicit_model in cached[1]:
-            return 0
-        return 1
-
     def candidate_bases(self, provider: Optional[str] = None, explicit_model: Optional[str] = None) -> List[str]:
-        """Ordered list of OpenAI-compatible base URLs (cached model match first, cooled failures last)."""
+        """Ordered OpenAI-compatible base URLs ranked by adaptive health, load, and latency."""
         bases: List[str] = []
         seg = _PROVIDER_TO_SHIM.get(provider.strip().lower()) if provider else None
         if seg:
@@ -269,8 +262,8 @@ class LLMGateway:
             clean = (ep or "").strip().rstrip("/")
             if clean and clean not in bases:
                 bases.append(clean)
-        now = time.time()
-        return sorted(bases, key=lambda u: self._base_priority(u, now, explicit_model))
+        return endpoint_health.rank_bases(
+            bases, explicit_model=explicit_model, model_cache=_MODEL_CACHE, failure_cache=_ENDPOINT_LAST_FAILURE)
 
     async def discover_models(self, base_url: str, client: Optional[httpx.AsyncClient] = None) -> List[str]:
         """Return all live chat-capable model IDs served at `base_url/v1/models`."""
@@ -281,7 +274,7 @@ class LLMGateway:
 
         own_client = client is None
         if own_client:
-            client = httpx.AsyncClient(timeout=httpx.Timeout(5.0, connect=min(2.5, self.connect_timeout)))
+            client = httpx.AsyncClient(timeout=httpx.Timeout(4.0, connect=min(1.2, self.connect_timeout)))
         try:
             resp = await client.get(
                 f"{base_url.rstrip('/')}/v1/models",
@@ -289,18 +282,16 @@ class LLMGateway:
             )
             if resp.status_code != 200:
                 _ENDPOINT_LAST_FAILURE[base_url] = now
+                endpoint_health.record_failure(base_url, hard=(resp.status_code >= 500))
                 return []
             data = resp.json().get("data") or []
-            ids = [
-                str(entry["id"])
-                for entry in data
-                if isinstance(entry, dict) and is_chat_capable_model(entry.get("id"))
-            ]
+            ids = [str(e["id"]) for e in data if isinstance(e, dict) and is_chat_capable_model(e.get("id"))]
             if ids:
                 _MODEL_CACHE[base_url] = (now, ids)
             return ids
         except Exception as e:
             _ENDPOINT_LAST_FAILURE[base_url] = now
+            endpoint_health.record_failure(base_url, hard=True)
             logger.debug("Model discovery failed for %s: %s", base_url, e)
             return []
         finally:
@@ -667,6 +658,9 @@ class LLMGateway:
         user_msg = _last_user_message(messages)
 
         async with self._get_client(timeout) as client:
+            if not explicit_model:
+                await endpoint_health.refresh_canary_if_stale(self.las_url, self._headers(), client=client)
+                bases = self.candidate_bases(provider=provider, explicit_model=explicit_model)
             attempts = await self._ordered_attempts(bases, explicit_model, client)
             if tools and attempts:
                 async def _run_one(base: str, resolved_model: str) -> List[LLMStreamEvent]:
@@ -694,14 +688,17 @@ class LLMGateway:
                     temperature=temperature, max_tokens=max_tokens, thinking=thinking,
                 )
                 try:
+                    t_start = time.monotonic()
                     if validate_full:
                         for ev in await self._collect_validated_attempt(client, base, resolved_model, payload, user_msg):
                             yield ev
                     else:
                         async for ev in self._stream_single_base(client, base, resolved_model, payload):
                             yield ev
+                    endpoint_health.record_success(base, (time.monotonic() - t_start) * 1000.0)
                     return
                 except _RetryableEndpointError as e:
+                    endpoint_health.record_failure(base, hard=False)
                     last_error = str(e)
                     logger.warning("LLMGateway failover: %s", last_error)
                     continue
@@ -738,6 +735,7 @@ _default_gateway: Optional[LLMGateway] = None
 def reset_caches() -> None:
     _MODEL_CACHE.clear()
     _ENDPOINT_LAST_FAILURE.clear()
+    endpoint_health.reset()
     if _default_gateway is not None:
         _default_gateway._pooled_client = None
         _default_gateway._pooled_loop_id = None

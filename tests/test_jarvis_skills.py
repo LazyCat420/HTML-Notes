@@ -514,7 +514,7 @@ async def test_try_handle_degraded_recipe_falls_back_without_commit(monkeypatch)
         return {"title": "Pizza", "answer": "I couldn't find anything for pizza."}
 
     called = []
-    monkeypatch.setattr(main, "build_answer_config", fake_answer)
+    monkeypatch.setattr(js, "build_recipe_card", fake_answer)
     monkeypatch.setattr(js, "commit_widget_to_canvas",
                         lambda *a, **k: called.append(True))
     monkeypatch.setattr(js, "_fallback_to_harness", _fake_harness)
@@ -537,7 +537,7 @@ async def test_try_handle_valid_recipe_commits(monkeypatch):
         return ("recipe-1", 'data: {"type": "component", "widget_id": "recipe-1"}\n\n',
                 widget_type, config)
 
-    monkeypatch.setattr(main, "build_answer_config", fake_answer)
+    monkeypatch.setattr(js, "build_recipe_card", fake_answer)
     monkeypatch.setattr(js, "commit_widget_to_canvas", fake_commit)
     monkeypatch.setattr(js, "_persist_ui_reply", lambda *a, **k: None)
     monkeypatch.setattr(js, "record_turn", lambda *a, **k: None)

@@ -232,7 +232,18 @@ def resolve_or_reserve_widget_id(
 async def _canvas_upsert_widget(args: CanvasUpsertWidgetArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
     from app.harness.hydration import claim_and_commit_widget, hydrate_widget_config
 
-    wtype, hydrated_cfg = await hydrate_widget_config(args.widget_type, args.config, query_hint=ctx.user_message)
+    allow_synth = not getattr(ctx, "recipe_synthesis_attempted", False)
+    try:
+        wtype, hydrated_cfg = await hydrate_widget_config(
+            args.widget_type,
+            args.config,
+            query_hint=ctx.user_message,
+            allow_recipe_synthesis=allow_synth,
+        )
+    except ValueError:
+        if args.widget_type == "data_card":
+            ctx.recipe_synthesis_attempted = True
+        raise
     # Reconcile canonical identity AFTER single hydration pass so concurrent BTC + bitcoin calls merge onto one ID.
     target_widget_id = resolve_or_reserve_widget_id(ctx, wtype, hydrated_cfg, args.widget_id)
     rid, evt, wtype, cfg, claimed = await claim_and_commit_widget(

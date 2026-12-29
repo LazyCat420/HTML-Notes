@@ -27,6 +27,18 @@ _DAIRY_FREE_PREFIX_RE = re.compile(
     r"(?:coconut|oat|almond|soy|cashew|plant(?:-based)?|vegan|non-?dairy|dairy-?free)\s+$",
     re.I,
 )
+_SUBSTITUTION_CONTEXT_RE = re.compile(
+    r"(?:replaces?\s+(?:(?:traditional|regular|plain|dairy|heavy|whole|greek|sour|unsalted|salted|full-fat)\s+){0,2}"
+    r"|instead\s+of\s+(?:(?:traditional|regular|plain|dairy|heavy|whole|greek|sour|unsalted|salted|full-fat)\s+){0,2}"
+    r"|in\s+place\s+of\s+(?:(?:traditional|regular|plain|dairy|heavy|whole|greek|sour|unsalted|salted|full-fat)\s+){0,2}"
+    r"|substitut(?:e|ing)\s+for\s+(?:(?:traditional|regular|plain|dairy|heavy|whole|greek|sour|unsalted|salted|full-fat)\s+){0,2}"
+    r"|rather\s+than\s+(?:(?:traditional|regular|plain|dairy|heavy|whole|greek|sour|unsalted|salted|full-fat)\s+){0,2}"
+    r"|without\s+|no\s+)$",
+    re.I,
+)
+_STRUCTURED_WIDGET_TYPES = frozenset({
+    "table", "versus_card", "scoreboard", "timeline", "checklist", "kpi_row", "profile_card",
+})
 _COMPARE_PAIR_RE = re.compile(
     r"(?i)\bcompare\s+([a-z0-9][a-z0-9 .+\-]{0,24}?)\s+(?:vs\.?|versus|and)\s+"
     r"([a-z0-9][a-z0-9 .+\-]{0,24}?)(?:\s+(?:stock|for|over|on|in)\b|[?.!]|$)"
@@ -52,8 +64,9 @@ def substantive_prose_chars(parsed: Dict[str, Any], chat_text: str, wtypes: List
     chat_len = len(_clean_inline(chat_text or ""))
     best = max(answer_len, chat_len)
     bare_forbid = {str(w).strip().lower() for w in (forbid_bare_widgets or ()) if str(w).strip()}
-    if best == 0 and (not bare_forbid or not all(t in bare_forbid for t in wtypes)):
-        return len(_clean_inline(parsed.get("text") or ""))
+    is_bare_only = bool(bare_forbid) and bool(wtypes) and all(t in bare_forbid for t in wtypes)
+    if not is_bare_only and (best == 0 or any(t in _STRUCTURED_WIDGET_TYPES for t in wtypes)):
+        return max(best, len(_clean_inline(parsed.get("text") or "")))
     return best
 
 
@@ -365,6 +378,44 @@ def _extract_yield_signals(parsed: Dict[str, Any]) -> Tuple[Optional[float], flo
     return servings, qty_sum
 
 
+def _check_in_place_and_tools(
+    parsed: Dict[str, Any],
+    prev_parsed: Optional[Dict[str, Any]],
+    expect_in_place_update: bool,
+    tool_call_count: Optional[int],
+    max_tool_calls: Optional[int],
+    add: Callable[[str, bool, str], None],
+) -> None:
+    if expect_in_place_update and prev_parsed is not None:
+        prev_ids = [str(w.get("id") or "") for w in (prev_parsed.get("widgets") or []) if w.get("id")]
+        cur_ids = [str(w.get("id") or "") for w in (parsed.get("widgets") or []) if w.get("id")]
+        same_slot = bool(prev_ids and cur_ids and len(cur_ids) <= len(prev_ids) and cur_ids[0] == prev_ids[0])
+        add("in_place_update", same_slot,
+            f"updated #{cur_ids[0]} in place" if same_slot else f"prev={prev_ids} cur={cur_ids}")
+    if max_tool_calls is not None and tool_call_count is not None:
+        add("max_tool_calls", tool_call_count <= max_tool_calls,
+            f"{tool_call_count} tool calls (max {max_tool_calls})")
+
+
+def _check_forbidden_terms(
+    low: str,
+    forbidden_terms: Iterable[str],
+    add: Callable[[str, bool, str], None],
+) -> None:
+    forb = [str(t).strip().lower() for t in (forbidden_terms or ()) if str(t).strip()]
+    if not forb:
+        return
+    violated = []
+    for term in forb:
+        for m in re.finditer(rf"\b{re.escape(term)}\b", low):
+            prefix = low[max(0, m.start() - 45) : m.start()]
+            if not _DAIRY_FREE_PREFIX_RE.search(prefix) and not _SUBSTITUTION_CONTEXT_RE.search(prefix):
+                violated.append(term)
+                break
+    add("forbidden_terms_removed", not violated,
+        f"forbidden terms remain: {violated}" if violated else "clean")
+
+
 def check_followup_gates(
     parsed: Dict[str, Any],
     chat_text: str,
@@ -374,6 +425,10 @@ def check_followup_gates(
     required_any_terms: Iterable[str],
     forbidden_terms: Iterable[str],
     add: Callable[[str, bool, str], None],
+    *,
+    expect_in_place_update: bool = False,
+    tool_call_count: Optional[int] = None,
+    max_tool_calls: Optional[int] = None,
 ) -> None:
     current_body = _clean_inline(parsed["answer_prose"] or parsed["text"] or chat_text)
     if must_change_from_prev and prev_parsed is not None:
@@ -381,16 +436,16 @@ def check_followup_gates(
         changed = bool(current_body) and current_body.lower() != prev_body.lower()
         add("changed_from_prev", changed, "updated from previous turn" if changed else "unchanged from previous turn")
 
+    _check_in_place_and_tools(parsed, prev_parsed, expect_in_place_update, tool_call_count, max_tool_calls, add)
+
     if expect_doubled_yield and prev_parsed is not None:
         prev_serv, prev_qty = _extract_yield_signals(prev_parsed)
         cur_serv, cur_qty = _extract_yield_signals(parsed)
         if prev_serv and cur_serv:
             ratio = cur_serv / prev_serv
-            doubled = 1.8 <= ratio <= 2.25
         else:
             ratio = (cur_qty / prev_qty) if prev_qty > 0 else 0.0
-            doubled = 1.8 <= ratio <= 2.25
-        add("doubled_yield", doubled,
+        add("doubled_yield", 1.8 <= ratio <= 2.25,
             f"servings {prev_serv}->{cur_serv}, qty_sum {prev_qty:.2f}->{cur_qty:.2f}")
 
     low = current_body.lower()
@@ -400,14 +455,4 @@ def check_followup_gates(
         add("required_revision_terms", bool(hit),
             f"matched {hit!r}" if hit else f"none of {req[:4]} found")
 
-    forb = [str(t).strip().lower() for t in (forbidden_terms or ()) if str(t).strip()]
-    if forb:
-        violated = []
-        for term in forb:
-            for m in re.finditer(rf"\b{re.escape(term)}\b", low):
-                prefix = low[max(0, m.start() - 20) : m.start()]
-                if not _DAIRY_FREE_PREFIX_RE.search(prefix):
-                    violated.append(term)
-                    break
-        add("forbidden_terms_removed", not violated,
-            f"forbidden terms remain: {violated}" if violated else "clean")
+    _check_forbidden_terms(low, forbidden_terms, add)

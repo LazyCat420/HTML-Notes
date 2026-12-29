@@ -195,7 +195,9 @@ async def _market_briefing(args: MarketBriefingArgs, ctx: HarnessTurnContext) ->
             ctx.emit_raw_sse(evt)
             brief["canvas_widget_id"] = rid
             brief["canvas_note"] = (
-                f"Already mounted on canvas as widget_id='{rid}'; do not call canvas_upsert_widget again for this briefing."
+                f"Widget '{rid}' is ALREADY mounted with the complete briefing above. "
+                "Do NOT call canvas_read or canvas_upsert_widget — reply directly in 1-2 short "
+                "spoken sentences summarizing the key indices and movers."
             )
     return brief
 
@@ -231,6 +233,18 @@ async def _stock_analysis(args: StockAnalysisArgs, ctx: HarnessTurnContext) -> D
             intel["canvas_note"] = (
                 f"Already mounted stock_card on canvas as widget_id='{rid}'; do not call canvas_upsert_widget again for {intel['symbol']}."
             )
+    news_links = sum(
+        1 for n in (intel.get("news") or [])
+        if isinstance(n, dict)
+        and str(n.get("url") or "").startswith(("http://", "https://"))
+        and "news.google.com/" not in str(n.get("url") or "").lower()
+    )
+    intel["news_link_count"] = news_links
+    if news_links < 3:
+        intel["news_note"] = (
+            "Fewer than 3 publisher news links were stored; if the user asked for stock news, "
+            "call get_news or web_search to gather real publisher articles."
+        )
     return intel
 
 
