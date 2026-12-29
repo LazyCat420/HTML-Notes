@@ -39,15 +39,18 @@ _SUBSTITUTION_CONTEXT_RE = re.compile(
     re.I,
 )
 _REFUSAL_RE = re.compile(
-    r"\b(?:couldn'?t\s+gather|unable\s+to\s+(?:fetch|retrieve|access|load)|"
+    r"\b(?:couldn'?t\s+(?:gather|retrieve|access|fetch|load)|"
+    r"could\s+not\s+(?:gather|retrieve|access|fetch|load|connect)|"
+    r"unable\s+to\s+(?:fetch|retrieve|access|load)|"
     r"service\s+(?:is\s+)?unavailable|failed\s+to\s+(?:fetch|load|retrieve)|"
     r"(?:cannot|can'?t)\s+(?:access|retrieve|read|fetch)|"
-    r"(?:do\s+not|don'?t)\s+have\s+access\s+to|no\s+access\s+to|"
+    r"(?:do\s+not|don'?t)\s+have\s+access\s+to|no\s+access\s+to|have\s+no\s+way\s+to|"
     r"(?:please\s+)?(?:paste|share)\s+the\s+contents)\b",
     re.I,
 )
 _PRICE_USD_RE = re.compile(
-    r"\$(\d+(?:,\d{3})*(?:\.\d{1,2})?)(?:\s*[-–—]\s*\$?(\d+(?:,\d{3})*(?:\.\d{1,2})?))?"
+    r"\$(\d+(?:,\d{3})*(?:\.\d{1,2})?)(?:\s*(?:[-–—]|\bto\b)\s*\$?(\d+(?:,\d{3})*(?:\.\d{1,2})?))?",
+    re.I,
 )
 _CHROME_TOKENS = frozenset({"close", "autorefresh", "loading…", "loading...", "drag_indicator", "thumb_upthumb_down"})
 _COMPARE_PAIR_RE = re.compile(

@@ -252,6 +252,7 @@ def run_prompt(
         "tool_calls": tool_calls,
         "tool_names": [tc["tool"] for tc in tool_calls],
         "widgets": parsed["widgets"],
+        "widget_texts": parsed.get("widget_texts") or [],
         "widget_types": [w["type"] for w in parsed["widgets"]],
         "final_chat_text": chat_text,
         "component_text": parsed["text"],
@@ -276,20 +277,26 @@ def _pick_focus_widget_id(
     prompt: str,
     prev_ids: set,
     expected_entities: Tuple[str, ...] = (),
+    widget_texts: Iterable[str] = (),
 ) -> Optional[str]:
-    valid = [w for w in (widgets or []) if str(w.get("id") or "").strip()]
-    if not valid:
+    texts = list(widget_texts or ())
+    indexed = [
+        (i, w, str(w.get("text") or (texts[i] if i < len(texts) else "")))
+        for i, w in enumerate(widgets or [])
+        if str(w.get("id") or "").strip()
+    ]
+    if not indexed:
         return None
-    fresh = [w for w in valid if str(w.get("id") or "") not in prev_ids]
-    pool = fresh or valid
+    fresh = [item for item in indexed if str(item[1].get("id") or "") not in prev_ids]
+    pool = fresh or indexed
     tokens = {
         t for t in re.findall(r"[a-z0-9]{3,}", f"{prompt} {' '.join(expected_entities)}".lower())
         if t not in _FOCUS_STOPWORDS
     }
-    best_id = str(pool[-1]["id"])
+    best_id = str(pool[-1][1]["id"])
     best_score = (-1, -1)
-    for idx, w in enumerate(pool):
-        hay = f"{w.get('id', '')} {w.get('title', '')} {w.get('type', '')} {w.get('text', '')}".lower()
+    for idx, (_orig_i, w, w_text) in enumerate(pool):
+        hay = f"{w.get('id', '')} {w.get('title', '')} {w.get('type', '')} {w_text}".lower()
         hits = sum(1 for tok in tokens if tok in hay)
         key = (hits, idx)
         if key > best_score:
@@ -347,7 +354,11 @@ def run_case(
         if isinstance(res.get("canvas_version"), int):
             canvas_version = res["canvas_version"]
         picked = _pick_focus_widget_id(
-            res.get("widgets") or [], turn.prompt, prev_widget_ids, turn.expected_entities
+            res.get("widgets") or [],
+            turn.prompt,
+            prev_widget_ids,
+            turn.expected_entities,
+            widget_texts=res.get("widget_texts") or [],
         )
         if picked:
             focus_widget_id = picked

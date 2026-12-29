@@ -358,3 +358,29 @@ def test_run_case_focuses_matching_widget_not_first_unrelated_widget(monkeypatch
     )
     bench_run.run_case("http://127.0.0.1:9", case)
     assert seen_focus == [None, "w-kb"]
+
+
+def test_focus_picker_uses_parsed_widget_texts_and_to_price_range_fails():
+    from bench.jarvis.core import parse_component_html, score_quality
+    from bench.jarvis.run import _pick_focus_widget_id
+
+    parsed = parse_component_html(
+        '<div id="w-a" class="widget-container" data-widget-type="table">Mechanical keyboards under $150</div>'
+        '<div id="w-b" class="widget-container" data-widget-type="table">Weather forecast</div>'
+    )
+    assert _pick_focus_widget_id(
+        parsed["widgets"],
+        "best mechanical keyboards under $150",
+        set(),
+        ("keyboard",),
+        widget_texts=parsed["widget_texts"],
+    ) == "w-a"
+
+    res_to = score_quality(
+        "only wireless under $100",
+        component_html="",
+        chat_text="Wireless options cost $89 to 129.",
+        expected_kind="research",
+        max_price_usd=100,
+    )
+    assert any(c["name"] == "max_price_usd" and not c["passed"] for c in res_to["checks"])

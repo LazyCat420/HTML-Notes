@@ -669,7 +669,7 @@ class LLMGateway:
                     return await self._collect_validated_attempt(client, base, resolved_model, payload, user_msg)
 
                 try:
-                    hedge_delay = None if (not explicit_model and len(attempts) >= 2) else 3600.0
+                    hedge_delay = None if (not explicit_model and len(attempts) >= 2 and not endpoint_health.is_cooling(attempts[1][0])) else 3600.0
                     outcome = await run_hedged_attempts(attempts, _run_one, _RetryableEndpointError, hedge_delay_s=hedge_delay)
                     for ev in outcome.events:
                         if ev.kind == "finish":

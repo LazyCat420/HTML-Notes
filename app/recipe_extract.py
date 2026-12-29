@@ -40,6 +40,10 @@ _QUERY_STOPWORDS = frozenset({
     "give", "me", "a", "an", "the", "recipe", "recipes", "for", "how", "to",
     "make", "cook", "bake", "prepare", "best", "easy", "simple", "classic",
     "homemade", "quick", "good", "please", "with", "and", "of", "in", "my",
+    "can", "you", "could", "would", "want", "need", "like", "some", "something",
+    "what", "that", "this", "into", "about", "using", "have", "from", "show",
+    "tell", "find", "get", "write", "share", "recommend", "dinner", "lunch",
+    "breakfast", "tonight", "today", "really", "delicious", "tasty", "great",
     "dairy", "free", "vegan", "gluten", "vegetarian", "keto", "low", "carb",
     "air", "fryer", "instant", "pot", "slow", "cooker", "crock", "no",
 })
@@ -56,7 +60,7 @@ _CONSTRAINT_PATTERNS: Tuple[Tuple[re.Pattern[str], re.Pattern[str]], ...] = (
 )
 _DAIRY_CONFLICT_RE = re.compile(
     r"\b(?:heavy\s+cream|whipping\s+cream|sour\s+cream|cream\s+cheese|half[- ]and[- ]half|"
-    r"butter|buttermilk|ghee|milk|yogurt|cheese|parmesan|mozzarella|cheddar|ricotta|"
+    r"cream|butter|buttermilk|ghee|milk|yogurt|cheese|parmesan|mozzarella|cheddar|ricotta|"
     r"paneer|mascarpone|whey|casein)\b",
     re.I,
 )
@@ -64,31 +68,40 @@ _MEAT_CONFLICT_RE = re.compile(
     r"\b(?:chicken|beef|pork|lamb|turkey|bacon|sausage|fish|salmon|shrimp|tuna|anchov(?:y|ies)|gelatin)\b",
     re.I,
 )
-_ANIMAL_CONFLICT_RE = re.compile(
-    r"\b(?:heavy\s+cream|whipping\s+cream|sour\s+cream|cream\s+cheese|half[- ]and[- ]half|"
-    r"butter|buttermilk|ghee|milk|yogurt|cheese|parmesan|mozzarella|cheddar|ricotta|"
-    r"paneer|mascarpone|whey|casein|chicken|beef|pork|lamb|turkey|bacon|sausage|fish|"
-    r"salmon|shrimp|tuna|anchov(?:y|ies)|eggs?|honey|gelatin)\b",
-    re.I,
-)
+_VEGAN_EXTRA_CONFLICT_RE = re.compile(r"\b(?:eggs?|honey)\b", re.I)
 _GLUTEN_CONFLICT_RE = re.compile(
     r"\b(?:all[- ]purpose\s+flour|wheat\s+flour|bread\s+flour|cake\s+flour|pastry\s+flour|"
     r"semolina|barley|rye|couscous|farro|spelt)\b",
     re.I,
 )
-_PLANT_OR_SUB_PREFIX_RE = re.compile(
-    r"(?:\bdairy[- ]?free|\bnon[- ]?dairy|\bvegan|\bplant[- ]?based|\bgluten[- ]?free|"
-    r"\bvegetarian|\bmeatless|\begg[- ]?free|\bflax|\bchia|\bcoconut|\balmond|\boat|"
-    r"\bsoy|\bcashew|\brice|\bhemp|\bpea|\bpeanut|\bsunflower|\bapple|\bcocoa|\bshea|"
-    r"\bnut|\bseed|\binstead\s+of|\bin\s+place\s+of|\breplac(?:e|ing)|\bswap(?:ping)?|"
-    r"\bsubstitut(?:e|ing)|\bwithout|\bno)\s+(?:[a-z-]+\s+){0,2}$",
+_DAIRY_PLANT_PREFIX_RE = re.compile(
+    r"(?:\bdairy[- ]?free|\bnon[- ]?dairy|\bvegan|\bplant[- ]?based|\bcoconut|\balmond|\boat|"
+    r"\bsoy|\bcashew|\brice|\bhemp|\bpea|\bpeanut|\bsunflower|\bapple|\bcocoa|\bshea|\bnut|\bseed)\s+$",
     re.I,
 )
-_CONFLICTING_DIET_RULES: Tuple[Tuple[re.Pattern[str], re.Pattern[str]], ...] = (
-    (re.compile(r"\bdairy[- ]?free\b", re.I), _DAIRY_CONFLICT_RE),
-    (re.compile(r"\bvegan\b", re.I), _ANIMAL_CONFLICT_RE),
-    (re.compile(r"\bvegetarian\b", re.I), _MEAT_CONFLICT_RE),
-    (re.compile(r"\bgluten[- ]?free\b", re.I), _GLUTEN_CONFLICT_RE),
+_MEAT_PLANT_PREFIX_RE = re.compile(
+    r"(?:\bvegan|\bplant[- ]?based|\bvegetarian|\bmeatless|\bfaux|\bmock|\btofu|\bseitan)\s+$",
+    re.I,
+)
+_EGG_PLANT_PREFIX_RE = re.compile(
+    r"(?:\bvegan|\bplant[- ]?based|\begg[- ]?free|\bflax|\bchia)\s+$",
+    re.I,
+)
+_GLUTEN_FREE_PREFIX_RE = re.compile(r"(?:\bgluten[- ]?free|\balmond|\bcoconut|\boat|\brice|\bchickpea)\s+$", re.I)
+_EXPLICIT_SUB_PREFIX_RE = re.compile(
+    r"(?:\binstead\s+of|\bin\s+place\s+of|\breplac(?:e|ing)|\bswap(?:ping)?|"
+    r"\bsubstitut(?:e|ing)(?:\s+for)?|\bwithout|\bno)\s+(?:the\s+|any\s+)?$",
+    re.I,
+)
+_CONFLICTING_DIET_RULES: Tuple[Tuple[re.Pattern[str], Tuple[Tuple[re.Pattern[str], re.Pattern[str]], ...]], ...] = (
+    (re.compile(r"\bdairy[- ]?free\b", re.I), ((_DAIRY_CONFLICT_RE, _DAIRY_PLANT_PREFIX_RE),)),
+    (re.compile(r"\bvegan\b", re.I), (
+        (_DAIRY_CONFLICT_RE, _DAIRY_PLANT_PREFIX_RE),
+        (_MEAT_CONFLICT_RE, _MEAT_PLANT_PREFIX_RE),
+        (_VEGAN_EXTRA_CONFLICT_RE, _EGG_PLANT_PREFIX_RE),
+    )),
+    (re.compile(r"\bvegetarian\b", re.I), ((_MEAT_CONFLICT_RE, _MEAT_PLANT_PREFIX_RE),)),
+    (re.compile(r"\bgluten[- ]?free\b", re.I), ((_GLUTEN_CONFLICT_RE, _GLUTEN_FREE_PREFIX_RE),)),
 )
 
 _FETCH_LIMIT = 4
@@ -270,13 +283,14 @@ def _dish_tokens(query: str) -> List[str]:
 def _has_conflicting_diet_ingredient(query: str, title: str, answer: str) -> bool:
     ing_lines, _ = _recipe_sections(answer or "")
     scope = "\n".join([title or ""] + (ing_lines if ing_lines else [answer or ""])).lower()
-    for q_pat, conflict_re in _CONFLICTING_DIET_RULES:
+    for q_pat, checks in _CONFLICTING_DIET_RULES:
         if not q_pat.search(query):
             continue
-        for m in conflict_re.finditer(scope):
-            prefix = scope[max(0, m.start() - 36) : m.start()]
-            if not _PLANT_OR_SUB_PREFIX_RE.search(prefix):
-                return True
+        for conflict_re, allow_prefix_re in checks:
+            for m in conflict_re.finditer(scope):
+                prefix = scope[max(0, m.start() - 36) : m.start()]
+                if not allow_prefix_re.search(prefix) and not _EXPLICIT_SUB_PREFIX_RE.search(prefix):
+                    return True
     return False
 
 

@@ -166,3 +166,17 @@ def test_recipe_matcher_rejects_unrelated_dish_and_filters_multi_node_jsonld():
     picked = extract_recipe_jsonld_from_html(html, source_url="https://cook.example/multi", query="chicken curry recipe")
     assert picked is not None
     assert "Curry" in picked["title"]
+
+
+def test_conversational_recipe_query_and_plain_cream_and_conjunction_conflict():
+    from app.recipe_extract import _candidate_matches_query
+
+    good_pasta = "## Ingredients\n- 1 lb pasta\n- 2 tbsp olive oil\n## Steps\n1. Boil.\n2. Toss.\n3. Serve."
+    assert _candidate_matches_query("Can you give me a quick pasta recipe for dinner tonight?", "Garlic Pasta", good_pasta)
+
+    plain_cream = "## Ingredients\n- 1 cup coconut milk\n- 1/2 cup cream\n- 1 lb chicken\n## Steps\n1. Cook.\n2. Stir.\n3. Serve."
+    assert not _candidate_matches_query("dairy-free chicken curry", "Chicken Curry", plain_cream)
+    assert not _candidate_matches_query("vegan curry recipe", "Vegan Curry", plain_cream)
+
+    rice_and_chicken = "## Ingredients\n- 1 cup coconut milk\n- 1 cup rice and chicken\n- 1 tbsp curry powder\n## Steps\n1. Mix.\n2. Simmer.\n3. Serve."
+    assert not _candidate_matches_query("vegan curry recipe", "Vegan Curry", rice_and_chicken)
