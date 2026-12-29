@@ -78,31 +78,72 @@ async def _notes_update(args: NotesUpdateArgs, ctx: HarnessTurnContext) -> Dict[
     return notes_service.update_note(note_id=args.note_id, session_id=ctx.session_id, **fields)
 
 
+_PRIVATE_VAULT_KEYS = frozenset({"_body", "_body_lower", "_created"})
+
+
+def _get_vault_note_by_slug_or_title(note_id: str) -> Optional[Dict[str, Any]]:
+    import app.main as _main
+    from app.routes.notes import list_vault_notes
+
+    key = (note_id or "").strip()
+    if not key:
+        return None
+    slug_cand = _main._note_slug(key)
+    key_low = key.lower()
+    for n in list_vault_notes(include_body=True):
+        slug = str(n.get("slug") or "")
+        title = str(n.get("title") or "")
+        if slug.lower() == key_low or slug.lower() == slug_cand.lower() or title.lower() == key_low:
+            body = str(n.get("_body") or n.get("excerpt") or "")
+            return {
+                "source": "vault",
+                "note_id": slug,
+                "slug": slug,
+                "title": title or slug,
+                "tags": n.get("tags") or [],
+                "content": body[:4000],
+                "created": str(n.get("_created") or ""),
+                "updated": n.get("updated") or "",
+            }
+    return None
+
+
 async def _notes_get(args: NotesGetArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
     from app.domain.notes.service import notes_service
 
-    return notes_service.get_note(args.note_id)
+    res = notes_service.get_note(args.note_id)
+    if isinstance(res, dict) and res.get("is_error"):
+        vault_note = _get_vault_note_by_slug_or_title(args.note_id)
+        if vault_note is not None:
+            return vault_note
+    return res
 
 
-def _list_vault_notes_sync() -> List[Dict[str, Any]]:
+def _list_vault_notes_sync(*, include_full_content: bool = False) -> List[Dict[str, Any]]:
     import app.main as _main
     _ = _main
     from app.routes.notes import list_vault_notes
 
-    return [{"source": "vault", **n} for n in list_vault_notes(include_body=True)]
+    notes = [{"source": "vault", **n} for n in list_vault_notes(include_body=True)]
+    if include_full_content and len(notes) <= 10:
+        for n in notes:
+            body = str(n.get("_body") or n.get("excerpt") or "")
+            if body:
+                n["content"] = body[:1200]
+    return notes
 
 
 async def _notes_list(args: EmptyToolArgs, ctx: HarnessTurnContext) -> Dict[str, Any]:
     from app import database
 
     sqlite_rows = database.list_all_notes() or []
-    vault_all = _list_vault_notes_sync()
+    vault_all = _list_vault_notes_sync(include_full_content=True)
     journal = [
         {"source": "journal", "note_id": r.get("id"), "title": r.get("title"), "tags": r.get("tags") or []}
         for r in sqlite_rows[:30]
     ]
     vault = [
-        {k: v for k, v in n.items() if k != "_body_lower"}
+        {k: v for k, v in n.items() if k not in _PRIVATE_VAULT_KEYS}
         for n in vault_all[:30]
     ]
     total_journal = len(sqlite_rows)
@@ -130,7 +171,7 @@ async def _notes_search(args: NotesSearchArgs, ctx: HarnessTurnContext) -> Dict[
 
     vault_all = _list_vault_notes_sync()
     vault_hits = [
-        {k: v for k, v in n.items() if k != "_body_lower"}
+        {k: v for k, v in n.items() if k not in _PRIVATE_VAULT_KEYS}
         for n in vault_all
         if not q_low
         or q_low in n["title"].lower()
@@ -284,7 +325,7 @@ async def _watches_cancel(args: WatchesCancelArgs, ctx: HarnessTurnContext) -> D
 _NOTES_APPS_SPECS = (
     ToolSpec("notes_create", "Create and persist a structured HTML note in the user's knowledge journal.", NotesCreateArgs, _notes_create, "notes", "write"),
     ToolSpec("notes_update", "Update an existing note owned by this session.", NotesUpdateArgs, _notes_update, "notes", "write"),
-    ToolSpec("notes_get", "Retrieve a note by its note_id.", NotesGetArgs, _notes_get, "notes", "read"),
+    ToolSpec("notes_get", "Retrieve a saved journal note by note_id or a vault markdown note by slug/title.", NotesGetArgs, _notes_get, "notes", "read"),
     ToolSpec("notes_search", "Search the user's saved journal and vault markdown notes by keyword (also returns available note titles when 0 matches are found).", NotesSearchArgs, _notes_search, "notes", "read"),
     ToolSpec("notes_list", "List all saved journal and markdown vault notes.", EmptyToolArgs, _notes_list, "notes", "read"),
     ToolSpec("notes_link", "Link two saved notes in the knowledge graph.", NotesLinkArgs, _notes_link, "notes", "write"),

@@ -611,6 +611,11 @@ def score_quality(
     prev_component_html: str = "",
     must_change_from_prev: bool = False,
     expect_doubled_yield: bool = False,
+    expect_in_place_update: bool = False,
+    tool_call_count: Optional[int] = None,
+    max_tool_calls: Optional[int] = None,
+    max_price_usd: Optional[float] = None,
+    forbid_refusal: bool = False,
     required_any_terms: Optional[Iterable[str]] = None,
     forbidden_terms: Optional[Iterable[str]] = None,
 ) -> Dict[str, Any]:
@@ -658,6 +663,11 @@ def score_quality(
     check_followup_gates(
         parsed, chat_text, prev_parsed, must_change_from_prev, expect_doubled_yield,
         required_any_terms or (), forbidden_terms or (), add,
+        expect_in_place_update=expect_in_place_update,
+        tool_call_count=tool_call_count,
+        max_tool_calls=max_tool_calls,
+        max_price_usd=max_price_usd,
+        forbid_refusal=forbid_refusal,
     )
     return {
         "kind": kind, "passed": all(c["passed"] for c in checks), "checks": checks,

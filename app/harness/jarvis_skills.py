@@ -11,22 +11,26 @@ import logging
 import re
 from typing import Any, Dict, Optional, Tuple
 from fastapi.responses import StreamingResponse
+from app.fast_prompts import is_valid_publisher_url
 from app.harness.hooks import HarnessTurnContext
-from app.harness.hydration import (
-    _recipe_answer_is_substantive,
-    commit_widget_to_canvas,
-)
+from app.harness.hydration import commit_widget_to_canvas
 from app.harness.tools.music_tools import MusicPlayArgs, _music_play
 from app.harness.ui_controls import _persist_ui_reply, _wrap_stream
 from app.jarvis_intent import (
+    COMPARE_RE,
+    NEWS_WORD_RE,
+    _equity_symbols,
     chart_asset_kind,
     is_compound_request,
+    is_negated_request,
     is_news_prompt,
     is_recipe_prompt,
     parse_music_intent,
 )
 from app.presentation.speech import first_sentences, trim_spoken_summary
 from app.presentation.sse.formatter import SSEFormatter
+from app.recipe_extract import build_recipe_card, is_complete_recipe_answer
+from app.services.ticker_news import build_ticker_news_card
 logger = logging.getLogger("html_notes.harness.jarvis_skills")
 _sse = SSEFormatter.format_event
 _NEWS_HAPPENED_RE = re.compile(
@@ -94,6 +98,19 @@ def _chart_skill(text: str) -> Optional[Dict[str, Any]]:
     if requested:
         out["range"] = requested
     return out
+def _stock_news_skill(text: str, ask: Any) -> Optional[Dict[str, Any]]:
+    if not (ask is not None and ask.kind == "news" and ask.depth == "card"
+            and ask.finance and not ask.general):
+        return None
+    if not NEWS_WORD_RE.search(text) or is_negated_request(text) or COMPARE_RE.search(text):
+        return None
+    tickers = sorted(s.upper() for s in _equity_symbols(text))
+    if len(tickers) != 1:
+        return None
+    return {"skill": "stock_news", "widget_type": "data_card",
+            "ticker": tickers[0], "query": text, "ask": ask}
+
+
 def _news_skill(text: str, main: Any) -> Optional[Dict[str, Any]]:
     ask = main.classify_news_ask(text)
     if (ask is None and is_news_prompt(text)
@@ -101,6 +118,9 @@ def _news_skill(text: str, main: Any) -> Optional[Dict[str, Any]]:
             and main._is_general_news_ask(text)):
         ask = main.NewsAsk(finance=False, general=True, depth="card", kind="news",
                            subject_hint="", category=main._news_category(text) or "")
+    stock_skill = _stock_news_skill(text, ask)
+    if stock_skill is not None:
+        return stock_skill
     if not (ask is not None and ask.kind == "news" and ask.depth == "card"
             and not ask.finance):
         return None
@@ -155,12 +175,18 @@ def _valid_cfg(cfg: Any, skill: Any = None, widget_type: str = "") -> bool:
     from app.utils import _data_card_prose, _items_of
     name = skill.get("skill") if isinstance(skill, dict) else (skill or "")
     if name == "recipe":
-        return _recipe_answer_is_substantive(_data_card_prose(cfg))
+        items = _items_of(cfg)
+        distinct_urls = {str(it.get("url") or "").strip() for it in items if is_valid_publisher_url(it.get("url"))}
+        return is_complete_recipe_answer(_data_card_prose(cfg)) and len(distinct_urls) >= 2
     if name == "news":
         items = _items_of(cfg)
         if not any(it.get("title") or it.get("description") for it in items):
             return False
         return bool(_data_card_prose(cfg))
+    if name == "stock_news":
+        items = _items_of(cfg)
+        valid_links = [it for it in items if is_valid_publisher_url(it.get("url"))]
+        return len(valid_links) >= 3 and len(_data_card_prose(cfg)) >= 120
     if name == "chart":
         return _chart_has_data(cfg)
     return not (isinstance(cfg.get("items"), list) and not cfg["items"])
@@ -176,8 +202,11 @@ async def _prepare_canvas_skill(
             req.message, general=bool(ask.general or ask.category),
             category=ask.category or "", finance=False)
         return ("data_card", cfg) if _valid_cfg(cfg, skill) else None
+    if name == "stock_news":
+        cfg = await build_ticker_news_card(skill["ticker"], req.message)
+        return ("data_card", cfg) if _valid_cfg(cfg, skill) else None
     if name == "recipe":
-        cfg = await main.build_answer_config(req.message, read_top=2)
+        cfg = await build_recipe_card(req.message)
         return ("data_card", cfg) if _valid_cfg(cfg, skill) else None
     if name == "chart":
         query = req.message
@@ -279,7 +308,7 @@ def _canvas_reply(
             phrase = f"Here is {title}" if "recipe" in title.lower() else f"Here is the {title} recipe"
             return _sentence(trim_spoken_summary(phrase) or phrase)
         return "Here is your recipe."
-    if name == "news":
+    if name in ("news", "stock_news"):
         from app.utils import _data_card_prose
         answer = _first_sentences(_data_card_prose(cfg), count=2)
         if answer:
@@ -300,10 +329,12 @@ def _chunk_frame(content: str, widget_id: str = "") -> str:
     if widget_id:
         return _sse({"type": "chunk", "content": content, "widget_id": widget_id})
     return SSEFormatter.chunk_frame(content)
-async def _fallback_to_harness(req: Any, req_seq: int):
+async def _fallback_to_harness(req: Any, req_seq: int, *, recipe_synthesis_attempted: bool = False):
     """Run the shared harness turn inside the already-open SSE stream."""
     from app.routes.message import stream_harness_turn
-    async for line in stream_harness_turn(req, req_seq):
+    async for line in stream_harness_turn(
+        req, req_seq, recipe_synthesis_attempted=recipe_synthesis_attempted
+    ):
         yield line
 async def _stream_music(skill: Dict[str, Any], req: Any, req_seq: int):
     import app.main as main
@@ -432,7 +463,10 @@ async def try_handle_jarvis_skill(req: Any, req_seq: int) -> Optional[StreamingR
                 except (asyncio.CancelledError, Exception):
                     pass
         if prepared is None:
-            async for line in _fallback_to_harness(req, req_seq):
+            is_recipe = skill["skill"] == "recipe"
+            async for line in _fallback_to_harness(
+                req, req_seq, recipe_synthesis_attempted=is_recipe
+            ):
                 yield line
             return
         skill["widget_type"] = prepared[0]

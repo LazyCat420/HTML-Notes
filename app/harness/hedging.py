@@ -15,9 +15,11 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, List, Optional, Tuple
 
+from app.harness import endpoint_health
+
 logger = logging.getLogger("html_notes.harness.hedging")
 
-DEFAULT_HEDGE_DELAY_S = 2.5
+DEFAULT_HEDGE_DELAY_S = 1.2
 NO_ENDPOINT_ERROR = "No local vLLM endpoint reachable"
 
 
@@ -51,6 +53,23 @@ async def _cancel_tasks(tasks: List[Optional[asyncio.Task[Any]]]) -> None:
         await asyncio.gather(*still_open, return_exceptions=True)
 
 
+async def _timed_attempt(
+    base: str,
+    model: str,
+    runner: Callable[[str, str], Awaitable[List[Any]]],
+    retryable_exc: type[Exception],
+) -> List[Any]:
+    """Measure an individual endpoint call independently of any outer hedge delay."""
+    t_call = time.monotonic()
+    try:
+        events = await runner(base, model)
+    except retryable_exc as exc:
+        endpoint_health.record_failure(base, hard=bool(getattr(exc, "hard_failure", False)))
+        raise
+    endpoint_health.record_success(base, (time.monotonic() - t_call) * 1000.0)
+    return events
+
+
 async def _race_hedged_pair(
     primary: Tuple[str, str],
     backup: Tuple[str, str],
@@ -64,7 +83,9 @@ async def _race_hedged_pair(
     backup_base, backup_model = backup
     last_error = NO_ENDPOINT_ERROR
     failover_reason = ""
-    primary_task: asyncio.Task[List[Any]] = asyncio.create_task(runner(primary_base, primary_model))
+    primary_task: asyncio.Task[List[Any]] = asyncio.create_task(
+        _timed_attempt(primary_base, primary_model, runner, retryable_exc)
+    )
     backup_task: Optional[asyncio.Task[List[Any]]] = None
 
     try:
@@ -88,7 +109,9 @@ async def _race_hedged_pair(
                 last_error = failover_reason
                 logger.warning("Hedge primary failed fast (%s); escalating to %s", primary_base, backup_base)
 
-        backup_task = asyncio.create_task(runner(backup_base, backup_model))
+        backup_task = asyncio.create_task(
+            _timed_attempt(backup_base, backup_model, runner, retryable_exc)
+        )
         pending: set[asyncio.Task[List[Any]]] = {backup_task}
         if not primary_task.done():
             pending.add(primary_task)
@@ -143,7 +166,7 @@ async def run_hedged_attempts(
 
     if len(attempts) == 1:
         base, model = attempts[0]
-        events = await runner(base, model)
+        events = await _timed_attempt(base, model, runner, retryable_exc)
         return HedgeOutcome(
             events=events,
             winning_base=base,
@@ -160,7 +183,7 @@ async def run_hedged_attempts(
 
     for base, model in attempts[2:]:
         try:
-            events = await runner(base, model)
+            events = await _timed_attempt(base, model, runner, retryable_exc)
             return HedgeOutcome(
                 events=events,
                 winning_base=base,

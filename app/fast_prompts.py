@@ -55,6 +55,12 @@ def is_google_news_stub(url: str) -> bool:
     return "news.google.com/" in (url or "").lower()
 
 
+def is_valid_publisher_url(url: Any) -> bool:
+    """True when `url` is a public http(s) link and not a Google News redirect stub."""
+    text = str(url or "").strip()
+    return text.startswith(("http://", "https://")) and not is_google_news_stub(text)
+
+
 def _apply_decoded_link(item: dict, real: str, host_of) -> None:
     old_host = host_of(item.get("url") or "")
     meta = (item.get("meta") or "").strip()

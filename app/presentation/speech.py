@@ -100,10 +100,18 @@ def trim_spoken_summary(
 
 
 def first_sentences(text: Any, count: int = 2, limit: int = 280) -> str:
-    """Return up to ``count`` cleaned sentences, capped at ``limit`` characters."""
+    """Return up to ``count`` cleaned sentences, capped cleanly at ``limit`` characters."""
     if count <= 0:
         return ""
-    joined = " ".join(split_sentences(text)[:count]).strip()
-    if len(joined) > limit:
-        joined = joined[:limit].rsplit(" ", 1)[0].rstrip(".,;:") + "…"
-    return joined
+    sentences = split_sentences(text)[:count]
+    joined = " ".join(sentences).strip()
+    if len(joined) <= limit:
+        return joined
+    if len(sentences) > 1 and 40 <= len(sentences[0]) <= limit:
+        return sentences[0]
+    trimmed = joined[:limit].rsplit(" ", 1)[0]
+    words = trimmed.split()
+    while len(words) > 1 and words[-1].rstrip(".,;:-").lower() in _DANGLING_TAIL_WORDS:
+        words.pop()
+    short = " ".join(words).rstrip(".,;:-")
+    return short if short.endswith((".", "!", "?")) else f"{short}…"

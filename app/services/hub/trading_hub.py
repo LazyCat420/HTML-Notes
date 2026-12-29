@@ -210,10 +210,28 @@ class TradingHub(BaseHubClient):
         )
         return _normalize_live_finnews(fin_res) + _normalize_live_las_news(las_res)
 
+    async def _resolve_and_clean_ticker_news(self, items: List[Dict[str, Any]], limit: int = 10) -> List[Dict[str, Any]]:
+        from app.fast_prompts import is_google_news_stub, is_valid_publisher_url
+        from app.news_builder_helpers import replace_or_strip_google_news_stubs
+        from app.services.search import resolve_google_news_links
+
+        head = list(items[:limit])
+        backup = list(items[limit:])
+        if any(is_google_news_stub(str(it.get("url") or "")) for it in head):
+            try:
+                await resolve_google_news_links(head)
+            except Exception as exc:
+                logger.debug("Ticker news stub resolve skipped: %s", exc)
+        await replace_or_strip_google_news_stubs(head, backup, resolve_fn=resolve_google_news_links)
+        valid = [it for it in head if is_valid_publisher_url(it.get("url"))]
+        other = [it for it in head if not is_valid_publisher_url(it.get("url"))]
+        return (valid + other)[:limit]
+
     async def _supplement_ticker_news(
         self, sym: str, stored_news: list, sources_used: List[str]
     ) -> List[Dict[str, Any]]:
         import app.main as main
+        from app.fast_prompts import is_valid_publisher_url
 
         if not stored_news:
             from app.services.news_corpus import corpus_news
@@ -223,18 +241,42 @@ class TradingHub(BaseHubClient):
                 stored_news = mongo_rows
                 sources_used.append("trading_bot_mongo_fallback")
 
-        clean_news = normalize_ticker_news(stored_news, limit=10)
-        if len(clean_news) >= 3:
-            return clean_news
-        try:
-            live = await main.stock_news(sym, limit=6)
-            live_items = live.get("news") or []
-            if live_items:
-                sources_used.append("live_news_fallback")
-                clean_news.extend(normalize_ticker_news(live_items, limit=6))
-        except Exception as e:
-            logger.debug("Live stock_news fallback failed for %s: %s", sym, e)
+        clean_news = normalize_ticker_news(stored_news, limit=12)
+        if len(clean_news) < 3:
+            try:
+                live = await main.stock_news(sym, limit=6)
+                live_items = live.get("news") or []
+                if live_items:
+                    sources_used.append("live_news_fallback")
+                    clean_news = merge_deduped_headlines(clean_news, normalize_ticker_news(live_items, limit=6))
+            except Exception as e:
+                logger.debug("Live stock_news fallback failed for %s: %s", sym, e)
+
+        clean_news = await self._resolve_and_clean_ticker_news(clean_news, limit=12)
+        valid_links = [it for it in clean_news if is_valid_publisher_url(it.get("url"))]
+        if len(valid_links) < 3:
+            try:
+                las_rows = await main.news_search(f"{sym} stock", limit=6, category="business", country="us")
+                if las_rows:
+                    sources_used.append("live_news_search_fallback")
+                    extra = _normalize_live_las_news(las_rows)
+                    clean_news = merge_deduped_headlines(valid_links, extra) + [
+                        it for it in clean_news if not is_valid_publisher_url(it.get("url"))
+                    ]
+                    clean_news = await self._resolve_and_clean_ticker_news(clean_news, limit=10)
+            except Exception as e:
+                logger.debug("Live news_search fallback failed for %s: %s", sym, e)
         return clean_news[:10]
+
+    async def get_ticker_news_items(self, symbol: str, *, limit: int = 8) -> List[Dict[str, Any]]:
+        """Fast ticker-only news fetch (stored trading_bot + live fallback + stub resolution)."""
+        sym = (symbol or "").strip().upper().lstrip("$")
+        if not sym:
+            return []
+        news_res = await self._get_json("/api/v1/data/news", params={"ticker": sym, "limit": 12}, timeout=6.0)
+        sources_used: List[str] = ["trading_bot_db"] if news_res else []
+        items = await self._supplement_ticker_news(sym, _safe_list(news_res), sources_used)
+        return items[:limit]
 
     async def _fetch_ticker_snapshot(self, sym: str, range_: str, has_db_price: bool, sources_used: List[str]) -> Optional[Dict[str, Any]]:
         import app.main as main
@@ -284,17 +326,25 @@ class TradingHub(BaseHubClient):
         )
         reddit, youtube = compact_social(reddit_raw, yt_raw)
         snap_price = {"price": snapshot.get("price"), "change_pct": snapshot.get("change_pct"), "name": snapshot.get("name")} if snapshot else {}
+        latest_analysis = dash.get("latest_analysis")
+        if isinstance(latest_analysis, dict):
+            latest_analysis = {
+                k: (v[:1200] if isinstance(v, str) and len(v) > 1200 else v)
+                for k, v in latest_analysis.items()
+            }
+        elif isinstance(latest_analysis, str) and len(latest_analysis) > 1200:
+            latest_analysis = latest_analysis[:1200]
         return {
             "symbol": sym,
             "source": "+".join(dict.fromkeys(sources_used)) or "unavailable",
             "metadata": dash.get("metadata") or {},
             "price": dash.get("price") or snap_price,
+            "news": clean_news,
             "fundamentals": dash.get("fundamentals") or (snapshot.get("fundamentals") if snapshot else {}),
             "technicals": dash.get("technicals") or (snapshot.get("technicals") if snapshot else {}),
-            "latest_analysis": dash.get("latest_analysis"),
+            "latest_analysis": latest_analysis,
             "recent_verdicts": verdicts[:5],
             "dossier": compact_dossier(dossier),
-            "news": clean_news,
             "reddit": reddit,
             "youtube_analysis": youtube,
             "stock_card_snapshot": snapshot,

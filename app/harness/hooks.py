@@ -94,6 +94,7 @@ class HarnessTurnContext:
     total_tool_calls: int = 0
     pending_sse: List[str] = field(default_factory=list)
     canvas_mutated: bool = False
+    recipe_synthesis_attempted: bool = False
 
     def _active_widget_ids(self) -> Set[str]:
         return {w.widget_id for w in self.committed_widgets if w.widget_id} | set(self.claimed_widget_ids)

@@ -607,7 +607,7 @@ def _mock_client(body=None, status=200):
 
 def test_run_prompt_and_multiturn_suite_runner():
     assert len(SWEET_SUITE) == 5
-    assert len(FULL_SUITE) == 15
+    assert len(FULL_SUITE) == 19
     assert get_suite("sweet") == SWEET_SUITE
     assert get_suite("full") == FULL_SUITE
 
@@ -649,7 +649,7 @@ def test_run_prompt_and_multiturn_suite_runner():
         ])
         return httpx.Response(200, content=turn_body.encode("utf-8"), headers={"content-type": "text/event-stream"})
 
-    multi_case = next(c for c in FULL_SUITE if len(c.turns) == 2)
+    multi_case = next(c for c in FULL_SUITE if c.id == "multiturn_tikka_dairy_free")
     with httpx.Client(transport=httpx.MockTransport(multi_handler)) as client:
         turns = run_case("http://bench.test", multi_case, client=client)
     assert len(turns) == 2

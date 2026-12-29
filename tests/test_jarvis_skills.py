@@ -23,6 +23,7 @@ _RECIPE_ANSWER = (
     "## Steps\n"
     "1. Brown the chicken in a large pot.\n"
     "2. Add the beans and broth, then simmer 25 minutes.\n"
+    "3. Season to taste and serve hot.\n"
 )
 _NEWS_ITEMS = [
     {"title": "Story one", "description": "Detail about story one.", "url": "https://a.example/1"},
@@ -56,7 +57,7 @@ def _req(message: str, session_id: str = "sess-skill"):
     )
 
 
-async def _fake_harness(req, req_seq):
+async def _fake_harness(req, req_seq, **kwargs):
     yield 'data: {"type": "chunk", "content": "agent fallback"}\n\n'
     yield 'data: {"type": "done"}\n\n'
 
@@ -301,9 +302,10 @@ def test_valid_cfg_rejects_degraded_results():
                          "news") is False
     assert js._valid_cfg({"title": "Recipe", "answer": "I couldn't find anything."},
                          "recipe") is False
-    assert js._valid_cfg({"title": "Recipe", "answer": _RECIPE_ANSWER}, "recipe") is True
-    assert js._valid_cfg({"title": "Recipe", "answer": "   ", "summary": _RECIPE_ANSWER},
-                         "recipe") is True
+    assert js._valid_cfg({"title": "Recipe", "answer": _RECIPE_ANSWER}, "recipe") is False
+    assert js._valid_cfg({"title": "Recipe", "answer": _RECIPE_ANSWER, "items": _NEWS_ITEMS[:1]}, "recipe") is False
+    assert js._valid_cfg({"title": "Recipe", "answer": _RECIPE_ANSWER, "items": _NEWS_ITEMS}, "recipe") is True
+    assert js._valid_cfg({"title": "Recipe", "answer": "   ", "summary": _RECIPE_ANSWER, "items": _NEWS_ITEMS}, "recipe") is True
     assert js._valid_cfg({"title": "Recipe", "answer": "   ", "summary": "No"},
                          "recipe") is False
     assert js._valid_cfg({"title": "Top News", "answer": "   ",
@@ -508,13 +510,11 @@ async def test_try_handle_degraded_news_falls_back_without_commit(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_try_handle_degraded_recipe_falls_back_without_commit(monkeypatch):
-    import app.main as main
-
     async def fake_answer(message, **kwargs):
         return {"title": "Pizza", "answer": "I couldn't find anything for pizza."}
 
     called = []
-    monkeypatch.setattr(main, "build_answer_config", fake_answer)
+    monkeypatch.setattr(js, "build_recipe_card", fake_answer)
     monkeypatch.setattr(js, "commit_widget_to_canvas",
                         lambda *a, **k: called.append(True))
     monkeypatch.setattr(js, "_fallback_to_harness", _fake_harness)
@@ -528,16 +528,14 @@ async def test_try_handle_degraded_recipe_falls_back_without_commit(monkeypatch)
 
 @pytest.mark.asyncio
 async def test_try_handle_valid_recipe_commits(monkeypatch):
-    import app.main as main
-
     async def fake_answer(message, **kwargs):
-        return {"title": "Pizza", "answer": _RECIPE_ANSWER, "items": _NEWS_ITEMS[:1]}
+        return {"title": "Pizza", "answer": _RECIPE_ANSWER, "items": _NEWS_ITEMS}
 
     async def fake_commit(session_id, widget_type, config, *, req_seq=0, user_message=""):
         return ("recipe-1", 'data: {"type": "component", "widget_id": "recipe-1"}\n\n',
                 widget_type, config)
 
-    monkeypatch.setattr(main, "build_answer_config", fake_answer)
+    monkeypatch.setattr(js, "build_recipe_card", fake_answer)
     monkeypatch.setattr(js, "commit_widget_to_canvas", fake_commit)
     monkeypatch.setattr(js, "_persist_ui_reply", lambda *a, **k: None)
     monkeypatch.setattr(js, "record_turn", lambda *a, **k: None)

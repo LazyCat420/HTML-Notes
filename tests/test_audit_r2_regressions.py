@@ -110,7 +110,7 @@ def test_bench_duration_bullets_followup_yield_empty_cards_music_track_and_share
     assert any(c["name"] == "changed_from_prev" and not c["passed"] for c in same_res["checks"])
 
     # Dairy-free but undoubled revision must fail doubled_yield
-    turn2 = FULL_SUITE[-1].turns[1]
+    turn2 = next(c for c in FULL_SUITE if c.id == "multiturn_tikka_dairy_free").turns[1]
     base_html = (
         "<div class=answer-prose>Chicken tikka serves 2<h4>Ingredients</h4>"
         "<ul><li>2 cups chicken</li><li>1 cup milk</li></ul><h4>Instructions</h4>"

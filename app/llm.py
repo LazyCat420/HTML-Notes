@@ -1,5 +1,6 @@
 import sys
 from typing import Callable, Optional
+import httpx
 import app.main as main
 sys.modules[__name__].__dict__.update(main.__dict__)
 
@@ -119,6 +120,9 @@ def _ordered_fast_llm_urls(prefer: Optional[str] = None) -> list[str]:
             _append_unique(ordered, u)
     now = time.time()
     failures = _failure_cache()
+    if not custom and not prefer:
+        from app.harness import endpoint_health
+        return endpoint_health.rank_bases(ordered, failure_cache=failures)
     ordered.sort(key=lambda u: failures.get(u, 0.0) > now - 60)
     return ordered
 
@@ -228,23 +232,27 @@ async def _fast_llm_json_one(instruction: str, target_url: str,
                              token_budget: int,
                              endpoint_timeout: float) -> Optional[dict]:
     """Try one endpoint; return parsed JSON or None. Updates failure cache."""
+    from app.harness import endpoint_health
+
     failures = _failure_cache()
     fast_models = _fast_model
     try:
         async with httpx.AsyncClient(
                 timeout=httpx.Timeout(endpoint_timeout,
-                                      connect=min(2.0, endpoint_timeout))) as client:
+                                      connect=min(1.5, endpoint_timeout))) as client:
             model = fast_models.get(target_url)
             if not model:
                 resp = await client.get(f"{target_url}/v1/models")
                 if resp.status_code != 200:
                     failures[target_url] = _time.time()
+                    endpoint_health.record_failure(target_url, hard=(resp.status_code >= 500))
                     return None
                 data = (resp.json() or {}).get("data", [])
                 model = next((e.get("id") for e in data
                               if _is_chat_capable_model(e.get("id"))), None)
                 if not model:
                     failures[target_url] = _time.time()
+                    endpoint_health.record_failure(target_url, hard=True)
                     logger.warning(f"fast_llm_json {target_url} advertises no chat model")
                     return None
                 fast_models[target_url] = model
@@ -258,6 +266,7 @@ async def _fast_llm_json_one(instruction: str, target_url: str,
             resp = await client.post(f"{target_url}/v1/chat/completions", json=payload)
             if resp.status_code != 200:
                 failures[target_url] = _time.time()
+                endpoint_health.record_failure(target_url, hard=(resp.status_code >= 500))
                 fast_models.pop(target_url, None)
                 logger.warning(f"fast_llm_json {target_url} returned HTTP {resp.status_code}")
                 return None
@@ -269,7 +278,9 @@ async def _fast_llm_json_one(instruction: str, target_url: str,
             if parsed is None and reasoning:
                 parsed = _extract_json_from_llm_text(reasoning)
             if parsed is None:
+                endpoint_health.record_failure(target_url, hard=False)
                 logger.warning(f"fast_llm_json {target_url} returned unparseable content ({len(content)} chars)")
+                return None
             return parsed
     except Exception as e:
         if target_url in fast_models:
@@ -277,6 +288,9 @@ async def _fast_llm_json_one(instruction: str, target_url: str,
         if isinstance(e, (httpx.ReadTimeout, httpx.ConnectTimeout,
                           httpx.ConnectError, httpx.RemoteProtocolError)):
             failures[target_url] = _time.time()
+            endpoint_health.record_failure(
+                target_url, hard=isinstance(e, (httpx.ConnectTimeout, httpx.ConnectError))
+            )
         logger.warning(f"fast_llm_json failed on {target_url}: {type(e).__name__}: {e}")
         return None
 
@@ -308,16 +322,31 @@ async def fast_llm_json(instruction: str, max_tokens: int = 1024,
             return True
         return isinstance(parsed, dict) and bool(validator(parsed))
 
+    from app.harness import endpoint_health
+    las = str(getattr(main, "LAZY_AGENT_URL", "") or "").strip().rstrip("/")
+    if las and not _has_explicit_primary_url():
+        endpoint_health.refresh_canary_background(las)
+
+    async def _call_and_record(target_url: str) -> Optional[dict]:
+        t_start = _time.monotonic()
+        parsed = await _fast_llm_json_one(
+            instruction, target_url, token_budget, endpoint_timeout)
+        if acceptable(parsed):
+            endpoint_health.record_success(
+                target_url, (_time.monotonic() - t_start) * 1000.0)
+            return parsed
+        if parsed is not None:
+            endpoint_health.record_failure(target_url, hard=False)
+        return None
+
     if race and len(urls) > 1 and not _has_explicit_primary_url():
         failures = _failure_cache()
-        now = time.time()
         healthy = [u for u in urls
-                   if not (failures.get(u, 0.0) > now - 60)]
+                   if not endpoint_health.is_cooling(u, extra_failures=failures)]
         if healthy:
             initial = _select_race_candidates(healthy)
             rest = [u for u in urls if u not in initial]
-            tasks = [asyncio.create_task(_fast_llm_json_one(
-                         instruction, url, token_budget, endpoint_timeout))
+            tasks = [asyncio.create_task(_call_and_record(url))
                      for url in initial]
             try:
                 for fut in asyncio.as_completed(tasks):
@@ -325,7 +354,7 @@ async def fast_llm_json(instruction: str, max_tokens: int = 1024,
                         parsed = await fut
                     except Exception:
                         parsed = None
-                    if acceptable(parsed):
+                    if parsed is not None:
                         return parsed
             finally:
                 for task in tasks:
@@ -335,9 +364,8 @@ async def fast_llm_json(instruction: str, max_tokens: int = 1024,
             urls = rest
 
     for target_url in urls:
-        parsed = await _fast_llm_json_one(
-            instruction, target_url, token_budget, endpoint_timeout)
-        if acceptable(parsed):
+        parsed = await _call_and_record(target_url)
+        if parsed is not None:
             return parsed
     return None
 

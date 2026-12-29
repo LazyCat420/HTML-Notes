@@ -17,6 +17,10 @@ class BenchTurn:
     forbid_bare_widgets: Tuple[str, ...] = ()
     must_change_from_prev: bool = False
     expect_doubled_yield: bool = False
+    expect_in_place_update: bool = False
+    max_tool_calls: int | None = None
+    max_price_usd: float | None = None
+    forbid_refusal: bool = False
     required_any_terms: Tuple[str, ...] = ()
     forbidden_terms: Tuple[str, ...] = ()
 
@@ -109,12 +113,21 @@ FULL_EXTRA_CASES: Tuple[BenchCase, ...] = (
         ),
     ),
     BenchCase(
-        id="research_keyboards",
+        id="multiturn_keyboards_refinement",
         turns=(
             BenchTurn(
                 "best mechanical keyboards under $150 right now with pros and cons",
                 expected_kind="research",
                 expected_entities=("keyboard",),
+            ),
+            BenchTurn(
+                "narrow that down to only the wireless ones under $100",
+                expected_kind="research",
+                expected_entities=("wireless",),
+                must_change_from_prev=True,
+                expect_in_place_update=True,
+                max_price_usd=100.0,
+                forbidden_terms=("wired only", "wired-only"),
             ),
         ),
     ),
@@ -172,6 +185,51 @@ FULL_EXTRA_CASES: Tuple[BenchCase, ...] = (
                     "heavy cream", "whole milk", "plain yogurt", "greek yogurt",
                     "butter", "ghee", "cream", "milk", "yogurt",
                 ),
+            ),
+        ),
+    ),
+    BenchCase(
+        id="notes_vault_recall",
+        turns=(
+            BenchTurn(
+                "what notes do I have saved and summarize my newest note?",
+                expected_kind="general",
+                forbid_refusal=True,
+                required_any_terms=("note", "notes", "vault", "journal"),
+            ),
+        ),
+    ),
+    BenchCase(
+        id="trading_market_briefing",
+        turns=(
+            BenchTurn(
+                "give me a quick US stock market briefing for today",
+                expected_kind="general",
+                forbid_refusal=True,
+                required_any_terms=("s&p", "nasdaq", "dow", "vix", "market"),
+            ),
+        ),
+    ),
+    BenchCase(
+        id="timeless_direct_cs",
+        turns=(
+            BenchTurn(
+                "Explain the difference between a mutex and a semaphore in 3 concise bullet points",
+                expected_kind="general",
+                expected_entities=("mutex", "semaphore"),
+                max_tool_calls=0,
+            ),
+        ),
+    ),
+    BenchCase(
+        id="live_sports_nba",
+        turns=(
+            BenchTurn(
+                "what are the latest NBA scores?",
+                expected_kind="general",
+                expected_entities=("NBA",),
+                forbid_refusal=True,
+                required_any_terms=("vs", "quarter", "final", "score", "matchup", "no games", "est", "pst"),
             ),
         ),
     ),

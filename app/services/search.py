@@ -633,6 +633,15 @@ async def read_web_page(url: str, max_chars: int = 6000, offset: int = 0, timeou
     if code >= 400:
         return {"error": f"Could not fetch {url}", "is_error": True}
     content = _extract_article_text(body, ctype)
+    if body and "ld+json" in body.lower():
+        try:
+            from app.recipe_extract import extract_recipe_jsonld_from_html
+            rec = extract_recipe_jsonld_from_html(body, source_url=url)
+            if rec and rec.get("answer"):
+                header = f"## Structured Recipe: {rec.get('title') or 'Recipe'}\n{rec['answer']}\n\n---\n\n"
+                content = header + (content or "")
+        except (ValueError, TypeError, KeyError) as exc:
+            main.logger.debug("recipe json-ld extraction skipped for %s: %s", url, exc)
     if _looks_like_junk_page(content):
         return {"error": f"Could not fetch {url}", "is_error": True}
     start = max(0, int(offset or 0))

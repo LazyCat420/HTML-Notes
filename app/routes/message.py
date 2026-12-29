@@ -29,7 +29,12 @@ logger = logging.getLogger("html_notes.routes.message")
 router = APIRouter()
 
 
-async def stream_harness_turn(req: MessageRequest, req_seq: int):
+async def stream_harness_turn(
+    req: MessageRequest,
+    req_seq: int,
+    *,
+    recipe_synthesis_attempted: bool = False,
+):
     """Run one repo-owned AgentHarness turn as SSE lines.
 
     Shared by the normal route and the JARVIS skill fallback so both run the
@@ -47,6 +52,7 @@ async def stream_harness_turn(req: MessageRequest, req_seq: int):
         provider=req.provider,
         model=req.model,
         req_seq=req_seq,
+        recipe_synthesis_attempted=recipe_synthesis_attempted,
     )
     async for line in harness.run_turn(ctx, history=history):
         yield line

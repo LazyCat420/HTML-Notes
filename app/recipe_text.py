@@ -70,7 +70,7 @@ _ADVISORY_STEP_RE = re.compile(
 _QUANTITY_RE = re.compile(r"\d|[½¼¾⅓⅔]")
 _NON_BAKE_NOUN_RE = re.compile(
     r"(?i)\b(?:baking\s+(?:powder|soda|chocolate|cocoa|mix|sheet|dish|pan|tray|paper)|"
-    r"pot\s+roast)\b")
+    r"preheat(?:ing)?\s+(?:the\s+)?broiler|pot\s+roast)\b")
 _BAKE_STEP_RE = re.compile(r"(?i)\b(?:bake|baking|roast|roasting|preheat)\b")
 _OVEN_STEP_RE = re.compile(r"(?i)\b(?:oven|bake|baking|roast|roasting|preheat|broil)\b")
 _ACTIVE_BAKE_RE = re.compile(

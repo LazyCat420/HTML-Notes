@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 import platform
+import re
 import statistics
 import sys
 import time
@@ -79,8 +80,12 @@ def _event_brief(ev: Dict[str, Any], t0: float) -> Dict[str, Any]:
 
 
 def _collect_stream_events(events: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """Extract tool calls, rendered HTML, canvas version, chat chunks, errors and done state."""
+    """Extract tool calls, routing telemetry, rendered HTML, canvas version, chat chunks, errors and done state."""
     tool_calls: List[Dict[str, Any]] = []
+    routing: Dict[str, Any] = {
+        "path": "", "skill": "", "llm_model": "", "llm_endpoint": "",
+        "llm_hedged": None, "llm_failover_reason": None,
+    }
     component_html = ""
     canvas_version: Optional[int] = None
     chat_parts: List[str] = []
@@ -88,7 +93,18 @@ def _collect_stream_events(events: List[Dict[str, Any]]) -> Dict[str, Any]:
     has_done = False
     for ev in events:
         etype = ev.get("type")
-        if etype == "done":
+        if etype == "debug":
+            if ev.get("path"):
+                routing["path"] = str(ev["path"])
+            if ev.get("skill"):
+                routing["skill"] = str(ev["skill"])
+            llm_info = ev.get("llm")
+            if isinstance(llm_info, dict):
+                routing["llm_model"] = str(llm_info.get("model") or routing["llm_model"])
+                routing["llm_endpoint"] = str(llm_info.get("endpoint") or routing["llm_endpoint"])
+                routing["llm_hedged"] = llm_info.get("hedged")
+                routing["llm_failover_reason"] = llm_info.get("failover_reason")
+        elif etype == "done":
             has_done = True
         elif etype == "error":
             code = str(ev.get("code") or "ERROR")
@@ -109,6 +125,7 @@ def _collect_stream_events(events: List[Dict[str, Any]]) -> Dict[str, Any]:
             chat_parts.append(ev["content"])
     return {
         "tool_calls": tool_calls,
+        "routing": routing,
         "component_html": component_html,
         "canvas_version": canvas_version,
         "chat_text": "".join(chat_parts),
@@ -158,6 +175,7 @@ def run_prompt(
     session_id: Optional[str] = None,
     current_canvas: str = DEFAULT_CANVAS,
     canvas_version: int = 0,
+    focus_widget_id: Optional[str] = None,
     expected_kind: Optional[str] = None,
     expected_entities: Optional[Iterable[str]] = None,
     expected_range: str = "",
@@ -166,18 +184,24 @@ def run_prompt(
     prev_component_html: str = "",
     must_change_from_prev: bool = False,
     expect_doubled_yield: bool = False,
+    expect_in_place_update: bool = False,
+    max_tool_calls: Optional[int] = None,
+    max_price_usd: Optional[float] = None,
+    forbid_refusal: bool = False,
     required_any_terms: Optional[Iterable[str]] = None,
     forbidden_terms: Optional[Iterable[str]] = None,
 ) -> Dict[str, Any]:
     """Run one prompt against the live SSE endpoint (fresh or shared session)."""
     sid = session_id or f"bench-{uuid.uuid4().hex[:8]}"
     url = base_url.rstrip("/") + "/session/message"
-    payload = {
+    payload: Dict[str, Any] = {
         "session_id": sid,
         "message": prompt,
         "current_canvas": current_canvas,
         "canvas_version": canvas_version,
     }
+    if focus_widget_id:
+        payload["focus_widget_id"] = focus_widget_id
     timed_lines, status_code, error, t0, t_end = _stream_sse_lines(url, payload, timeout, client)
 
     events = parse_sse_stream(timed_lines)
@@ -206,6 +230,11 @@ def run_prompt(
         prev_component_html=prev_component_html,
         must_change_from_prev=must_change_from_prev,
         expect_doubled_yield=expect_doubled_yield,
+        expect_in_place_update=expect_in_place_update,
+        tool_call_count=len(tool_calls),
+        max_tool_calls=max_tool_calls,
+        max_price_usd=max_price_usd,
+        forbid_refusal=forbid_refusal,
         required_any_terms=required_any_terms,
         forbidden_terms=forbidden_terms,
     )
@@ -218,10 +247,12 @@ def run_prompt(
         "session_id": sid,
         "http_status": status_code,
         "error": error,
+        "routing": collected["routing"],
         "quality": quality,
         "tool_calls": tool_calls,
         "tool_names": [tc["tool"] for tc in tool_calls],
         "widgets": parsed["widgets"],
+        "widget_texts": parsed.get("widget_texts") or [],
         "widget_types": [w["type"] for w in parsed["widgets"]],
         "final_chat_text": chat_text,
         "component_text": parsed["text"],
@@ -233,6 +264,45 @@ def run_prompt(
         "event_count": len(events),
         "event_timeline": [_event_brief(ev, t0) for ev in events],
     }
+
+
+_FOCUS_STOPWORDS = frozenset({
+    "the", "and", "for", "with", "that", "this", "from", "under", "over",
+    "show", "give", "find", "make", "best", "top", "good", "please", "what",
+})
+
+
+def _pick_focus_widget_id(
+    widgets: List[Dict[str, Any]],
+    prompt: str,
+    prev_ids: set,
+    expected_entities: Tuple[str, ...] = (),
+    widget_texts: Iterable[str] = (),
+) -> Optional[str]:
+    texts = list(widget_texts or ())
+    indexed = [
+        (i, w, str(w.get("text") or (texts[i] if i < len(texts) else "")))
+        for i, w in enumerate(widgets or [])
+        if str(w.get("id") or "").strip()
+    ]
+    if not indexed:
+        return None
+    fresh = [item for item in indexed if str(item[1].get("id") or "") not in prev_ids]
+    pool = fresh or indexed
+    tokens = {
+        t for t in re.findall(r"[a-z0-9]{3,}", f"{prompt} {' '.join(expected_entities)}".lower())
+        if t not in _FOCUS_STOPWORDS
+    }
+    best_id = str(pool[-1][1]["id"])
+    best_score = (-1, -1)
+    for idx, (_orig_i, w, w_text) in enumerate(pool):
+        hay = f"{w.get('id', '')} {w.get('title', '')} {w.get('type', '')} {w_text}".lower()
+        hits = sum(1 for tok in tokens if tok in hay)
+        key = (hits, idx)
+        if key > best_score:
+            best_score = key
+            best_id = str(w["id"])
+    return best_id
 
 
 def run_case(
@@ -247,8 +317,11 @@ def run_case(
     canvas = DEFAULT_CANVAS
     canvas_version = 0
     prev_html = ""
+    focus_widget_id: Optional[str] = None
+    prev_widget_ids: set = set()
     results: List[Dict[str, Any]] = []
     for turn_idx, turn in enumerate(case.turns):
+        send_focus = focus_widget_id if turn.expect_in_place_update else None
         res = run_prompt(
             base_url,
             turn.prompt,
@@ -257,6 +330,7 @@ def run_case(
             session_id=sid,
             current_canvas=canvas,
             canvas_version=canvas_version,
+            focus_widget_id=send_focus,
             expected_kind=turn.expected_kind,
             expected_entities=turn.expected_entities,
             expected_range=turn.expected_range,
@@ -265,6 +339,10 @@ def run_case(
             prev_component_html=prev_html,
             must_change_from_prev=turn.must_change_from_prev,
             expect_doubled_yield=turn.expect_doubled_yield,
+            expect_in_place_update=turn.expect_in_place_update,
+            max_tool_calls=turn.max_tool_calls,
+            max_price_usd=turn.max_price_usd,
+            forbid_refusal=turn.forbid_refusal,
             required_any_terms=turn.required_any_terms,
             forbidden_terms=turn.forbidden_terms,
         )
@@ -275,6 +353,16 @@ def run_case(
             canvas = res["component_html"]
         if isinstance(res.get("canvas_version"), int):
             canvas_version = res["canvas_version"]
+        picked = _pick_focus_widget_id(
+            res.get("widgets") or [],
+            turn.prompt,
+            prev_widget_ids,
+            turn.expected_entities,
+            widget_texts=res.get("widget_texts") or [],
+        )
+        if picked:
+            focus_widget_id = picked
+        prev_widget_ids = {str(w.get("id") or "") for w in (res.get("widgets") or []) if w.get("id")}
         results.append(res)
     return results
 
