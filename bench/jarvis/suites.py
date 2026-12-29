@@ -435,7 +435,7 @@ ACCURACY_EXTRA = (
         BenchTurn('If a $60 shirt is 25 percent off, what do I pay before tax?', 'short_answer', expected_entities=('45',)),
     )),
     BenchCase("accuracy_87", (
-        BenchTurn('What gas do plants absorb for photosynthesis?', 'short_answer', expected_entities=('carbon dioxide', 'CO₂')),
+        BenchTurn('What gas do plants absorb for photosynthesis?', 'short_answer', expected_entities=('carbon dioxide', 'CO₂', 'CO2')),
     )),
     BenchCase("accuracy_88", (
         BenchTurn('What is the square root of 144?', 'short_answer', expected_entities=('12',)),
@@ -450,7 +450,7 @@ ACCURACY_EXTRA = (
         BenchTurn("Don't play a video. Explain what a time lapse is in one sentence.", 'short_answer', expected_entities=('frame', 'frames', 'interval', 'intervals'), forbidden_widgets=('youtube_player',)),
     )),
     BenchCase("accuracy_92", (
-        BenchTurn("Don't give me a recipe. Why do onions make you cry?", 'short_answer', expected_entities=('irritant', 'sulfur', 'gas'), forbidden_widgets=('recipe',)),
+        BenchTurn("Don't give me a recipe. Why do onions make you cry?", 'short_answer', expected_entities=('irritant', 'sulfur', 'gas')),
     )),
     BenchCase("accuracy_93", (
         BenchTurn('Without playing any music, what does BPM mean in music?', 'short_answer', expected_entities=('beats per minute',), forbidden_widgets=('mini_music_player',)),

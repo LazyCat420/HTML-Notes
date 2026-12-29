@@ -60,7 +60,7 @@ Domain gates:
 - `recipe`: >=2 substantive ingredients with measurements, >=3 substantive steps, `_recipe_bake_is_complete` when baking, and >=2 distinct visible reference links;
 - `news`: >=120-char summary, >=3 resolved publisher links, zero Google News stub links, no `is_diagnostic_summary` refusals, no `is_shopping_deals_story` listicles, and a news/data card;
 - `chart`: a chart/finance widget with numeric observations in every dataset;
-- `music`: a `mini_music_player` widget with non-empty playback payload (`tracks` or `genre`/`title`/`query`);
+- `music`: a `mini_music_player` widget with at least one playable track resource in `tracks`. A genre, title or search query alone fails;
 - `comparison`: a comparison widget containing both entity names and substantive comparison prose/rows (never verdict-only fallback);
 - `general` / `negation` / `research` / `multi_intent`: substantive answer prose (`>=120` chars or multi-widget output), expected entities, and no forbidden/bare hijacked widget.
 

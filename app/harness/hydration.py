@@ -252,7 +252,8 @@ async def _hydrate_youtube_player(cfg: Dict[str, Any], main: Any) -> Dict[str, A
         from app.services.hub.wallgarden_hub import wallgarden_hub
 
         hits = await main.search_youtube_videos(str(cfg["query"]), limit=6)
-        hits = await wallgarden_hub.filter_videos(hits or [])
+        from app.services.youtube_helpers import prefer_footage
+        hits = prefer_footage(await wallgarden_hub.filter_videos(hits or []), str(cfg["query"]))
         if hits:
             top_id = hits[0].get("video_id") or hits[0].get("id") or ""
             cfg["video_id"] = top_id
@@ -322,7 +323,8 @@ async def _synthesize_recipe_card(cfg: Dict[str, Any], query_hint: str,
         if built.get(key) and not merged.get(key):
             merged[key] = built[key]
     logger.info("[QUALITY] synthesized a substantive recipe answer for %r", q)
-    return merged
+    from app.recipe_extract import clean_recipe_card
+    return clean_recipe_card(merged, answer)
 
 
 async def _hydrate_data_card(
@@ -349,7 +351,8 @@ async def _hydrate_data_card(
             return synthesized
         # Normalize prose carried in summary/overview so the quality floor and
         # bare-link backstop treat it as the committed recipe answer.
-        cfg["answer"] = answer
+        from app.recipe_extract import clean_recipe_card
+        cfg = clean_recipe_card(cfg, answer)
     try:
         if main._data_card_quality_gap(cfg):
             return await main._ensure_data_card_quality(cfg, query_hint=hint)

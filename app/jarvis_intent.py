@@ -287,6 +287,9 @@ def music_request_rest(text: str) -> Optional[str]:
 
 def parse_music_intent(text: str) -> Optional[Dict[str, Any]]:
     """Parse a music playback ask into ``{mode, query}`` (kind added by server)."""
+    text = re.sub(r"^(?:can you |could you |i(?:’|')d like to )(?=shuffle |play |listen to )", "", text, flags=re.I)
+    if re.fullmatch(r"(?:please )?(?:shuffle (?:my |the )?(?:music|library)|play (?:some )?music from (?:my |the )?local library)[.!?]*", text, re.I):
+        return {"mode": "local", "query": ""}
     rest = music_request_rest(text)
     if rest is None:
         return None

@@ -55,17 +55,12 @@ def record_turn(session_id, message, route, widgets, assistant_reply=""):
     from app.canvas_manager import record_turn as append_turn
     return append_turn(session_id, message, route, widgets, assistant_reply=assistant_reply)
 def _parse_music(text: str) -> Optional[Dict[str, Any]]:
-    if re.fullmatch(r"(?:please )?(?:shuffle (?:my |the )?(?:music|library)|play (?:some )?music from (?:my |the )?local library)[.!?]*", text, re.I):
-        return {"mode": "local", "query": "", "kind": ""}
-    text = re.sub(r"^(?:can you |could you |i(?:’|')d like to )(?=play |listen to )", "", text, flags=re.I)
     parsed = parse_music_intent(text)
     if parsed is None:
         return None
     import app.main as main
     query = parsed["query"]
     kind = main.resolve_music_kind(query) if parsed["mode"] in ("auto", "radio", "local") else ""
-    if query in ("electronic dance", "smooth jazz", "instrumental piano"):
-        kind = "genre"
     return {"mode": parsed["mode"], "query": query, "kind": kind}
 _is_music_ask = lambda text: _parse_music(text) is not None
 def _requested_range(text: str) -> Optional[str]:

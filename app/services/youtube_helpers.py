@@ -2,6 +2,14 @@ import sys
 import app.main as main
 sys.modules[__name__].__dict__.update(main.__dict__)
 
+def prefer_footage(hits, request):
+    """Prefer recordings of real events, preserving explicit simulation requests."""
+    simulated = re.compile(r"\b(?:animations?|animated|simulations?|recreations?|reenactments?|cgi)\b", re.I)
+    if simulated.search(request) or not re.search(r"\b(?:footage|landing|launch|eclipse|recording)\b", request, re.I):
+        return hits
+    return sorted(hits, key=lambda v: bool(simulated.search(v.get("title") or "")))
+
+
 def extract_youtube_query(text: str) -> str:
     text_lower = text.lower().strip()
     # Strip common trigger prefixes

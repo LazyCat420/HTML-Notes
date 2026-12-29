@@ -102,3 +102,71 @@ def test_radio_query_is_not_a_track():
     html = """<div class="widget-container" data-widget-type="mini_music_player"
               data-hn-config='{"genre":"jazz","autoplay":true}'></div>"""
     assert not score_quality("play jazz", html, expected_kind="music")["passed"]
+
+
+def test_shared_music_intent_covers_polite_and_library_requests():
+    from app.jarvis_intent import parse_music_intent
+
+    assert parse_music_intent("Shuffle my music") == {"mode": "local", "query": ""}
+    assert parse_music_intent("Can you play instrumental piano music?")["query"] == "instrumental piano"
+    assert main.resolve_music_kind("instrumental piano") == "genre"
+
+
+@pytest.mark.asyncio
+async def test_agent_recipe_filters_dictionary_and_timings():
+    from app.harness.hydration import _hydrate_data_card
+    text = ("*Prep: 5 min · Total: 10 min*\n## Ingredients\n- 2 cups milk\n- 2 tbsp sugar\n"
+            "- 1 cup cream\n- 1 tsp vanilla\n## Steps\n1. Mix the milk and sugar.\n"
+            "2. Whisk in the cream and vanilla.\n3. Refrigerate for at least 2 hours.")
+    cfg = {"title": "Pudding recipe", "answer": text,
+           "items": [{"title": "give", "url": "https://example.org/dictionary/give"}]}
+    provider = SimpleNamespace(_data_card_quality_gap=lambda card: False)
+    result = await _hydrate_data_card(cfg, "give me a pudding recipe", provider, allow_recipe_synthesis=False)
+    assert not result["items"] and "Total: 10 min" not in result["answer"]
+
+
+@pytest.mark.asyncio
+async def test_video_hydration_prefers_recording(monkeypatch):
+    from app.harness.hydration import _hydrate_youtube_player
+    rows = [{"title": "Landing animation", "id": "sim"}, {"title": "Landing footage", "id": "real"}]
+    monkeypatch.setattr(videos.wallgarden_hub, "filter_videos", AsyncMock(return_value=rows))
+    provider = SimpleNamespace(search_youtube_videos=AsyncMock(return_value=rows))
+    assert (await _hydrate_youtube_player({"query": "rover landing"}, provider))["video_id"] == "real"
+
+
+@pytest.mark.asyncio
+async def test_ticker_intelligence_filters_unrelated_titles(monkeypatch):
+    from app.services.hub.trading_hub import trading_hub
+    stories = [{"title": f"NVDA results {i}", "url": f"https://example.org/news/{i}"} for i in range(3)]
+    rows = stories + [{"title": "Other company", "url": "https://example.org/other"}]
+    monkeypatch.setattr(trading_hub, "_fetch_stored_ticker_views",
+                        AsyncMock(return_value=({"price": 1}, rows, [], [], {}, [])))
+    monkeypatch.setattr(trading_hub, "_supplement_ticker_news", AsyncMock(return_value=rows))
+    intel = await trading_hub.get_ticker_intelligence("NVDA", include_chart=False)
+    assert [it["title"] for it in intel["news"]] == [it["title"] for it in stories]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sym,company,brand", [("JPM", "JPMorgan Chase & Co.", "JPMorgan Chase"),
+                                                ("AMZN", "Amazon.com, Inc.", "Amazon")])
+async def test_company_suffixes(sym, company, brand):
+    rows = [{"title": f"{brand} headline {i}", "url": f"https://example.org/{i}"} for i in range(3)]
+    provider = SimpleNamespace(stock_news=AsyncMock(return_value={
+        "matches": [{"symbol": sym, "name": company}], "news": rows}))
+    assert await _ticker_sources(provider, sym, []) == rows
+
+
+def test_negation_rejects_recipe_inside_data_card():
+    html = ('<div class="widget-container" data-widget-type="data_card"><div class="answer-prose">'
+            '<p>Ingredients</p><p>• 1 cup onions</p><p>• 2 cups flour</p>'
+            '<p>Steps</p><p>1. Chop the onions.</p><p>2. Add the flour.</p></div></div>')
+    result = score_quality("Don't give me a recipe. Why do onions make you cry?", html, "Sulfur",
+                           expected_kind="short_answer", expected_entities=("sulfur",))
+    assert not next(c for c in result["checks"] if c["name"] == "no_recipe")["passed"]
+
+
+def test_polite_shuffle_and_ascii_science_answer():
+    assert classify("Could you shuffle my music?")["mode"] == "local"
+    turn = next(c.turns[0] for c in get_suite("accuracy") if c.id == "accuracy_87")
+    assert score_quality(turn.prompt, chat_text="CO2", expected_kind=turn.expected_kind,
+                         expected_entities=turn.expected_entities)["passed"]

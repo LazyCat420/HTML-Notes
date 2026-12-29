@@ -676,6 +676,9 @@ def score_quality(
                 f"expected two price changes over {expected_range}")
     elif kind in ("video", "short_answer"):
         _check_accuracy(kind, widgets, expected_entities, component_html, chat_text, add)
+        if re.search(r"(?i)don['’]t give me a recipe", prompt):
+            ingredients, steps = _recipe_material(parsed)
+            add("no_recipe", not (ingredients or steps), "checked for recipe sections")
     elif kind in ("general", "negation", "research", "multi_intent"):
         summary_chars = _check_general_gates(kind, prompt, wtypes, prose_chars, add)
     if kind not in ("comparison", "chart", "short_answer", "video") and expected_entities:

@@ -1311,6 +1311,8 @@ def resolve_music_kind(subject: str) -> str:
     genre pipeline with no way back. extract_music_genre above is, since
     2026-11-03, only the offline (router-down) and query-less fallback."""
     words = re.sub(r'[^\w\s&-]', ' ', (subject or '').lower()).split()
+    if " ".join(words) in ("electronic dance", "smooth jazz", "instrumental piano"):
+        return "genre"
     if not words or not MUSICBRAINZ_GENRE_KEYS:
         return ""
     # Whole phrase only. A "last word is a genre" rule was tried and dropped:

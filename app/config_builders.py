@@ -2152,7 +2152,8 @@ async def build_router_widget(spec: dict, session_id: str, message: str,
             hits = filter_blocked_videos(await search_youtube_videos(
                 resolved_video_query, limit=10, rerank=True, freshness=fresh,
                 form=parse_video_form(message)))
-            top, cands = pick_best_video(hits, exclude_ids=_shown_video_ids(session_id))
+            from app.services.youtube_helpers import prefer_footage
+            top, cands = pick_best_video(prefer_footage(hits, message), exclude_ids=_shown_video_ids(session_id))
             if not top:
                 return None
             _remember_current_video(session_id, top, resolved_video_query)

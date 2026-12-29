@@ -60,6 +60,7 @@ async def _ticker_sources(main, sym, rows):
     for quote in live.get("matches") or []:
         if quote.get("symbol") == sym and quote.get("name"):
             company = re.split(r"[, ]+(?:Inc|Corporation|Corp|Ltd|Holdings|plc|Group)\b", quote["name"], flags=re.I)[0]
+            company = re.sub(r"(?:\s+&\s+Co|\s+Co|\.com)\.?$", "", company, flags=re.I).strip(" .,")
             if company:
                 terms.append(company)
     pool = [*(live.get("news") or []), *rows]

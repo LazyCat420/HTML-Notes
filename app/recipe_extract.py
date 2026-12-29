@@ -504,6 +504,16 @@ def _build_source_items(
     return ordered
 
 
+def clean_recipe_card(cfg, answer):
+    """Apply the same timing and source rules to agent-written recipe cards."""
+    cfg["answer"] = _normalise_recipe_answer(answer)
+    for key in ("items", "sources"):
+        if isinstance(cfg.get(key), list):
+            cfg[key] = [item for item in cfg[key] if not isinstance(item, dict)
+                        or _source_matches_query("", item)]
+    return cfg
+
+
 def _source_matches_query(query: str, item: Dict[str, Any]) -> bool:
     """Reject valid publisher links that are unrelated to the requested dish."""
     if re.search(r"/(?:dictionary|thesaurus)/", str(item.get("url")), re.I):
