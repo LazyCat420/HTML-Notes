@@ -248,7 +248,7 @@ def test_scoreboard_league_name_and_recipe_title_yield():
         _check_forbidden_terms(text, ["butter", "ghee"], lambda _, ok, detail, out=results: out.append(ok))
         assert results == [expected]
     q = score_quality("NBA scores", chat_text="National Basketball Association",
-                      expected_kind="scoreboard", expected_entities=["NBA"])
+                      expected_kind="general", expected_entities=["NBA"])
     assert any(c["name"] == "expected_entities" and c["passed"] for c in q["checks"])
     assert not q["passed"]
 
