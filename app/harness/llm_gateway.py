@@ -570,6 +570,7 @@ class LLMGateway:
             raise
         except Exception as e:
             _ENDPOINT_LAST_FAILURE[base] = time.time()
+            endpoint_health.record_failure(base, hard=True)
             _MODEL_CACHE.pop(base, None)
             if state["emitted_any"]:
                 raise LLMGatewayError(f"{base} failed mid-stream after partial output: {type(e).__name__}: {e}") from e

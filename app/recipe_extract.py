@@ -42,11 +42,14 @@ _QUERY_STOPWORDS = frozenset({
     "homemade", "quick", "good", "please", "with", "and", "of", "in", "my",
     "can", "you", "could", "would", "want", "need", "like", "some", "something",
     "what", "that", "this", "into", "about", "using", "have", "from", "show",
-    "tell", "find", "get", "write", "share", "recommend", "dinner", "lunch",
-    "breakfast", "tonight", "today", "really", "delicious", "tasty", "great",
-    "dairy", "free", "vegan", "gluten", "vegetarian", "keto", "low", "carb",
-    "air", "fryer", "instant", "pot", "slow", "cooker", "crock", "no",
+    "tell", "find", "get", "write", "share", "recommend", "really", "delicious",
+    "tasty", "great", "dairy", "free", "vegan", "gluten", "vegetarian", "keto",
+    "low", "carb", "air", "fryer", "instant", "pot", "slow", "cooker", "crock", "no",
 })
+_CONTEXTUAL_MEAL_PHRASE_RE = re.compile(
+    r"\b(?:for\s+(?:dinner|lunch|breakfast|brunch|supper|tonight|today)|tonight|today)\b",
+    re.I,
+)
 _CONSTRAINT_PATTERNS: Tuple[Tuple[re.Pattern[str], re.Pattern[str]], ...] = (
     (re.compile(r"\bdairy[- ]?free\b", re.I), re.compile(r"\b(?:dairy[- ]?free|coconut|almond|oat|vegan|plant[- ]?based)\b", re.I)),
     (re.compile(r"\bvegan\b", re.I), re.compile(r"\b(?:vegan|plant[- ]?based)\b", re.I)),
@@ -76,7 +79,9 @@ _GLUTEN_CONFLICT_RE = re.compile(
 )
 _DAIRY_PLANT_PREFIX_RE = re.compile(
     r"(?:\bdairy[- ]?free|\bnon[- ]?dairy|\bvegan|\bplant[- ]?based|\bcoconut|\balmond|\boat|"
-    r"\bsoy|\bcashew|\brice|\bhemp|\bpea|\bpeanut|\bsunflower|\bapple|\bcocoa|\bshea|\bnut|\bseed)\s+$",
+    r"\bsoy|\bcashew|\brice|\bhemp|\bpea|\bpeanut|\bsunflower|\bapple|\bcocoa|\bshea|\bnut|\bseed)\s+"
+    r"(?:(?:vanilla|chocolate|strawberry|unsweetened|sweetened|plain|greek|cultured|whipped|"
+    r"condensed|evaporated|light|full[- ]fat|organic|raw|salted|unsalted|melted|softened)\s+){0,2}$",
     re.I,
 )
 _MEAT_PLANT_PREFIX_RE = re.compile(
@@ -274,8 +279,9 @@ def _rank_eligible_recipe(answer: str) -> int:
 
 
 def _dish_tokens(query: str) -> List[str]:
+    cleaned = _CONTEXTUAL_MEAL_PHRASE_RE.sub(" ", (query or "").lower())
     return list(dict.fromkeys(
-        w for w in re.findall(r"[a-z]{3,}", (query or "").lower())
+        w for w in re.findall(r"[a-z]{3,}", cleaned)
         if w not in _QUERY_STOPWORDS
     ))
 

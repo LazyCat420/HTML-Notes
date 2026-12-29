@@ -180,3 +180,13 @@ def test_conversational_recipe_query_and_plain_cream_and_conjunction_conflict():
 
     rice_and_chicken = "## Ingredients\n- 1 cup coconut milk\n- 1 cup rice and chicken\n- 1 tbsp curry powder\n## Steps\n1. Mix.\n2. Simmer.\n3. Serve."
     assert not _candidate_matches_query("vegan curry recipe", "Vegan Curry", rice_and_chicken)
+
+
+def test_dinner_rolls_rejects_cinnamon_rolls_and_flavored_soy_yogurt_passes():
+    from app.recipe_extract import _candidate_matches_query
+
+    cinnamon = "## Ingredients\n- 2 cups flour\n- 1 cup warm water\n- 2 tbsp cinnamon sugar\n## Steps\n1. Mix.\n2. Rise.\n3. Bake at 350 F for 25 minutes."
+    assert not _candidate_matches_query("Give me a dinner rolls recipe", "Cinnamon Rolls", cinnamon)
+
+    smoothie = "## Ingredients\n- 2 cups diced mango\n- 1 cup soy vanilla yogurt\n- 1 cup orange juice\n## Steps\n1. Peel mango.\n2. Combine with soy vanilla yogurt.\n3. Blend until smooth."
+    assert _candidate_matches_query("vegan mango smoothie recipe", "Vegan Mango Smoothie", smoothie)

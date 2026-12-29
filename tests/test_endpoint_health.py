@@ -209,3 +209,33 @@ async def test_ordered_attempts_does_not_promote_cooling_model_into_hedge_slot(m
     attempts = await gw._ordered_attempts(["http://a", "http://b", "http://down"], None, None)
     assert [base for base, _ in attempts[:2]] == ["http://a", "http://b"]
     assert attempts[-1][0] == "http://down"
+
+
+@pytest.mark.asyncio
+async def test_midstream_disconnect_records_hard_cooldown():
+    import httpx
+    from app.harness.llm_gateway import LLMGateway, LLMGatewayError
+
+    class BrokenStreamResp:
+        status_code = 200
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def aiter_lines(self):
+            yield 'data: {"choices": [{"delta": {"content": "hello"}}]}'
+            raise httpx.ReadError("connection dropped mid-stream")
+
+    class FakeClient:
+        def stream(self, *a, **k):
+            return BrokenStreamResp()
+
+    gw = LLMGateway(las_url="http://las", fallback_endpoints=["http://10.0.0.30:8000"])
+    with pytest.raises(LLMGatewayError):
+        async for _ in gw._stream_single_base(FakeClient(), "http://10.0.0.30:8000", "Qwen4-35B-A3B-NVFP4", {}):
+            pass
+    assert endpoint_health.is_cooling("http://10.0.0.30:8000", now=endpoint_health._COOLDOWN_UNTIL["http://10.0.0.30:8000"] - 1.0)
+    assert endpoint_health._COOLDOWN_UNTIL["http://10.0.0.30:8000"] - endpoint_health.time.monotonic() > 100.0
