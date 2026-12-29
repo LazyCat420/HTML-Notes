@@ -11,6 +11,7 @@ import logging
 import re
 from typing import Any, Dict, Optional, Tuple
 from fastapi.responses import StreamingResponse
+from app.fast_prompts import is_valid_publisher_url
 from app.harness.hooks import HarnessTurnContext
 from app.harness.hydration import (
     _recipe_answer_is_substantive,
@@ -31,7 +32,7 @@ from app.jarvis_intent import (
 )
 from app.presentation.speech import first_sentences, trim_spoken_summary
 from app.presentation.sse.formatter import SSEFormatter
-from app.recipe_extract import build_recipe_card
+from app.recipe_extract import build_recipe_card, is_complete_recipe_answer
 from app.services.ticker_news import build_ticker_news_card
 logger = logging.getLogger("html_notes.harness.jarvis_skills")
 _sse = SSEFormatter.format_event
@@ -177,7 +178,9 @@ def _valid_cfg(cfg: Any, skill: Any = None, widget_type: str = "") -> bool:
     from app.utils import _data_card_prose, _items_of
     name = skill.get("skill") if isinstance(skill, dict) else (skill or "")
     if name == "recipe":
-        return _recipe_answer_is_substantive(_data_card_prose(cfg))
+        items = _items_of(cfg)
+        distinct_urls = {str(it.get("url") or "").strip() for it in items if is_valid_publisher_url(it.get("url"))}
+        return is_complete_recipe_answer(_data_card_prose(cfg)) and len(distinct_urls) >= 2
     if name == "news":
         items = _items_of(cfg)
         if not any(it.get("title") or it.get("description") for it in items):
@@ -185,11 +188,7 @@ def _valid_cfg(cfg: Any, skill: Any = None, widget_type: str = "") -> bool:
         return bool(_data_card_prose(cfg))
     if name == "stock_news":
         items = _items_of(cfg)
-        valid_links = [
-            it for it in items
-            if str(it.get("url") or "").startswith(("http://", "https://"))
-            and "news.google.com/" not in str(it.get("url") or "").lower()
-        ]
+        valid_links = [it for it in items if is_valid_publisher_url(it.get("url"))]
         return len(valid_links) >= 3 and len(_data_card_prose(cfg)) >= 120
     if name == "chart":
         return _chart_has_data(cfg)
@@ -336,14 +335,9 @@ def _chunk_frame(content: str, widget_id: str = "") -> str:
 async def _fallback_to_harness(req: Any, req_seq: int, *, recipe_synthesis_attempted: bool = False):
     """Run the shared harness turn inside the already-open SSE stream."""
     from app.routes.message import stream_harness_turn
-    if recipe_synthesis_attempted:
-        try:
-            async for line in stream_harness_turn(req, req_seq, recipe_synthesis_attempted=True):
-                yield line
-            return
-        except TypeError:
-            pass
-    async for line in stream_harness_turn(req, req_seq):
+    async for line in stream_harness_turn(
+        req, req_seq, recipe_synthesis_attempted=recipe_synthesis_attempted
+    ):
         yield line
 async def _stream_music(skill: Dict[str, Any], req: Any, req_seq: int):
     import app.main as main
@@ -473,15 +467,9 @@ async def try_handle_jarvis_skill(req: Any, req_seq: int) -> Optional[StreamingR
                     pass
         if prepared is None:
             is_recipe = skill["skill"] == "recipe"
-            try:
-                fallback_gen = (
-                    _fallback_to_harness(req, req_seq, recipe_synthesis_attempted=True)
-                    if is_recipe
-                    else _fallback_to_harness(req, req_seq)
-                )
-            except TypeError:
-                fallback_gen = _fallback_to_harness(req, req_seq)
-            async for line in fallback_gen:
+            async for line in _fallback_to_harness(
+                req, req_seq, recipe_synthesis_attempted=is_recipe
+            ):
                 yield line
             return
         skill["widget_type"] = prepared[0]

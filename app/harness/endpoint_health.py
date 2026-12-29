@@ -6,6 +6,7 @@ while keeping all configured cluster IPs available across cluster mode switches.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -20,14 +21,17 @@ _EWMA_ALPHA = 0.35
 _SOFT_COOLDOWN_S = 60.0
 _HARD_COOLDOWN_S = 180.0
 _CANARY_TTL_S = 15.0
-_CANARY_TIMEOUT_S = 1.2
+_CANARY_MAX_AGE_S = 45.0
+_CANARY_TIMEOUT_S = 0.8
 _BUSY_RUNNING_THRESHOLD = 4
 _DIRECT_BUSY_PENALTY_MS = 8000.0
 _SHIM_BUSY_PENALTY_MS = 6000.0
 
 _EWMA_MS: Dict[str, float] = {}
-_FAILURES: Dict[str, Tuple[float, float]] = {}
-_CANARY_STATE: Dict[str, Any] = {"ts": 0.0, "upstreams": []}
+# base -> cooldown_until_epoch
+_COOLDOWN_UNTIL: Dict[str, float] = {}
+_CANARY_STATE: Dict[str, Any] = {"attempt_ts": 0.0, "ok_ts": 0.0, "upstreams": []}
+_CANARY_TASK: Optional[asyncio.Task[Any]] = None
 
 
 def _norm(base: str) -> str:
@@ -37,7 +41,7 @@ def _norm(base: str) -> str:
 def _host_of(base: str) -> str:
     try:
         return (urlparse(base).hostname or "").strip().lower()
-    except Exception:
+    except ValueError:
         return ""
 
 
@@ -49,16 +53,18 @@ def record_success(base: str, elapsed_ms: float) -> None:
     sample = max(50.0, min(float(elapsed_ms), 60000.0))
     prev = _EWMA_MS.get(key)
     _EWMA_MS[key] = sample if prev is None else ((1.0 - _EWMA_ALPHA) * prev + _EWMA_ALPHA * sample)
-    _FAILURES.pop(key, None)
+    _COOLDOWN_UNTIL.pop(key, None)
 
 
 def record_failure(base: str, *, hard: bool = False) -> None:
-    """Place `base` in cooldown (`180s` for hard transport/5xx errors, `60s` for soft)."""
+    """Place `base` in cooldown (`180s` hard, `60s` soft) without shortening an active hard cooldown."""
     key = _norm(base)
     if not key:
         return
-    cooldown = _HARD_COOLDOWN_S if hard else _SOFT_COOLDOWN_S
-    _FAILURES[key] = (time.time(), cooldown)
+    now = time.time()
+    new_until = now + (_HARD_COOLDOWN_S if hard else _SOFT_COOLDOWN_S)
+    prev_until = _COOLDOWN_UNTIL.get(key, 0.0)
+    _COOLDOWN_UNTIL[key] = max(prev_until, new_until)
 
 
 def is_cooling(
@@ -73,8 +79,7 @@ def is_cooling(
     if not key:
         return False
     ts_now = time.time() if now is None else now
-    rec = _FAILURES.get(key)
-    if rec is not None and (ts_now - rec[0]) < rec[1]:
+    if _COOLDOWN_UNTIL.get(key, 0.0) > ts_now:
         return True
     if extra_failures:
         ext = extra_failures.get(key) or extra_failures.get(base) or 0.0
@@ -105,8 +110,15 @@ def _upstream_is_idle(u: Dict[str, Any]) -> bool:
     return (not running or running == 0) and (not in_flight or in_flight == 0)
 
 
+def _fresh_canary_upstreams() -> List[Dict[str, Any]]:
+    ok_ts = float(_CANARY_STATE.get("ok_ts") or 0.0)
+    if ok_ts <= 0.0 or (time.monotonic() - ok_ts) > _CANARY_MAX_AGE_S:
+        return []
+    return list(_CANARY_STATE.get("upstreams") or [])
+
+
 def _canary_status_for_base(base: str, upstreams: List[Dict[str, Any]]) -> Tuple[bool, float]:
-    """Return `(is_down, load_penalty_ms)` for `base` from cached LAS canary data."""
+    """Return `(is_down, load_penalty_ms)` for `base` from fresh LAS canary data."""
     if not upstreams:
         return False, 0.0
     if "/vllm-shim/" in base:
@@ -139,7 +151,7 @@ def rank_bases(
 ) -> List[str]:
     """Order endpoints: explicit-model matches -> fastest/idle healthy -> cooling/down."""
     now = time.time()
-    upstreams = list(_CANARY_STATE.get("upstreams") or [])
+    upstreams = _fresh_canary_upstreams()
     indexed = list(enumerate(bases))
 
     def _sort_key(item: Tuple[int, str]) -> Tuple[int, float, int]:
@@ -161,8 +173,10 @@ def rank_bases(
 
 def set_canary_upstreams(upstreams: List[Dict[str, Any]], *, ts: Optional[float] = None) -> None:
     """Inject a canary upstream snapshot (used by refresh and unit tests)."""
+    stamp = time.monotonic() if ts is None else ts
     _CANARY_STATE["upstreams"] = [u for u in (upstreams or []) if isinstance(u, dict)]
-    _CANARY_STATE["ts"] = time.monotonic() if ts is None else ts
+    _CANARY_STATE["attempt_ts"] = stamp
+    _CANARY_STATE["ok_ts"] = stamp
 
 
 async def refresh_canary_if_stale(
@@ -174,9 +188,9 @@ async def refresh_canary_if_stale(
     if not las_url:
         return
     now_mono = time.monotonic()
-    if (now_mono - float(_CANARY_STATE.get("ts") or 0.0)) < _CANARY_TTL_S:
+    if (now_mono - float(_CANARY_STATE.get("attempt_ts") or 0.0)) < _CANARY_TTL_S:
         return
-    _CANARY_STATE["ts"] = now_mono
+    _CANARY_STATE["attempt_ts"] = now_mono
     url = f"{_norm(las_url)}/vllm-shim/canary"
     own_client = client is None
     try:
@@ -187,16 +201,38 @@ async def refresh_canary_if_stale(
             body = resp.json()
             if isinstance(body, dict) and isinstance(body.get("upstreams"), list):
                 _CANARY_STATE["upstreams"] = [u for u in body["upstreams"] if isinstance(u, dict)]
-    except Exception as exc:
+                _CANARY_STATE["ok_ts"] = time.monotonic()
+    except (httpx.HTTPError, asyncio.TimeoutError, OSError, ValueError) as exc:
         logger.debug("Canary load refresh skipped (%s): %s", url, exc)
     finally:
         if own_client and client is not None:
             await client.aclose()
 
 
+def refresh_canary_background(las_url: str, headers: Optional[Dict[str, str]] = None) -> None:
+    """Trigger a non-blocking canary refresh when stale so chat turns never stall on LAS."""
+    global _CANARY_TASK
+    if not las_url:
+        return
+    if (time.monotonic() - float(_CANARY_STATE.get("attempt_ts") or 0.0)) < _CANARY_TTL_S:
+        return
+    if _CANARY_TASK is not None and not _CANARY_TASK.done():
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    _CANARY_TASK = loop.create_task(refresh_canary_if_stale(las_url, headers=headers))
+
+
 def reset() -> None:
     """Clear all adaptive latency, failure cooldown, and canary caches."""
+    global _CANARY_TASK
     _EWMA_MS.clear()
-    _FAILURES.clear()
-    _CANARY_STATE["ts"] = 0.0
+    _COOLDOWN_UNTIL.clear()
+    _CANARY_STATE["attempt_ts"] = 0.0
+    _CANARY_STATE["ok_ts"] = 0.0
     _CANARY_STATE["upstreams"] = []
+    if _CANARY_TASK is not None and not _CANARY_TASK.done():
+        _CANARY_TASK.cancel()
+    _CANARY_TASK = None

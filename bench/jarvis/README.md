@@ -11,7 +11,7 @@ ground-truth suite expectations plus shared validators.
 python3 bench/jarvis/run.py --base-url http://10.0.0.16:8035 \
   --suite sweet --json-out /tmp/jarvis_sweet.json
 
-# Full regression suite (5 sweet prompts + 10 regression/multi-turn cases)
+# Full regression suite (5 sweet prompts + 14 regression/multi-turn cases = 19 cases / 21 turns)
 python3 bench/jarvis/run.py --base-url http://10.0.0.16:8035 \
   --suite full --json-out /tmp/jarvis_full.json
 ```
@@ -37,11 +37,15 @@ Runs all 5 `sweet` prompts plus:
 - Multi-asset comparison (`comparison`): `"compare NVDA and AMD stock performance over 6 months"`
 - Tech comparison (`comparison`): `"compare FastAPI vs Litestar for a high-throughput SSE streaming backend"`
 - Culinary false-positive trap (`general`): `"why does a recipe for pizza dough need cold fermentation?"`
-- Tool-budget research (`research`): `"best mechanical keyboards under $150 right now with pros and cons"`
+- Multi-turn web research refinement (2 turns, `research`, `expect_in_place_update`, `max_price_usd=100`): `"best mechanical keyboards under $150 right now with pros and cons"` -> `"narrow that down to only the wireless ones under $100"`
 - Negation (`negation`, forbids `mini_music_player`): `"don't play music, tell me about the history of jazz in New Orleans"`
 - Multi-intent (`multi_intent`): `"what's the weather in Seattle and current BTC price?"`
 - Finance range (`chart`): `"NVDA 5d chart"`
 - Multi-turn session (2 turns on one session, `recipe`): `"give me a chicken tikka masala recipe"` -> `"make it dairy-free and double the servings"`
+- Personal vault / notes recall (`general`, `forbid_refusal`): `"what notes do I have saved and summarize my newest note?"`
+- Trading hub market briefing (`general`, `forbid_refusal`): `"give me a quick US stock market briefing for today"`
+- Timeless direct CS knowledge (`general`, `max_tool_calls=0`): `"Explain the difference between a mutex and a semaphore in 3 concise bullet points"`
+- Live utility hub sports (`general`, `forbid_refusal`): `"what are the latest NBA scores?"`
 
 ## Quality gates
 

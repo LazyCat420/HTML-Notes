@@ -13,14 +13,13 @@ import json
 import logging
 import re
 from typing import Any, Dict, List, Optional, Tuple
-from urllib.parse import urlparse
 
 import httpx
 
+from app.fast_prompts import is_valid_publisher_url
 from app.recipe_text import (
     _QUANTITY_RE,
     _recipe_answer_is_substantive,
-    _recipe_bake_is_complete,
     _recipe_json_is_usable,
     _recipe_sections,
     _substantive_ingredients,
@@ -37,6 +36,22 @@ _ISO_DURATION_RE = re.compile(r"^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?)?$", re.
 _ANCHOR_RE = re.compile(r"(?im)^(?:#{1,6}\s*)?ingredients\b|\bingredients\b")
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _WS_RE = re.compile(r"\s+")
+_QUERY_STOPWORDS = frozenset({
+    "give", "me", "a", "an", "the", "recipe", "recipes", "for", "how", "to",
+    "make", "cook", "bake", "prepare", "best", "easy", "simple", "classic",
+    "homemade", "quick", "good", "please", "with", "and", "of", "in", "my",
+})
+_CONSTRAINT_PATTERNS: Tuple[Tuple[re.Pattern[str], re.Pattern[str]], ...] = (
+    (re.compile(r"\bdairy[- ]?free\b", re.I), re.compile(r"\b(?:dairy[- ]?free|coconut|almond|oat|vegan|plant[- ]?based)\b", re.I)),
+    (re.compile(r"\bvegan\b", re.I), re.compile(r"\b(?:vegan|plant[- ]?based)\b", re.I)),
+    (re.compile(r"\bgluten[- ]?free\b", re.I), re.compile(r"\bgluten[- ]?free\b", re.I)),
+    (re.compile(r"\bvegetarian\b", re.I), re.compile(r"\bvegetarian\b", re.I)),
+    (re.compile(r"\bketo\b|\blow[- ]?carb\b", re.I), re.compile(r"\b(?:keto|low[- ]?carb)\b", re.I)),
+    (re.compile(r"\bair[- ]?fryer\b", re.I), re.compile(r"\bair[- ]?fryer\b", re.I)),
+    (re.compile(r"\binstant[- ]?pot\b", re.I), re.compile(r"\b(?:instant[- ]?pot|pressure\s+cook)\b", re.I)),
+    (re.compile(r"\bslow[- ]?cooker\b|\bcrock[- ]?pot\b", re.I), re.compile(r"\b(?:slow[- ]?cooker|crock[- ]?pot)\b", re.I)),
+    (re.compile(r"\bno[- ]?bake\b", re.I), re.compile(r"\bno[- ]?bake\b", re.I)),
+)
 
 _FETCH_LIMIT = 4
 _PER_URL_TIMEOUT_S = 4.5
@@ -149,7 +164,7 @@ def _extract_steps(raw: Any) -> List[str]:
 
 
 def _format_recipe_markdown(node: Dict[str, Any]) -> Tuple[str, str, str]:
-    """Return `(markdown_answer, yield_str, meta_line)` from one schema.org Recipe node."""
+    """Return `(markdown_answer, yield_str, meta_line)` preserving all ingredients and steps."""
     raw_ings = node.get("recipeIngredient") or node.get("ingredients") or []
     if isinstance(raw_ings, str):
         raw_ings = [line for line in raw_ings.splitlines() if line.strip()]
@@ -178,22 +193,49 @@ def _format_recipe_markdown(node: Dict[str, Any]) -> Tuple[str, str, str]:
         lines.append(f"*{meta_line}*")
         lines.append("")
     lines.append("## Ingredients")
-    for ing in ingredients[:25]:
+    for ing in ingredients:
         lines.append(f"- {ing}")
     lines.append("")
     lines.append("## Steps")
-    for idx, step in enumerate(steps[:15], 1):
+    for idx, step in enumerate(steps, 1):
         lines.append(f"{idx}. {step}")
     return "\n".join(lines), yield_str, meta_line
 
 
-def _score_recipe_answer(answer: str) -> int:
+def is_complete_recipe_answer(answer: str) -> bool:
+    """Shared eligibility predicate matching runtime and benchmark recipe quality gates."""
+    if not _recipe_answer_is_substantive(answer):
+        return False
     ing, stp = _recipe_sections(answer)
     sing, sstp = _substantive_ingredients(ing), _substantive_steps(stp)
-    if len(sing) < 2 or len(sstp) < 2 or not _recipe_bake_is_complete(sing, sstp):
-        return 0
+    if len(sing) < 2 or len(sstp) < 3:
+        return False
+    quant = sum(1 for e in sing if _QUANTITY_RE.search(e))
+    return quant >= 2 and quant * 2 >= len(sing)
+
+
+def _rank_eligible_recipe(answer: str) -> int:
+    """Rank an already-eligible recipe answer by measured ingredient and step completeness."""
+    ing, stp = _recipe_sections(answer)
+    sing, sstp = _substantive_ingredients(ing), _substantive_steps(stp)
     quant = sum(1 for e in sing if _QUANTITY_RE.search(e))
     return quant * 3 + len(sstp) * 2
+
+
+def _candidate_matches_query(query: str, title: str, answer: str) -> bool:
+    """Verify candidate matches requested dish tokens and explicit dietary/method constraints."""
+    q = (query or "").strip()
+    if not q:
+        return True
+    hay = f"{title}\n{answer}".lower()
+    for q_pat, cand_pat in _CONSTRAINT_PATTERNS:
+        if q_pat.search(q) and not cand_pat.search(hay):
+            return False
+    tokens = [w for w in re.findall(r"[a-z]{3,}", q.lower()) if w not in _QUERY_STOPWORDS]
+    if not tokens:
+        return True
+    matched = sum(1 for tok in tokens if tok in hay)
+    return matched >= max(1, (len(tokens) + 1) // 2)
 
 
 def extract_recipe_jsonld_from_html(html: str, source_url: str = "") -> Optional[Dict[str, Any]]:
@@ -211,11 +253,9 @@ def extract_recipe_jsonld_from_html(html: str, source_url: str = "") -> Optional
             continue
         for node in _iter_recipe_nodes(parsed):
             answer, yield_str, meta_line = _format_recipe_markdown(node)
-            if not answer or not _recipe_answer_is_substantive(answer):
+            if not answer or not is_complete_recipe_answer(answer):
                 continue
-            score = _score_recipe_answer(answer)
-            if score <= 0:
-                continue
+            score = _rank_eligible_recipe(answer)
             title = _clean_text(node.get("name"))[:80]
             desc = _clean_text(node.get("description"))[:240]
             cand = {
@@ -244,19 +284,12 @@ def extract_recipe_anchor_excerpt(text: str, max_chars: int = 3500) -> str:
     return raw[start : start + max_chars]
 
 
-def _host_of(url: str) -> str:
-    try:
-        return (urlparse(url).hostname or "").lower().removeprefix("www.")
-    except Exception:
-        return ""
-
-
 async def _fetch_raw_pages(results: List[Dict[str, Any]]) -> List[Tuple[Dict[str, Any], str, str]]:
     """Fetch raw HTML for top search results concurrently under bounded timeouts."""
     from app.services.search import _BROWSER_UA
     from app.services.ssrf_guard import safe_public_read_text
 
-    top = [r for r in (results or [])[:_FETCH_LIMIT] if str(r.get("url") or "").startswith(("http://", "https://"))]
+    top = [r for r in (results or [])[:_FETCH_LIMIT] if is_valid_publisher_url(r.get("url"))]
     if not top:
         return []
 
@@ -285,24 +318,34 @@ async def _fetch_raw_pages(results: List[Dict[str, Any]]) -> List[Tuple[Dict[str
         return []
 
 
-def _build_source_items(results: List[Dict[str, Any]], primary_url: str = "", limit: int = 4) -> List[Dict[str, Any]]:
+def _build_source_items(
+    results: List[Dict[str, Any]],
+    host_of,
+    *,
+    primary_url: str = "",
+    selected_indices: Optional[List[int]] = None,
+    limit: int = 4,
+) -> List[Dict[str, Any]]:
     ordered: List[Dict[str, Any]] = []
     seen: set[str] = set()
-    for pool in (
-        [r for r in results if str(r.get("url") or "") == primary_url],
-        results,
-    ):
+    pools: List[List[Dict[str, Any]]] = []
+    if primary_url:
+        pools.append([r for r in results if str(r.get("url") or "") == primary_url])
+    if selected_indices:
+        pools.append([results[i] for i in selected_indices if isinstance(i, int) and 0 <= i < len(results)])
+    pools.append(results)
+    for pool in pools:
         for r in pool:
             url = str(r.get("url") or "").strip()
-            if not url.startswith(("http://", "https://")) or url in seen:
+            if not is_valid_publisher_url(url) or url in seen:
                 continue
             seen.add(url)
             ordered.append({
-                "title": str(r.get("title") or _host_of(url) or "Recipe Source")[:120],
+                "title": str(r.get("title") or host_of(url) or "Recipe Source")[:120],
                 "description": str(r.get("snippet") or "")[:220],
                 "url": url,
                 "image": str(r.get("image") or ""),
-                "meta": _host_of(url),
+                "meta": host_of(url),
                 "badge": "Source",
             })
             if len(ordered) >= limit:
@@ -311,7 +354,7 @@ def _build_source_items(results: List[Dict[str, Any]], primary_url: str = "", li
 
 
 async def _llm_fallback_recipe(
-    query: str, results: List[Dict[str, Any]], fetched: List[Tuple[Dict[str, Any], str, str]]
+    query: str, results: List[Dict[str, Any]], fetched: List[Tuple[Dict[str, Any], str, str]], host_of
 ) -> Optional[Dict[str, Any]]:
     """Single compact adaptive LLM fallback using anchor-sliced excerpts."""
     from app.llm import fast_llm_json
@@ -325,7 +368,7 @@ async def _llm_fallback_recipe(
         text = extract_recipe_anchor_excerpt(_extract_article_text(body, ctype), 3200) if body else str(r.get("snippet") or "")
         if not text.strip():
             continue
-        blocks.append(f"<<<SOURCE {idx}: {r.get('title', '')} ({_host_of(url)})>>>\n{text.replace('<<<', '«')}\n<<<END SOURCE {idx}>>>")
+        blocks.append(f"<<<SOURCE {idx}: {r.get('title', '')} ({host_of(url)})>>>\n{text.replace('<<<', '«')}\n<<<END SOURCE {idx}>>>")
     if not blocks:
         return None
 
@@ -343,9 +386,13 @@ async def _llm_fallback_recipe(
         max_tokens=1800,
         endpoint_timeout=_LLM_FALLBACK_TIMEOUT_S,
         race=True,
-        validator=_recipe_json_is_usable,
+        validator=lambda d: _recipe_json_is_usable(d) and is_complete_recipe_answer(str(d.get("answer") or "")),
     )
-    if not isinstance(data, dict) or not _recipe_json_is_usable(data):
+    if not isinstance(data, dict) or not is_complete_recipe_answer(str(data.get("answer") or "")):
+        return None
+    sel = data.get("sources") if isinstance(data.get("sources"), list) else None
+    items = _build_source_items(results, host_of, selected_indices=sel, limit=4)
+    if len(items) < 2:
         return None
     return {
         "title": str(data.get("title") or query)[:70],
@@ -354,7 +401,7 @@ async def _llm_fallback_recipe(
         "icon": "restaurant",
         "image": next((str(r.get("image")) for r in results if r.get("image")), ""),
         "answer": str(data.get("answer") or "").strip(),
-        "items": _build_source_items(results, limit=4),
+        "items": items,
     }
 
 
@@ -370,31 +417,34 @@ async def build_recipe_card(query: str, results: Optional[List[Dict[str, Any]]] 
     if not results:
         return None
 
+    host_of = main._host_of
     fetched = await _fetch_raw_pages(results)
     best: Optional[Tuple[int, Dict[str, Any]]] = None
     for item, _ctype, body in fetched:
         if not body:
             continue
         extracted = extract_recipe_jsonld_from_html(body, source_url=str(item.get("url") or ""))
-        if not extracted:
+        if not extracted or not _candidate_matches_query(q, extracted["title"], extracted["answer"]):
             continue
-        score = _score_recipe_answer(extracted["answer"])
+        score = _rank_eligible_recipe(extracted["answer"])
         if best is None or score > best[0]:
             best = (score, extracted)
 
     if best is not None:
         rec = best[1]
-        hero = rec.get("image") or next((str(r.get("image")) for r in results if r.get("image")), "")
-        title = rec.get("title") or q[:70].title()
-        overview = rec.get("overview") or title
-        return {
-            "title": title[:70],
-            "subtitle": overview[:200],
-            "overview": overview[:200],
-            "icon": "restaurant",
-            "image": hero,
-            "answer": rec["answer"],
-            "items": _build_source_items(results, primary_url=rec.get("source_url") or "", limit=4),
-        }
+        items = _build_source_items(results, host_of, primary_url=rec.get("source_url") or "", limit=4)
+        if len(items) >= 2:
+            hero = rec.get("image") or next((str(r.get("image")) for r in results if r.get("image")), "")
+            title = rec.get("title") or q[:70].title()
+            overview = rec.get("overview") or title
+            return {
+                "title": title[:70],
+                "subtitle": overview[:200],
+                "overview": overview[:200],
+                "icon": "restaurant",
+                "image": hero,
+                "answer": rec["answer"],
+                "items": items,
+            }
 
-    return await _llm_fallback_recipe(q, results, fetched)
+    return await _llm_fallback_recipe(q, results, fetched, host_of)

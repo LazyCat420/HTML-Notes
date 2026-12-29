@@ -120,3 +120,12 @@ async def test_hydration_does_not_repeat_recipe_synthesis_on_retry(monkeypatch):
         await _canvas_upsert_widget(bad_args, ctx)
     # Second attempt must fail fast without re-running synthesis.
     assert len(synth_calls) == 1
+
+
+def test_candidate_matches_query_rejects_mismatched_dietary_constraint():
+    from app.recipe_extract import _candidate_matches_query
+
+    dairy_tikka = "## Ingredients\n- 1 cup heavy cream\n- 2 lbs chicken\n## Steps\n1. Cook chicken.\n2. Add cream.\n3. Serve."
+    assert _candidate_matches_query("give me a chicken tikka masala recipe", "Chicken Tikka Masala", dairy_tikka)
+    assert not _candidate_matches_query("dairy-free chicken tikka masala recipe", "Chicken Tikka Masala", dairy_tikka)
+    assert not _candidate_matches_query("give me a pizza recipe", "Chicken Tikka Masala", dairy_tikka)

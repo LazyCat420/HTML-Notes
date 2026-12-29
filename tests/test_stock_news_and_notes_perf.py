@@ -122,3 +122,121 @@ def test_full_suite_includes_new_categories():
         "timeless_direct_cs",
         "live_sports_nba",
     }.issubset(ids)
+
+
+@pytest.mark.asyncio
+async def test_build_ticker_news_card_end_to_end(monkeypatch):
+    import app.llm as llm_mod
+    from app.services.hub.trading_hub import trading_hub
+    from app.services.ticker_news import build_ticker_news_card
+
+    fake_rows = [
+        {"title": "NVDA unveils next-gen Blackwell Ultra rack", "summary": "Nvidia announced faster rack-scale AI servers.", "url": "https://reuters.com/nvda-1", "publisher": "Reuters", "published": "2026-12-28"},
+        {"title": "NVDA faces new US export rules for China", "summary": "Export Controls Modernization Act tightens AI chip sales.", "url": "https://bloomberg.com/nvda-2", "publisher": "Bloomberg", "published": "2026-12-28"},
+        {"title": "Semiconductor peers react to NVDA guidance", "summary": "AMD and Broadcom traded mixed after Nvidia commentary.", "url": "https://wsj.com/nvda-3", "publisher": "WSJ", "published": "2026-12-28"},
+    ]
+
+    async def fake_items(sym, limit=10):
+        return fake_rows
+
+    async def fake_llm(instruction, **kwargs):
+        return {
+            "overview": "Nvidia unveiled Blackwell Ultra racks (Reuters) while facing tighter US China export controls (Bloomberg), moving semiconductor peers (WSJ).",
+            "items": [
+                {"index": 0, "title": fake_rows[0]["title"], "summary": fake_rows[0]["summary"]},
+                {"index": 1, "title": fake_rows[1]["title"], "summary": fake_rows[1]["summary"]},
+                {"index": 2, "title": fake_rows[2]["title"], "summary": fake_rows[2]["summary"]},
+            ],
+        }
+
+    monkeypatch.setattr(trading_hub, "get_ticker_news_items", fake_items)
+    monkeypatch.setattr(llm_mod, "fast_llm_json", fake_llm)
+    card = await build_ticker_news_card("NVDA", "any news on NVDA stock today?")
+    assert card is not None
+    assert card["title"] == "NVDA Stock News"
+    assert len(card["items"]) == 3
+    assert all(it["url"].startswith("https://") for it in card["items"])
+
+
+def test_in_place_and_budget_and_refusal_gates_fail_on_missing_or_bad_output():
+    from bench.jarvis.run import _collect_stream_events
+
+    # Missing prev canvas must fail in_place_update; missing tool_call_count must fail max_tool_calls.
+    res_missing = score_quality(
+        "narrow that down",
+        component_html="",
+        chat_text="Short reply.",
+        expected_kind="research",
+        expect_in_place_update=True,
+        max_tool_calls=0,
+    )
+    by_name = {c["name"]: c["passed"] for c in res_missing["checks"]}
+    assert by_name["in_place_update"] is False
+    assert by_name["max_tool_calls"] is False
+
+    # Over-budget keyboard row must fail max_price_usd; refusal must fail forbid_refusal.
+    over_html = '<div id="t1" class="widget-container" data-widget-type="table"><table><tr><td>Razer</td><td>$149.99</td><td>wireless</td></tr></table></div>'
+    res_over = score_quality(
+        "narrow under $100",
+        component_html=over_html,
+        chat_text="Here is a wireless keyboard.",
+        expected_kind="research",
+        max_price_usd=100.0,
+        forbid_refusal=True,
+    )
+    assert any(c["name"] == "max_price_usd" and not c["passed"] for c in res_over["checks"])
+
+    collected = _collect_stream_events([
+        {"type": "debug", "path": "agent", "llm": {"model": "Qwen4-35B-A3B-NVFP4", "endpoint": "http://10.0.0.30:8000", "hedged": True, "failover_reason": None}},
+        {"type": "done"},
+    ])
+    assert collected["routing"]["path"] == "agent"
+    assert collected["routing"]["llm_model"] == "Qwen4-35B-A3B-NVFP4"
+    assert collected["routing"]["llm_hedged"] is True
+
+    # Sibling-only change while focused widget stays identical must fail in_place_update.
+    prev_two = (
+        '<div id="w-focus" class="widget-container" data-widget-type="table"><table><tr><td>A</td></tr></table></div>'
+        '<div id="w-sib" class="widget-container" data-widget-type="data_card"><div class="answer-prose">Old</div></div>'
+    )
+    cur_two = (
+        '<div id="w-focus" class="widget-container" data-widget-type="table"><table><tr><td>A</td></tr></table></div>'
+        '<div id="w-sib" class="widget-container" data-widget-type="data_card"><div class="answer-prose">New sibling text</div></div>'
+    )
+    res_sib = score_quality(
+        "narrow that down",
+        component_html=cur_two,
+        chat_text="Updated.",
+        expected_kind="research",
+        prev_component_html=prev_two,
+        expect_in_place_update=True,
+    )
+    assert any(c["name"] == "in_place_update" and not c["passed"] for c in res_sib["checks"])
+
+
+@pytest.mark.asyncio
+async def test_supplement_ticker_news_ranks_resolved_fallback_ahead_of_blank_links(monkeypatch):
+    import app.main as main
+    from app.services.hub.trading_hub import TradingHub
+
+    hub = TradingHub(base_url="http://127.0.0.1:9")
+    stored_blank = [{"title": f"Stored story {i}", "url": "", "publisher": "DB"} for i in range(8)]
+
+    async def fake_stock_news(sym, limit=6):
+        return {"news": []}
+
+    async def fake_news_search(query, limit=6, category="", country="us"):
+        return [
+            {"title": "NVDA live headline 1", "url": "https://reuters.com/nvda-live-1", "snippet": "Detailed live summary 1", "meta": "Reuters", "date": "2026-12-28"},
+            {"title": "NVDA live headline 2", "url": "https://bloomberg.com/nvda-live-2", "snippet": "Detailed live summary 2", "meta": "Bloomberg", "date": "2026-12-28"},
+            {"title": "NVDA live headline 3", "url": "https://wsj.com/nvda-live-3", "snippet": "Detailed live summary 3", "meta": "WSJ", "date": "2026-12-28"},
+        ]
+
+    monkeypatch.setattr(main, "stock_news", fake_stock_news)
+    monkeypatch.setattr(main, "news_search", fake_news_search)
+    sources: list[str] = []
+    out = await hub._supplement_ticker_news("NVDA", stored_blank, sources)
+    assert len(out) >= 3
+    assert out[0]["url"] == "https://reuters.com/nvda-live-1"
+    assert out[0]["summary"] == "Detailed live summary 1"
+    assert out[0]["publisher"] == "Reuters"

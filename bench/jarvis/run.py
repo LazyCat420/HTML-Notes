@@ -185,6 +185,8 @@ def run_prompt(
     expect_doubled_yield: bool = False,
     expect_in_place_update: bool = False,
     max_tool_calls: Optional[int] = None,
+    max_price_usd: Optional[float] = None,
+    forbid_refusal: bool = False,
     required_any_terms: Optional[Iterable[str]] = None,
     forbidden_terms: Optional[Iterable[str]] = None,
 ) -> Dict[str, Any]:
@@ -230,6 +232,8 @@ def run_prompt(
         expect_in_place_update=expect_in_place_update,
         tool_call_count=len(tool_calls),
         max_tool_calls=max_tool_calls,
+        max_price_usd=max_price_usd,
+        forbid_refusal=forbid_refusal,
         required_any_terms=required_any_terms,
         forbidden_terms=forbidden_terms,
     )
@@ -275,6 +279,7 @@ def run_case(
     focus_widget_id: Optional[str] = None
     results: List[Dict[str, Any]] = []
     for turn_idx, turn in enumerate(case.turns):
+        send_focus = focus_widget_id if turn.expect_in_place_update else None
         res = run_prompt(
             base_url,
             turn.prompt,
@@ -283,7 +288,7 @@ def run_case(
             session_id=sid,
             current_canvas=canvas,
             canvas_version=canvas_version,
-            focus_widget_id=focus_widget_id,
+            focus_widget_id=send_focus,
             expected_kind=turn.expected_kind,
             expected_entities=turn.expected_entities,
             expected_range=turn.expected_range,
@@ -294,6 +299,8 @@ def run_case(
             expect_doubled_yield=turn.expect_doubled_yield,
             expect_in_place_update=turn.expect_in_place_update,
             max_tool_calls=turn.max_tool_calls,
+            max_price_usd=turn.max_price_usd,
+            forbid_refusal=turn.forbid_refusal,
             required_any_terms=turn.required_any_terms,
             forbidden_terms=turn.forbidden_terms,
         )

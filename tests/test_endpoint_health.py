@@ -72,3 +72,115 @@ def test_explicit_model_match_still_leads():
 
 def test_default_hedge_delay_is_reduced():
     assert hedging.DEFAULT_HEDGE_DELAY_S <= 1.5
+
+
+def test_expired_canary_snapshot_is_ignored():
+    shim = "http://10.0.0.16:5591/vllm-shim/qwen"
+    dell = "http://10.0.0.37:8888"
+    jetson = "http://10.0.0.30:8000"
+    endpoint_health.set_canary_upstreams(
+        [
+            {"name": "jetson", "ip": "10.0.0.30", "up": True, "running": 0, "in_flight": 0, "max_concurrent": 0},
+            {"name": "dell2", "ip": "10.0.0.37", "up": True, "running": 16, "in_flight": 1, "max_concurrent": 4},
+        ],
+        ts=1.0,
+    )
+    # Expired canary (>45s old) must not keep demoting dell indefinitely.
+    assert endpoint_health.rank_bases([shim, dell, jetson]) == [shim, dell, jetson]
+
+
+def test_soft_failure_does_not_shorten_active_hard_cooldown():
+    dead = "http://10.0.0.131:8888"
+    endpoint_health.record_failure(dead, hard=True)
+    hard_until = endpoint_health._COOLDOWN_UNTIL[dead]
+    endpoint_health.record_failure(dead, hard=False)
+    assert endpoint_health._COOLDOWN_UNTIL[dead] >= hard_until
+
+
+@pytest.mark.asyncio
+async def test_hedged_backup_records_own_duration_not_hedge_delay():
+    import asyncio
+
+    async def runner(base: str, model: str):
+        if base == "http://primary:8000":
+            await asyncio.sleep(0.5)
+        await asyncio.sleep(0.02)
+        return ["ok"]
+
+    outcome = await hedging.run_hedged_attempts(
+        [("http://primary:8000", "m1"), ("http://backup:8000", "m2")],
+        runner,
+        RuntimeError,
+        hedge_delay_s=0.15,
+    )
+    assert outcome.winning_base == "http://backup:8000"
+    assert outcome.hedged is True
+    # Backup EWMA reflects its own ~20ms call (clamped to 50ms floor), not the 150ms hedge delay.
+    assert endpoint_health._EWMA_MS["http://backup:8000"] < 120.0
+
+
+@pytest.mark.asyncio
+async def test_discover_models_passes_short_timeout_on_pooled_client():
+    from app.harness.llm_gateway import LLMGateway
+
+    seen_timeouts = []
+
+    class FakeResp:
+        status_code = 200
+
+        def json(self):
+            return {"data": [{"id": "Qwen4-35B-A3B-NVFP4"}]}
+
+    class FakeClient:
+        async def get(self, url, headers=None, timeout=None):
+            seen_timeouts.append(timeout)
+            return FakeResp()
+
+    gw = LLMGateway(connect_timeout=3.0, read_timeout=30.0)
+    ids = await gw.discover_models("http://10.0.0.30:8000", client=FakeClient())
+    assert ids == ["Qwen4-35B-A3B-NVFP4"]
+    assert seen_timeouts and seen_timeouts[0] is not None
+    assert seen_timeouts[0].connect <= 1.2
+    assert seen_timeouts[0].read <= 3.0
+
+
+@pytest.mark.asyncio
+async def test_fast_llm_json_does_not_record_success_when_validator_rejects(monkeypatch):
+    import app.llm as llm_mod
+
+    class FakeResp:
+        status_code = 200
+
+        def __init__(self, payload):
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    class FakeAsyncClient:
+        def __init__(self, *a, **k):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url, **k):
+            return FakeResp({"data": [{"id": "Qwen4-35B-A3B-NVFP4"}]})
+
+        async def post(self, url, **k):
+            return FakeResp({"choices": [{"message": {"content": '{"answer": "too short"}'}}]})
+
+    monkeypatch.setattr(llm_mod.httpx, "AsyncClient", FakeAsyncClient)
+    monkeypatch.setattr(llm_mod, "_ordered_fast_llm_urls", lambda prefer=None: ["http://10.0.0.30:8000"])
+    res = await llm_mod.fast_llm_json(
+        "recipe",
+        max_tokens=512,
+        endpoint_timeout=5.0,
+        validator=lambda d: False,
+    )
+    assert res is None
+    assert "http://10.0.0.30:8000" not in endpoint_health._EWMA_MS
+    assert endpoint_health.is_cooling("http://10.0.0.30:8000")

@@ -53,6 +53,23 @@ async def _cancel_tasks(tasks: List[Optional[asyncio.Task[Any]]]) -> None:
         await asyncio.gather(*still_open, return_exceptions=True)
 
 
+async def _timed_attempt(
+    base: str,
+    model: str,
+    runner: Callable[[str, str], Awaitable[List[Any]]],
+    retryable_exc: type[Exception],
+) -> List[Any]:
+    """Measure an individual endpoint call independently of any outer hedge delay."""
+    t_call = time.monotonic()
+    try:
+        events = await runner(base, model)
+    except retryable_exc as exc:
+        endpoint_health.record_failure(base, hard=bool(getattr(exc, "hard_failure", False)))
+        raise
+    endpoint_health.record_success(base, (time.monotonic() - t_call) * 1000.0)
+    return events
+
+
 async def _race_hedged_pair(
     primary: Tuple[str, str],
     backup: Tuple[str, str],
@@ -66,7 +83,9 @@ async def _race_hedged_pair(
     backup_base, backup_model = backup
     last_error = NO_ENDPOINT_ERROR
     failover_reason = ""
-    primary_task: asyncio.Task[List[Any]] = asyncio.create_task(runner(primary_base, primary_model))
+    primary_task: asyncio.Task[List[Any]] = asyncio.create_task(
+        _timed_attempt(primary_base, primary_model, runner, retryable_exc)
+    )
     backup_task: Optional[asyncio.Task[List[Any]]] = None
 
     try:
@@ -74,15 +93,13 @@ async def _race_hedged_pair(
         if primary_task in done:
             try:
                 events = primary_task.result()
-                elapsed = int((time.monotonic() - t0) * 1000)
-                endpoint_health.record_success(primary_base, elapsed)
                 return (
                     HedgeOutcome(
                         events=events,
                         winning_base=primary_base,
                         winning_model=primary_model,
                         hedged=False,
-                        elapsed_ms=elapsed,
+                        elapsed_ms=int((time.monotonic() - t0) * 1000),
                     ),
                     last_error,
                     failover_reason,
@@ -90,10 +107,11 @@ async def _race_hedged_pair(
             except retryable_exc as e:
                 failover_reason = str(e)
                 last_error = failover_reason
-                endpoint_health.record_failure(primary_base, hard=False)
                 logger.warning("Hedge primary failed fast (%s); escalating to %s", primary_base, backup_base)
 
-        backup_task = asyncio.create_task(runner(backup_base, backup_model))
+        backup_task = asyncio.create_task(
+            _timed_attempt(backup_base, backup_model, runner, retryable_exc)
+        )
         pending: set[asyncio.Task[List[Any]]] = {backup_task}
         if not primary_task.done():
             pending.add(primary_task)
@@ -109,14 +127,11 @@ async def _race_hedged_pair(
                 except retryable_exc as e:
                     err_msg = str(e)
                     last_error = err_msg
-                    endpoint_health.record_failure(t_base, hard=False)
                     if is_primary and not failover_reason:
                         failover_reason = err_msg
                     logger.warning("Hedged attempt failed (%s): %s", t_base, err_msg)
                     continue
                 await _cancel_tasks(list(pending))
-                elapsed = int((time.monotonic() - t0) * 1000)
-                endpoint_health.record_success(t_base, elapsed)
                 return (
                     HedgeOutcome(
                         events=events,
@@ -124,7 +139,7 @@ async def _race_hedged_pair(
                         winning_model=t_model,
                         hedged=True,
                         failover_reason=failover_reason,
-                        elapsed_ms=elapsed,
+                        elapsed_ms=int((time.monotonic() - t0) * 1000),
                     ),
                     last_error,
                     failover_reason,
@@ -151,7 +166,7 @@ async def run_hedged_attempts(
 
     if len(attempts) == 1:
         base, model = attempts[0]
-        events = await runner(base, model)
+        events = await _timed_attempt(base, model, runner, retryable_exc)
         return HedgeOutcome(
             events=events,
             winning_base=base,
@@ -168,7 +183,7 @@ async def run_hedged_attempts(
 
     for base, model in attempts[2:]:
         try:
-            events = await runner(base, model)
+            events = await _timed_attempt(base, model, runner, retryable_exc)
             return HedgeOutcome(
                 events=events,
                 winning_base=base,

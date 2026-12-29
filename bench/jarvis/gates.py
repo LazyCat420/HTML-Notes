@@ -27,18 +27,24 @@ _DAIRY_FREE_PREFIX_RE = re.compile(
     r"(?:coconut|oat|almond|soy|cashew|plant(?:-based)?|vegan|non-?dairy|dairy-?free)\s+$",
     re.I,
 )
+_MOD_WORDS = r"(?:(?:traditional|regular|plain|dairy|heavy|whole|greek|sour|unsalted|salted|full-fat)\s+){0,2}"
 _SUBSTITUTION_CONTEXT_RE = re.compile(
-    r"(?:replaces?\s+(?:(?:traditional|regular|plain|dairy|heavy|whole|greek|sour|unsalted|salted|full-fat)\s+){0,2}"
-    r"|instead\s+of\s+(?:(?:traditional|regular|plain|dairy|heavy|whole|greek|sour|unsalted|salted|full-fat)\s+){0,2}"
-    r"|in\s+place\s+of\s+(?:(?:traditional|regular|plain|dairy|heavy|whole|greek|sour|unsalted|salted|full-fat)\s+){0,2}"
-    r"|substitut(?:e|ing)\s+for\s+(?:(?:traditional|regular|plain|dairy|heavy|whole|greek|sour|unsalted|salted|full-fat)\s+){0,2}"
-    r"|rather\s+than\s+(?:(?:traditional|regular|plain|dairy|heavy|whole|greek|sour|unsalted|salted|full-fat)\s+){0,2}"
-    r"|without\s+|no\s+)$",
+    rf"(?:replaces?\s+{_MOD_WORDS}"
+    rf"|instead\s+of\s+{_MOD_WORDS}"
+    rf"|in\s+place\s+of\s+{_MOD_WORDS}"
+    rf"|substitut(?:e|ing)\s+for\s+{_MOD_WORDS}"
+    rf"|rather\s+than\s+{_MOD_WORDS}"
+    rf"|without\s+{_MOD_WORDS}"
+    rf"|no\s+{_MOD_WORDS})$",
     re.I,
 )
-_STRUCTURED_WIDGET_TYPES = frozenset({
-    "table", "versus_card", "scoreboard", "timeline", "checklist", "kpi_row", "profile_card",
-})
+_REFUSAL_RE = re.compile(
+    r"\b(?:couldn'?t\s+gather|unable\s+to\s+(?:fetch|retrieve|access|load)|"
+    r"service\s+(?:is\s+)?unavailable|failed\s+to\s+(?:fetch|load|retrieve))\b",
+    re.I,
+)
+_PRICE_USD_RE = re.compile(r"\$(\d+(?:,\d{3})*(?:\.\d{1,2})?)")
+_CHROME_TOKENS = frozenset({"close", "autorefresh", "loading…", "loading...", "drag_indicator", "thumb_upthumb_down"})
 _COMPARE_PAIR_RE = re.compile(
     r"(?i)\bcompare\s+([a-z0-9][a-z0-9 .+\-]{0,24}?)\s+(?:vs\.?|versus|and)\s+"
     r"([a-z0-9][a-z0-9 .+\-]{0,24}?)(?:\s+(?:stock|for|over|on|in)\b|[?.!]|$)"
@@ -57,16 +63,30 @@ def _load_news_helpers() -> Tuple[Callable[..., bool], Callable[..., bool]]:
     return is_diagnostic_summary, is_shopping_deals_story
 
 
+def _visible_unique_text(raw: str) -> str:
+    seen: set[str] = set()
+    kept: List[str] = []
+    for line in (raw or "").splitlines():
+        clean = _clean_inline(line)
+        low = clean.lower()
+        if not clean or low in _CHROME_TOKENS or low in seen:
+            continue
+        seen.add(low)
+        kept.append(clean)
+    return " ".join(kept)
+
+
 def substantive_prose_chars(parsed: Dict[str, Any], chat_text: str, wtypes: List[str],
                             forbid_bare_widgets: Iterable[str]) -> int:
-    """Measure substantive answer/chat prose without static widget chrome labels."""
-    answer_len = len(_clean_inline(parsed.get("answer_prose") or ""))
-    chat_len = len(_clean_inline(chat_text or ""))
+    """Measure deduplicated visible answer/widget prose without static chrome labels."""
+    answer_len = len(_visible_unique_text(parsed.get("answer_prose") or ""))
+    chat_len = len(_visible_unique_text(chat_text or ""))
     best = max(answer_len, chat_len)
     bare_forbid = {str(w).strip().lower() for w in (forbid_bare_widgets or ()) if str(w).strip()}
     is_bare_only = bool(bare_forbid) and bool(wtypes) and all(t in bare_forbid for t in wtypes)
-    if not is_bare_only and (best == 0 or any(t in _STRUCTURED_WIDGET_TYPES for t in wtypes)):
-        return max(best, len(_clean_inline(parsed.get("text") or "")))
+    if not is_bare_only:
+        widget_len = len(_visible_unique_text(parsed.get("text") or ""))
+        return max(best, widget_len)
     return best
 
 
@@ -378,6 +398,18 @@ def _extract_yield_signals(parsed: Dict[str, Any]) -> Tuple[Optional[float], flo
     return servings, qty_sum
 
 
+def _widget_content_by_id(parsed: Dict[str, Any], target_id: str) -> str:
+    widgets = parsed.get("widgets") or []
+    texts = parsed.get("widget_texts") or []
+    prose = parsed.get("widget_prose") or []
+    for idx, w in enumerate(widgets):
+        if str(w.get("id") or "") == target_id:
+            t = texts[idx] if idx < len(texts) else ""
+            p = prose[idx] if idx < len(prose) else ""
+            return _clean_inline(p or t)
+    return ""
+
+
 def _check_in_place_and_tools(
     parsed: Dict[str, Any],
     prev_parsed: Optional[Dict[str, Any]],
@@ -386,15 +418,49 @@ def _check_in_place_and_tools(
     max_tool_calls: Optional[int],
     add: Callable[[str, bool, str], None],
 ) -> None:
-    if expect_in_place_update and prev_parsed is not None:
-        prev_ids = [str(w.get("id") or "") for w in (prev_parsed.get("widgets") or []) if w.get("id")]
-        cur_ids = [str(w.get("id") or "") for w in (parsed.get("widgets") or []) if w.get("id")]
-        same_slot = bool(prev_ids and cur_ids and len(cur_ids) <= len(prev_ids) and cur_ids[0] == prev_ids[0])
-        add("in_place_update", same_slot,
-            f"updated #{cur_ids[0]} in place" if same_slot else f"prev={prev_ids} cur={cur_ids}")
-    if max_tool_calls is not None and tool_call_count is not None:
-        add("max_tool_calls", tool_call_count <= max_tool_calls,
-            f"{tool_call_count} tool calls (max {max_tool_calls})")
+    if expect_in_place_update:
+        if prev_parsed is None:
+            add("in_place_update", False, "no previous canvas widget to update in place")
+        else:
+            prev_ids = [str(w.get("id") or "") for w in (prev_parsed.get("widgets") or []) if w.get("id")]
+            cur_ids = [str(w.get("id") or "") for w in (parsed.get("widgets") or []) if w.get("id")]
+            target_id = prev_ids[0] if prev_ids else ""
+            same_slot = bool(target_id and target_id in cur_ids and len(cur_ids) <= len(prev_ids))
+            prev_body = _widget_content_by_id(prev_parsed, target_id) if same_slot else ""
+            cur_body = _widget_content_by_id(parsed, target_id) if same_slot else ""
+            body_changed = bool(cur_body) and cur_body.lower() != prev_body.lower()
+            ok = same_slot and body_changed
+            detail = (
+                f"updated #{target_id} in place"
+                if ok
+                else f"prev={prev_ids} cur={cur_ids} focused_changed={body_changed}"
+            )
+            add("in_place_update", ok, detail)
+    if max_tool_calls is not None:
+        if tool_call_count is None:
+            add("max_tool_calls", False, f"tool_call_count missing (max {max_tool_calls})")
+        else:
+            add("max_tool_calls", tool_call_count <= max_tool_calls,
+                f"{tool_call_count} tool calls (max {max_tool_calls})")
+
+
+def _check_price_and_refusal(
+    parsed: Dict[str, Any],
+    chat_text: str,
+    max_price_usd: Optional[float],
+    forbid_refusal: bool,
+    add: Callable[[str, bool, str], None],
+) -> None:
+    if max_price_usd is not None:
+        body = parsed.get("text") or parsed.get("answer_prose") or chat_text or ""
+        prices = [float(m.group(1).replace(",", "")) for m in _PRICE_USD_RE.finditer(body)]
+        over = [p for p in prices if p > max_price_usd]
+        add("max_price_usd", bool(prices) and not over,
+            f"over-budget prices {over} (> ${max_price_usd:.0f})" if over else f"all {len(prices)} prices <= ${max_price_usd:.0f}")
+    if forbid_refusal:
+        combined = _clean_inline(f"{parsed.get('text') or ''} {chat_text or ''}")
+        m = _REFUSAL_RE.search(combined)
+        add("no_service_refusal", m is None, f"refusal matched {m.group(0)!r}" if m else "clean")
 
 
 def _check_forbidden_terms(
@@ -429,6 +495,8 @@ def check_followup_gates(
     expect_in_place_update: bool = False,
     tool_call_count: Optional[int] = None,
     max_tool_calls: Optional[int] = None,
+    max_price_usd: Optional[float] = None,
+    forbid_refusal: bool = False,
 ) -> None:
     current_body = _clean_inline(parsed["answer_prose"] or parsed["text"] or chat_text)
     if must_change_from_prev and prev_parsed is not None:
@@ -437,6 +505,7 @@ def check_followup_gates(
         add("changed_from_prev", changed, "updated from previous turn" if changed else "unchanged from previous turn")
 
     _check_in_place_and_tools(parsed, prev_parsed, expect_in_place_update, tool_call_count, max_tool_calls, add)
+    _check_price_and_refusal(parsed, chat_text, max_price_usd, forbid_refusal, add)
 
     if expect_doubled_yield and prev_parsed is not None:
         prev_serv, prev_qty = _extract_yield_signals(prev_parsed)

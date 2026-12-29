@@ -236,7 +236,6 @@ async def _fast_llm_json_one(instruction: str, target_url: str,
 
     failures = _failure_cache()
     fast_models = _fast_model
-    t_start = _time.monotonic()
     try:
         async with httpx.AsyncClient(
                 timeout=httpx.Timeout(endpoint_timeout,
@@ -279,9 +278,9 @@ async def _fast_llm_json_one(instruction: str, target_url: str,
             if parsed is None and reasoning:
                 parsed = _extract_json_from_llm_text(reasoning)
             if parsed is None:
+                endpoint_health.record_failure(target_url, hard=False)
                 logger.warning(f"fast_llm_json {target_url} returned unparseable content ({len(content)} chars)")
-            else:
-                endpoint_health.record_success(target_url, (_time.monotonic() - t_start) * 1000.0)
+                return None
             return parsed
     except Exception as e:
         if target_url in fast_models:
@@ -323,16 +322,31 @@ async def fast_llm_json(instruction: str, max_tokens: int = 1024,
             return True
         return isinstance(parsed, dict) and bool(validator(parsed))
 
+    from app.harness import endpoint_health
+    las = str(getattr(main, "LAZY_AGENT_URL", "") or "").strip().rstrip("/")
+    if las and not _has_explicit_primary_url():
+        endpoint_health.refresh_canary_background(las)
+
+    async def _call_and_record(target_url: str) -> Optional[dict]:
+        t_start = _time.monotonic()
+        parsed = await _fast_llm_json_one(
+            instruction, target_url, token_budget, endpoint_timeout)
+        if acceptable(parsed):
+            endpoint_health.record_success(
+                target_url, (_time.monotonic() - t_start) * 1000.0)
+            return parsed
+        if parsed is not None:
+            endpoint_health.record_failure(target_url, hard=False)
+        return None
+
     if race and len(urls) > 1 and not _has_explicit_primary_url():
         failures = _failure_cache()
-        now = time.time()
         healthy = [u for u in urls
-                   if not (failures.get(u, 0.0) > now - 60)]
+                   if not endpoint_health.is_cooling(u, extra_failures=failures)]
         if healthy:
             initial = _select_race_candidates(healthy)
             rest = [u for u in urls if u not in initial]
-            tasks = [asyncio.create_task(_fast_llm_json_one(
-                         instruction, url, token_budget, endpoint_timeout))
+            tasks = [asyncio.create_task(_call_and_record(url))
                      for url in initial]
             try:
                 for fut in asyncio.as_completed(tasks):
@@ -340,7 +354,7 @@ async def fast_llm_json(instruction: str, max_tokens: int = 1024,
                         parsed = await fut
                     except Exception:
                         parsed = None
-                    if acceptable(parsed):
+                    if parsed is not None:
                         return parsed
             finally:
                 for task in tasks:
@@ -350,9 +364,8 @@ async def fast_llm_json(instruction: str, max_tokens: int = 1024,
             urls = rest
 
     for target_url in urls:
-        parsed = await _fast_llm_json_one(
-            instruction, target_url, token_budget, endpoint_timeout)
-        if acceptable(parsed):
+        parsed = await _call_and_record(target_url)
+        if parsed is not None:
             return parsed
     return None
 

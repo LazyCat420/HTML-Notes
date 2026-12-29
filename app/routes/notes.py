@@ -175,6 +175,8 @@ def list_vault_notes(*, include_body: bool = False) -> list:
                 body = str(fm.get("body") or "")
                 entry["excerpt"] = " ".join(body.split())[:240]
                 entry["_body_lower"] = body.lower()
+                entry["_body"] = body
+                entry["_created"] = str(fm.get("created") or "")
             out.append(entry)
     except Exception as e:
         logger.warning(f"note list failed: {e}")

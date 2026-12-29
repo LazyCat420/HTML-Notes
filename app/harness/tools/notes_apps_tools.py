@@ -78,24 +78,7 @@ async def _notes_update(args: NotesUpdateArgs, ctx: HarnessTurnContext) -> Dict[
     return notes_service.update_note(note_id=args.note_id, session_id=ctx.session_id, **fields)
 
 
-def _read_vault_note_body(slug: str, fallback_excerpt: str = "") -> tuple[str, str]:
-    import pathlib
-    import app.main as _main
-    import app.routes.notes as _notes_route
-
-    vault_dir = pathlib.Path(getattr(_notes_route, "OBSIDIAN_VAULT_DIR", _main.OBSIDIAN_VAULT_DIR))
-    path = vault_dir / f"{_main._note_slug(slug)}.md"
-    if not path.exists():
-        alt = _main._note_path(slug)
-        if alt is not None and alt.exists():
-            path = alt
-    if path.exists():
-        try:
-            fm = _main._parse_frontmatter(path.read_text(encoding="utf-8"))
-            return str(fm.get("body") or fallback_excerpt), str(fm.get("created") or "")
-        except (OSError, ValueError):
-            pass
-    return fallback_excerpt, ""
+_PRIVATE_VAULT_KEYS = frozenset({"_body", "_body_lower", "_created"})
 
 
 def _get_vault_note_by_slug_or_title(note_id: str) -> Optional[Dict[str, Any]]:
@@ -111,7 +94,7 @@ def _get_vault_note_by_slug_or_title(note_id: str) -> Optional[Dict[str, Any]]:
         slug = str(n.get("slug") or "")
         title = str(n.get("title") or "")
         if slug.lower() == key_low or slug.lower() == slug_cand.lower() or title.lower() == key_low:
-            body, created = _read_vault_note_body(slug, str(n.get("excerpt") or ""))
+            body = str(n.get("_body") or n.get("excerpt") or "")
             return {
                 "source": "vault",
                 "note_id": slug,
@@ -119,7 +102,7 @@ def _get_vault_note_by_slug_or_title(note_id: str) -> Optional[Dict[str, Any]]:
                 "title": title or slug,
                 "tags": n.get("tags") or [],
                 "content": body[:4000],
-                "created": created,
+                "created": str(n.get("_created") or ""),
                 "updated": n.get("updated") or "",
             }
     return None
@@ -144,7 +127,7 @@ def _list_vault_notes_sync(*, include_full_content: bool = False) -> List[Dict[s
     notes = [{"source": "vault", **n} for n in list_vault_notes(include_body=True)]
     if include_full_content and len(notes) <= 10:
         for n in notes:
-            body, _ = _read_vault_note_body(str(n.get("slug") or ""), str(n.get("excerpt") or ""))
+            body = str(n.get("_body") or n.get("excerpt") or "")
             if body:
                 n["content"] = body[:1200]
     return notes
@@ -160,7 +143,7 @@ async def _notes_list(args: EmptyToolArgs, ctx: HarnessTurnContext) -> Dict[str,
         for r in sqlite_rows[:30]
     ]
     vault = [
-        {k: v for k, v in n.items() if k != "_body_lower"}
+        {k: v for k, v in n.items() if k not in _PRIVATE_VAULT_KEYS}
         for n in vault_all[:30]
     ]
     total_journal = len(sqlite_rows)
@@ -188,7 +171,7 @@ async def _notes_search(args: NotesSearchArgs, ctx: HarnessTurnContext) -> Dict[
 
     vault_all = _list_vault_notes_sync()
     vault_hits = [
-        {k: v for k, v in n.items() if k != "_body_lower"}
+        {k: v for k, v in n.items() if k not in _PRIVATE_VAULT_KEYS}
         for n in vault_all
         if not q_low
         or q_low in n["title"].lower()

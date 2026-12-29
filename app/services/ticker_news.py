@@ -1,44 +1,45 @@
 """Fast deterministic single-ticker stock news card builder.
 
 Combines stored `trading_bot` ticker news with live news fallback and Google
-News stub resolution, then summarizes with one fast adaptive local LLM pass.
+News stub resolution, then runs the shared grounded news editor pipeline.
 """
 from __future__ import annotations
 
 import logging
 from typing import Any, Dict, List, Optional
-from urllib.parse import urlparse
 
-from app.fast_prompts import news_instruction, news_link_resolution_turn
+from app.fast_prompts import is_valid_publisher_url, news_instruction, news_link_resolution_turn
 from app.news_builder_helpers import (
+    apply_news_editor_and_backfill,
     attach_overview_subtitle,
     build_news_source_lines,
-    is_diagnostic_summary,
     is_shopping_deals_story,
+    summarize_sources_individually,
 )
 
 logger = logging.getLogger("html_notes.services.ticker_news")
 
 _SUMMARY_TIMEOUT_S = 12.0
+_BACKFILL_BUDGET_S = 5.0
 
 
-def _host_of(url: str) -> str:
-    try:
-        return (urlparse(url).hostname or "").lower().removeprefix("www.")
-    except Exception:
-        return ""
+def _adapt_ticker_row(it: Dict[str, Any], host_of) -> Dict[str, Any]:
+    url = str(it.get("url") or "").strip()
+    return {
+        "title": str(it.get("title") or "").strip(),
+        "snippet": str(it.get("summary") or "").strip(),
+        "url": url,
+        "meta": str(it.get("publisher") or host_of(url) or "").strip(),
+        "date": str(it.get("published") or "").strip(),
+        "image": str(it.get("image") or "").strip(),
+    }
 
 
-def _valid_publisher_url(url: Any) -> bool:
-    u = str(url or "").strip()
-    return u.startswith(("http://", "https://")) and "news.google.com/" not in u.lower()
-
-
-def _fallback_overview(ticker: str, items: List[Dict[str, Any]]) -> str:
+def _fallback_overview(ticker: str, items: List[Dict[str, Any]], host_of) -> str:
     parts = []
     for it in items[:3]:
         title = str(it.get("title") or "").strip()
-        pub = str(it.get("publisher") or _host_of(str(it.get("url") or ""))).strip()
+        pub = str(it.get("meta") or host_of(str(it.get("url") or ""))).strip()
         if title:
             parts.append(f"{title} ({pub})" if pub else title)
     if not parts:
@@ -46,82 +47,33 @@ def _fallback_overview(ticker: str, items: List[Dict[str, Any]]) -> str:
     return f"Latest {ticker} headlines: " + "; ".join(parts) + "."
 
 
-def _to_card_item(src: Dict[str, Any], title: str = "", summary: str = "") -> Dict[str, Any]:
-    url = str(src.get("url") or "").strip()
-    return {
-        "title": (title or str(src.get("title") or "")).strip()[:160],
-        "description": (summary or str(src.get("summary") or "")).strip()[:320],
-        "url": url,
-        "meta": str(src.get("publisher") or _host_of(url) or "").strip(),
-        "date": str(src.get("published") or "").strip(),
-    }
-
-
-def _merge_llm_news_items(
-    data: Any, source_items: List[Dict[str, Any]]
-) -> tuple[str, List[Dict[str, Any]]]:
-    overview = ""
-    card_items: List[Dict[str, Any]] = []
-    if isinstance(data, dict):
-        cand_overview = str(data.get("overview") or "").strip()
-        if cand_overview and not is_diagnostic_summary(cand_overview):
-            overview = cand_overview
-        used_indices: set[int] = set()
-        for entry in data.get("items") or []:
-            if not isinstance(entry, dict):
-                continue
-            idx = entry.get("index")
-            if isinstance(idx, int) and 0 <= idx < len(source_items) and idx not in used_indices:
-                used_indices.add(idx)
-                card_items.append(
-                    _to_card_item(
-                        source_items[idx],
-                        title=str(entry.get("title") or ""),
-                        summary=str(entry.get("summary") or ""),
-                    )
-                )
-
-    seen_urls = {it["url"] for it in card_items}
-    for src in source_items:
-        if len(card_items) >= 6:
-            break
-        if src["url"] not in seen_urls:
-            seen_urls.add(src["url"])
-            card_items.append(_to_card_item(src))
-    return overview, card_items
-
-
 @news_link_resolution_turn
 async def build_ticker_news_card(ticker: str, query: str = "") -> Optional[Dict[str, Any]]:
     """Build a resolved, grounded single-ticker stock news `data_card`."""
+    import app.main as main
     from app.llm import fast_llm_json
     from app.services.hub.trading_hub import trading_hub
+    from app.services.search import resolve_google_news_links
 
     sym = (ticker or "").strip().upper().lstrip("$")
     if not sym:
         return None
-    raw_items = await trading_hub.get_ticker_news_items(sym, limit=8)
+    raw_items = await trading_hub.get_ticker_news_items(sym, limit=10)
+    host_of = main._host_of
     clean_items = [
-        it for it in (raw_items or [])
+        _adapt_ticker_row(it, host_of) for it in (raw_items or [])
         if isinstance(it, dict)
-        and _valid_publisher_url(it.get("url"))
+        and is_valid_publisher_url(it.get("url"))
         and not is_shopping_deals_story(it)
     ]
     if len(clean_items) < 3:
         return None
 
-    source_items = clean_items[:8]
+    selected = clean_items[:6]
+    backup_pool = clean_items[6:]
+    section_label = getattr(main, "_SECTION_LABEL", {})
     source_lines = build_news_source_lines(
-        [
-            {
-                "title": it.get("title", ""),
-                "snippet": it.get("summary", ""),
-                "url": it.get("url", ""),
-                "meta": it.get("publisher") or _host_of(str(it.get("url") or "")),
-            }
-            for it in source_items
-        ],
-        host_of=_host_of,
+        selected, general=False, finance=True, section_label=section_label
     )
     instruction, max_tokens = news_instruction(
         "financial news editor", f"{sym} stock", general=False, finance=True, source_lines=source_lines
@@ -133,23 +85,39 @@ async def build_ticker_news_card(ticker: str, query: str = "") -> Optional[Dict[
         race=True,
     )
 
-    overview, card_items = _merge_llm_news_items(data, source_items)
-    if len(card_items) < 3:
+    out_items, overview = await apply_news_editor_and_backfill(
+        selected,
+        backup_pool,
+        data or {},
+        general=False,
+        finance=True,
+        gated=False,
+        topic=f"{sym} stock",
+        display=f"{sym} stock",
+        summarize_fn=summarize_sources_individually,
+        backfill_budget_s=_BACKFILL_BUDGET_S,
+        strip_cites=main._strip_citation_markers,
+        grounded_fn=main._overview_is_grounded,
+        section_label=section_label,
+        resolve_fn=resolve_google_news_links,
+    )
+    valid_out = [it for it in out_items if is_valid_publisher_url(it.get("url"))]
+    if len(valid_out) < 3:
         return None
     if len(overview) < 120:
-        overview = _fallback_overview(sym, source_items)
+        overview = _fallback_overview(sym, valid_out, host_of)
     if len(overview) < 120:
         return None
 
-    hosts = list(dict.fromkeys(_host_of(it["url"]) for it in card_items if _host_of(it["url"])))[:3]
-    subtitle = f"{len(card_items)} stories · {', '.join(hosts)}" if hosts else f"{len(card_items)} stories"
+    hosts = list(dict.fromkeys(host_of(it["url"]) for it in valid_out if host_of(it["url"])))[:3]
+    subtitle = f"{len(valid_out)} stories · {', '.join(hosts)}" if hosts else f"{len(valid_out)} stories"
     return attach_overview_subtitle(
         {
             "title": f"{sym} Stock News",
             "subtitle": subtitle,
             "icon": "newspaper",
             "answer": overview,
-            "items": card_items,
+            "items": valid_out,
         },
         overview,
     )

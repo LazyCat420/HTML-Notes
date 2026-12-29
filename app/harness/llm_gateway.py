@@ -262,8 +262,7 @@ class LLMGateway:
             clean = (ep or "").strip().rstrip("/")
             if clean and clean not in bases:
                 bases.append(clean)
-        return endpoint_health.rank_bases(
-            bases, explicit_model=explicit_model, model_cache=_MODEL_CACHE, failure_cache=_ENDPOINT_LAST_FAILURE)
+        return endpoint_health.rank_bases(bases, explicit_model=explicit_model, model_cache=_MODEL_CACHE, failure_cache=_ENDPOINT_LAST_FAILURE)
 
     async def discover_models(self, base_url: str, client: Optional[httpx.AsyncClient] = None) -> List[str]:
         """Return all live chat-capable model IDs served at `base_url/v1/models`."""
@@ -271,7 +270,6 @@ class LLMGateway:
         cached = _MODEL_CACHE.get(base_url)
         if cached and (now - cached[0]) < _MODEL_CACHE_TTL_S and cached[1]:
             return list(cached[1])
-
         own_client = client is None
         if own_client:
             client = httpx.AsyncClient(timeout=httpx.Timeout(4.0, connect=min(1.2, self.connect_timeout)))
@@ -279,6 +277,7 @@ class LLMGateway:
             resp = await client.get(
                 f"{base_url.rstrip('/')}/v1/models",
                 headers={"x-project": self.project, "x-username": self.username},
+                timeout=httpx.Timeout(3.0, connect=min(1.2, self.connect_timeout)),
             )
             if resp.status_code != 200:
                 _ENDPOINT_LAST_FAILURE[base_url] = now
@@ -539,7 +538,7 @@ class LLMGateway:
                     body = (await resp.aread()).decode("utf-8", errors="ignore")[:300]
                     _ENDPOINT_LAST_FAILURE[base] = time.time()
                     _MODEL_CACHE.pop(base, None)
-                    raise _RetryableEndpointError(f"{base} HTTP {resp.status_code}: {body}")
+                    raise _RetryableEndpointError(f"{base} HTTP {resp.status_code}: {body}", hard_failure=(resp.status_code >= 500))
                 async for ev in self._consume_sse_response(resp, base, resolved_model, tool_builders, state):
                     yield ev
 
@@ -574,7 +573,7 @@ class LLMGateway:
             _MODEL_CACHE.pop(base, None)
             if state["emitted_any"]:
                 raise LLMGatewayError(f"{base} failed mid-stream after partial output: {type(e).__name__}: {e}") from e
-            raise _RetryableEndpointError(f"{base} transport error: {type(e).__name__}: {e}") from e
+            raise _RetryableEndpointError(f"{base} transport error: {type(e).__name__}: {e}", hard_failure=True) from e
 
     async def _ordered_attempts(
         self, bases: List[str], explicit_model: Optional[str], client: httpx.AsyncClient,
@@ -659,8 +658,7 @@ class LLMGateway:
 
         async with self._get_client(timeout) as client:
             if not explicit_model:
-                await endpoint_health.refresh_canary_if_stale(self.las_url, self._headers(), client=client)
-                bases = self.candidate_bases(provider=provider, explicit_model=explicit_model)
+                endpoint_health.refresh_canary_background(self.las_url, self._headers())
             attempts = await self._ordered_attempts(bases, explicit_model, client)
             if tools and attempts:
                 async def _run_one(base: str, resolved_model: str) -> List[LLMStreamEvent]:
@@ -698,7 +696,7 @@ class LLMGateway:
                     endpoint_health.record_success(base, (time.monotonic() - t_start) * 1000.0)
                     return
                 except _RetryableEndpointError as e:
-                    endpoint_health.record_failure(base, hard=False)
+                    endpoint_health.record_failure(base, hard=e.hard_failure)
                     last_error = str(e)
                     logger.warning("LLMGateway failover: %s", last_error)
                     continue
@@ -728,6 +726,10 @@ class LLMGateway:
 class _RetryableEndpointError(RuntimeError):
     """Internal error signaling safe pre-output failover to the next endpoint."""
 
+    def __init__(self, message: str, *, hard_failure: bool = False) -> None:
+        super().__init__(message)
+        self.hard_failure = hard_failure
+
 
 _default_gateway: Optional[LLMGateway] = None
 
@@ -737,8 +739,7 @@ def reset_caches() -> None:
     _ENDPOINT_LAST_FAILURE.clear()
     endpoint_health.reset()
     if _default_gateway is not None:
-        _default_gateway._pooled_client = None
-        _default_gateway._pooled_loop_id = None
+        _default_gateway._pooled_client = _default_gateway._pooled_loop_id = None
 
 
 def get_llm_gateway() -> LLMGateway:

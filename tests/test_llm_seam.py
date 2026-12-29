@@ -23,6 +23,15 @@ import inspect
 import pytest
 
 from app import main as m
+
+
+@pytest.fixture(autouse=True)
+def _reset_endpoint_health():
+    from app.harness import endpoint_health
+
+    endpoint_health.reset()
+    yield
+    endpoint_health.reset()
 from app import config as cfg
 
 

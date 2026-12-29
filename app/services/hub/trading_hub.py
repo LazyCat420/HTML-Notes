@@ -211,23 +211,27 @@ class TradingHub(BaseHubClient):
         return _normalize_live_finnews(fin_res) + _normalize_live_las_news(las_res)
 
     async def _resolve_and_clean_ticker_news(self, items: List[Dict[str, Any]], limit: int = 10) -> List[Dict[str, Any]]:
+        from app.fast_prompts import is_google_news_stub, is_valid_publisher_url
         from app.news_builder_helpers import replace_or_strip_google_news_stubs
         from app.services.search import resolve_google_news_links
 
         head = list(items[:limit])
         backup = list(items[limit:])
-        if any("news.google.com/" in str(it.get("url") or "").lower() for it in head):
+        if any(is_google_news_stub(str(it.get("url") or "")) for it in head):
             try:
                 await resolve_google_news_links(head)
             except Exception as exc:
                 logger.debug("Ticker news stub resolve skipped: %s", exc)
         await replace_or_strip_google_news_stubs(head, backup, resolve_fn=resolve_google_news_links)
-        return head[:limit]
+        valid = [it for it in head if is_valid_publisher_url(it.get("url"))]
+        other = [it for it in head if not is_valid_publisher_url(it.get("url"))]
+        return (valid + other)[:limit]
 
     async def _supplement_ticker_news(
         self, sym: str, stored_news: list, sources_used: List[str]
     ) -> List[Dict[str, Any]]:
         import app.main as main
+        from app.fast_prompts import is_valid_publisher_url
 
         if not stored_news:
             from app.services.news_corpus import corpus_news
@@ -248,19 +252,17 @@ class TradingHub(BaseHubClient):
             except Exception as e:
                 logger.debug("Live stock_news fallback failed for %s: %s", sym, e)
 
-        clean_news = await self._resolve_and_clean_ticker_news(clean_news, limit=10)
-        valid_links = [
-            it for it in clean_news
-            if str(it.get("url") or "").startswith(("http://", "https://"))
-            and "news.google.com/" not in str(it.get("url") or "").lower()
-        ]
+        clean_news = await self._resolve_and_clean_ticker_news(clean_news, limit=12)
+        valid_links = [it for it in clean_news if is_valid_publisher_url(it.get("url"))]
         if len(valid_links) < 3:
             try:
                 las_rows = await main.news_search(f"{sym} stock", limit=6, category="business", country="us")
                 if las_rows:
                     sources_used.append("live_news_search_fallback")
-                    extra = normalize_ticker_news(las_rows, limit=6)
-                    clean_news = merge_deduped_headlines(clean_news, extra)
+                    extra = _normalize_live_las_news(las_rows)
+                    clean_news = merge_deduped_headlines(valid_links, extra) + [
+                        it for it in clean_news if not is_valid_publisher_url(it.get("url"))
+                    ]
                     clean_news = await self._resolve_and_clean_ticker_news(clean_news, limit=10)
             except Exception as e:
                 logger.debug("Live news_search fallback failed for %s: %s", sym, e)

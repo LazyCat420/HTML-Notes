@@ -88,7 +88,7 @@ async def test_recipe_answer_uses_3000_char_bodies_and_falls_back_to_page_fetch(
 
 
 @pytest.mark.asyncio
-async def test_snippet_only_recipe_card_gets_substantive_answer_before_commit(patch_server):
+async def test_snippet_only_recipe_card_gets_substantive_answer_before_commit(patch_server, monkeypatch):
     calls = {}
 
     async def fake_build_answer(query, results=None, read_top=2):
@@ -104,7 +104,13 @@ async def test_snippet_only_recipe_card_gets_substantive_answer_before_commit(pa
             }],
         }
 
+    import app.recipe_extract as recipe_extract
+
+    async def no_jsonld(query, results=None):
+        return None
+
     patch_server("build_answer_config", fake_build_answer)
+    monkeypatch.setattr(recipe_extract, "build_recipe_card", no_jsonld)
 
     session = "test-recipe-card-synth"
     wid, evt, wtype, cfg = await commit_widget_to_canvas(
@@ -125,7 +131,12 @@ async def test_snippet_only_recipe_card_gets_substantive_answer_before_commit(pa
 
 
 @pytest.mark.asyncio
-async def test_snippet_only_recipe_card_is_rejected_with_actionable_feedback(patch_server):
+async def test_snippet_only_recipe_card_is_rejected_with_actionable_feedback(patch_server, monkeypatch):
+    import app.recipe_extract as recipe_extract
+
+    async def no_jsonld(query, results=None):
+        return None
+
     async def degraded_build_answer(query, results=None, read_top=2):
         # What build_answer_config degrades to when the synthesis pass fails:
         # summarized links, still no recipe answer.
@@ -135,6 +146,7 @@ async def test_snippet_only_recipe_card_is_rejected_with_actionable_feedback(pat
         ]}
 
     patch_server("build_answer_config", degraded_build_answer)
+    monkeypatch.setattr(recipe_extract, "build_recipe_card", no_jsonld)
 
     with pytest.raises(ValueError) as excinfo:
         await commit_widget_to_canvas(

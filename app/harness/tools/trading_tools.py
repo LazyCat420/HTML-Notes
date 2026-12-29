@@ -233,11 +233,11 @@ async def _stock_analysis(args: StockAnalysisArgs, ctx: HarnessTurnContext) -> D
             intel["canvas_note"] = (
                 f"Already mounted stock_card on canvas as widget_id='{rid}'; do not call canvas_upsert_widget again for {intel['symbol']}."
             )
+    from app.fast_prompts import is_valid_publisher_url
+
     news_links = sum(
         1 for n in (intel.get("news") or [])
-        if isinstance(n, dict)
-        and str(n.get("url") or "").startswith(("http://", "https://"))
-        and "news.google.com/" not in str(n.get("url") or "").lower()
+        if isinstance(n, dict) and is_valid_publisher_url(n.get("url"))
     )
     intel["news_link_count"] = news_links
     if news_links < 3:

@@ -19,6 +19,8 @@ class BenchTurn:
     expect_doubled_yield: bool = False
     expect_in_place_update: bool = False
     max_tool_calls: int | None = None
+    max_price_usd: float | None = None
+    forbid_refusal: bool = False
     required_any_terms: Tuple[str, ...] = ()
     forbidden_terms: Tuple[str, ...] = ()
 
@@ -124,6 +126,8 @@ FULL_EXTRA_CASES: Tuple[BenchCase, ...] = (
                 expected_entities=("wireless",),
                 must_change_from_prev=True,
                 expect_in_place_update=True,
+                max_price_usd=100.0,
+                forbidden_terms=("wired only", "wired-only"),
             ),
         ),
     ),
@@ -190,6 +194,8 @@ FULL_EXTRA_CASES: Tuple[BenchCase, ...] = (
             BenchTurn(
                 "what notes do I have saved and summarize my newest note?",
                 expected_kind="general",
+                forbid_refusal=True,
+                required_any_terms=("note", "notes", "vault", "journal"),
             ),
         ),
     ),
@@ -199,6 +205,8 @@ FULL_EXTRA_CASES: Tuple[BenchCase, ...] = (
             BenchTurn(
                 "give me a quick US stock market briefing for today",
                 expected_kind="general",
+                forbid_refusal=True,
+                required_any_terms=("s&p", "nasdaq", "dow", "vix", "market"),
             ),
         ),
     ),
@@ -220,6 +228,8 @@ FULL_EXTRA_CASES: Tuple[BenchCase, ...] = (
                 "what are the latest NBA scores?",
                 expected_kind="general",
                 expected_entities=("NBA",),
+                forbid_refusal=True,
+                required_any_terms=("vs", "quarter", "final", "score", "matchup", "no games", "est", "pst"),
             ),
         ),
     ),

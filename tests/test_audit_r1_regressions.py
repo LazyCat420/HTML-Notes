@@ -160,7 +160,8 @@ async def test_versus_mixed_rows_briefing_stubs_and_recipe_fallback_speech():
             "answer": "## Ingredients\n- 500g flour\n- 325ml water\n## Steps\n1. Mix dough.\n2. Bake at 500F for 8 minutes.",
         })
     })()
-    merged = await _synthesize_recipe_card({"title": "Pizza"}, "give me a pizza recipe", fake_main)
+    with patch("app.recipe_extract.build_recipe_card", new=AsyncMock(return_value=None)):
+        merged = await _synthesize_recipe_card({"title": "Pizza"}, "give me a pizza recipe", fake_main)
     assert merged and merged.get("overview")
     w = CommittedWidget(widget_id="r1", widget_type="data_card", title="Classic Pizza", config=merged)
     spoken = _widget_fallback_summary(w)
